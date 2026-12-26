@@ -1,0 +1,19 @@
+{
+  "appId": "com.example.motkiem",
+  "appName": "Một Kiếm",
+  "webDir": "dist",
+  "backgroundColor": "#0b0e1a",
+  "ios": {
+    "contentInset": "never",
+    "allowsLinkPreview": false,
+    "scrollEnabled": false,
+    "preferredContentMode": "mobile",
+    "backgroundColor": "#0b0e1a"
+  },
+  "plugins": {
+    "StatusBar": {
+      "overlaysWebView": true,
+      "style": "DARK"
+    }
+  }
+}
