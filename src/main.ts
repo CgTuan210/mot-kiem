@@ -1,4 +1,5 @@
 import Phaser from 'phaser';
+import { gameViewport } from './viewport';
 import { frameCombat } from './combat-camera';
 import {
   ACTION_BUTTON_LIST,
@@ -150,13 +151,19 @@ class Fight extends Phaser.Scene {
 
   // Main Menu elements
   menuContainer!: Phaser.GameObjects.Container;
+  private menuBackdrop!: Phaser.GameObjects.Image;
+  private menuHero!: Phaser.GameObjects.Sprite;
+  private menuFx!: Phaser.GameObjects.Image;
+  private menuFxTime = 0;
+  private menuWeaponDetail!: Phaser.GameObjects.Text;
+  private menuMapBg!: Phaser.GameObjects.Rectangle;
+  private menuMapTxt!: Phaser.GameObjects.Text;
   menuSkinName!: Phaser.GameObjects.Text;
   menuSkinDesc!: Phaser.GameObjects.Text;
   menuWeaponCards: {
     id: WeaponId;
     bg: Phaser.GameObjects.Rectangle;
     title: Phaser.GameObjects.Text;
-    desc: Phaser.GameObjects.Text;
   }[] = [];
   menuContinueBg!: Phaser.GameObjects.Rectangle;
   menuContinueTxt!: Phaser.GameObjects.Text;
@@ -234,6 +241,7 @@ class Fight extends Phaser.Scene {
 
   preload() {
     loadPixelEffects(this);
+    this.load.image('moon-shrine', new URL('./assets/moon-shrine.webp', import.meta.url).href);
   }
 
   create() {
@@ -299,6 +307,11 @@ class Fight extends Phaser.Scene {
         const { depth } = obj as Phaser.GameObjects.GameObject & Phaser.GameObjects.Components.Depth;
         (depth >= 50 ? this.cameras.main : this.uiCamera).ignore(obj);
       }
+      this.resizeViewport();
+      this.scale.on(Phaser.Scale.Events.RESIZE, this.resizeViewport, this);
+      this.events.once(Phaser.Scenes.Events.SHUTDOWN, () => {
+        this.scale.off(Phaser.Scale.Events.RESIZE, this.resizeViewport, this);
+      });
       this.bindLifecycleCleanup();
 
       if (this.progress.checkpoint) {
@@ -311,6 +324,23 @@ class Fight extends Phaser.Scene {
       this.crashed = true;
       showFatalError(err);
     }
+  }
+
+  private resizeViewport() {
+    const { width: screenWidth, height: screenHeight } = this.scale.parentSize;
+    if (!screenWidth || !screenHeight) return;
+    const { width, height, x, y } = gameViewport(screenWidth, screenHeight);
+    const gameSize = this.scale.gameSize;
+    if (gameSize.width !== width || gameSize.height !== height) {
+      this.scale.setGameSize(width, height);
+    }
+    this.uiCamera.setViewport(x, y, W, H);
+    this.cameras.main.setSize(width, height).setOrigin(0.5, (FLOOR + y) / height).setScroll(-x, -y);
+    const artScale = Math.max(width / this.menuBackdrop.width, height / this.menuBackdrop.height);
+    this.menuBackdrop.setScale(artScale).setY(H + y);
+    const heroY = Math.min(398, H + y - this.menuBackdrop.displayHeight * 0.128);
+    this.menuHero.setY(heroY);
+    this.menuFx.setPosition(this.menuHero.x + 27, heroY - 68);
   }
 
   private setTextIfChanged(obj: Phaser.GameObjects.Text, text: string, color?: string) {
@@ -326,44 +356,44 @@ class Fight extends Phaser.Scene {
     const base = { fontFamily: FONT, stroke: '#090912' };
 
     this.pHpTxt = this.add
-      .text(18, 10, '', { ...base, fontSize: '11px', fontStyle: 'bold', color: '#f8f0dc', strokeThickness: 3 })
+      .text(24, 16, '', { ...base, fontSize: '11px', fontStyle: 'bold', color: '#f8f0dc', strokeThickness: 3 })
       .setDepth(52)
       .setScrollFactor(0);
 
     this.pGuardTxt = this.add
-      .text(18, 40, '', { ...base, fontSize: '10px', fontStyle: 'bold', color: '#a5f3fc', strokeThickness: 3 })
+      .text(24, 43, '', { ...base, fontSize: '10px', fontStyle: 'bold', color: '#a5f3fc', strokeThickness: 3 })
       .setDepth(52)
       .setScrollFactor(0);
 
     this.pChargeTxt = this.add
-      .text(74, 65, '', { ...base, fontSize: '10px', fontStyle: 'bold', color: '#ffe066', strokeThickness: 3 })
+      .text(76, 59, '', { ...base, fontSize: '10px', fontStyle: 'bold', color: '#ffe066', strokeThickness: 3 })
       .setDepth(52)
       .setScrollFactor(0);
 
     this.pMetaTxt = this.add
-      .text(18, 82, '', { ...base, fontSize: '10px', fontStyle: 'bold', color: '#d8dee9', strokeThickness: 3 })
+      .text(24, 78, '', { ...base, fontSize: '10px', fontStyle: 'bold', color: '#d8dee9', strokeThickness: 3 })
       .setDepth(52)
       .setScrollFactor(0);
 
     this.comboTxt = this.add
-      .text(18, 110, '', { ...base, fontSize: '20px', fontStyle: 'bold', color: '#ffe066', strokeThickness: 4 })
+      .text(24, 102, '', { ...base, fontSize: '20px', fontStyle: 'bold', color: '#ffe066', strokeThickness: 4 })
       .setDepth(52)
       .setScrollFactor(0);
 
     this.bossNameTxt = this.add
-      .text(W / 2, 11, '', { ...base, fontSize: '13px', fontStyle: 'bold', color: '#ffe6d6', strokeThickness: 4 })
+      .text(W / 2, 16, '', { ...base, fontSize: '14px', fontStyle: 'bold', color: '#f3dfbe', strokeThickness: 4 })
       .setOrigin(0.5, 0)
       .setDepth(52)
       .setScrollFactor(0);
 
     this.bossSubTxt = this.add
-      .text(W / 2, 46, '', { ...base, fontSize: '11px', fontStyle: 'bold', color: '#ffd43b', strokeThickness: 3 })
+      .text(W / 2, 43, '', { ...base, fontSize: '11px', fontStyle: 'bold', color: '#ffd43b', strokeThickness: 3 })
       .setOrigin(0.5, 0)
       .setDepth(52)
       .setScrollFactor(0);
 
     this.statsTxt = this.add
-      .text(W - 14, 10, '', { ...base, fontSize: '11px', fontStyle: 'bold', color: '#f3e9d2', align: 'right', strokeThickness: 3 })
+      .text(W - 24, 15, '', { ...base, fontSize: '11px', fontStyle: 'bold', color: '#f3e9d2', align: 'right', strokeThickness: 3 })
       .setOrigin(1, 0)
       .setDepth(52)
       .setScrollFactor(0);
@@ -375,8 +405,8 @@ class Fight extends Phaser.Scene {
           fontSize: '10px',
           fontStyle: 'bold',
           color,
-          backgroundColor: '#12182add',
-          padding: { x: 6, y: 4 },
+          backgroundColor: '#142129',
+          padding: { x: 7, y: 5 },
         })
         .setOrigin(1, 0)
         .setDepth(54)
@@ -389,13 +419,13 @@ class Fight extends Phaser.Scene {
       return t;
     };
 
-    this.muteTxt = makePill(W - 12, 56, 'ÂM: BẬT', '#e6d8b5', () => this.toggleMute());
-    this.uiBtnTxt = makePill(W - 72, 56, 'NÚT: TẮT', '#b8c4db', () => {
+    this.muteTxt = makePill(W - 14, 56, 'ÂM: BẬT', '#e6d8b5', () => this.toggleMute());
+    this.uiBtnTxt = makePill(W - 76, 56, 'NÚT: TẮT', '#b8c4db', () => {
       this.touchUiPreference = !this.touchUiVisible;
       this.setTouchUiVisible(this.touchUiPreference);
     });
-    this.mapBtnTxt = makePill(W - 134, 56, 'MAP', '#5ef2ff', () => this.enterWorldMap());
-    this.menuBtnTxt = makePill(W - 174, 56, 'MENU', '#ffe066', () => this.enterMenu());
+    this.mapBtnTxt = makePill(W - 141, 56, 'ẢI', '#92c8be', () => this.enterWorldMap());
+    this.menuBtnTxt = makePill(W - 177, 56, 'MENU', '#ffe066', () => this.enterMenu());
 
     this.hintTxt = this.add
       .text(W / 2, H - 18, '', {
@@ -444,150 +474,87 @@ class Fight extends Phaser.Scene {
   }
 
   private buildMenu() {
+    this.menuBackdrop = this.add.image(W / 2, H, 'moon-shrine').setOrigin(0.5, 1).setDepth(45);
     this.menuContainer = this.add.container(0, 0).setDepth(70).setScrollFactor(0);
-
-    const cardX = 528;
-    const cardY = 225;
-    const cardW = 472;
-    const cardH = 384;
-    const cardBg = this.add
-      .rectangle(cardX, cardY, cardW, cardH, 0x0a0d19, 0.84)
-      .setStrokeStyle(2, 0xe6c87a, 0.85);
-    const title = this.add
-      .text(cardX, 66, 'MỘT KIẾM', {
-        fontFamily: FONT,
-        fontSize: '36px',
-        fontStyle: 'bold',
-        color: '#ffe066',
-        stroke: '#090912',
-        strokeThickness: 6,
-      })
-      .setOrigin(0.5);
-    const subtitle = this.add
-      .text(cardX, 100, '6 Ải • 5 Quái • 3 Boss • Parry • Savepoint', {
-        fontFamily: FONT,
-        fontSize: '11px',
-        color: '#cbd5e1',
-      })
-      .setOrigin(0.5);
-
-    this.menuContainer.add([cardBg, title, subtitle]);
-
-    const skinLbl = this.add
-      .text(cardX, 130, 'NHÂN VẬT', { fontFamily: FONT, fontSize: '10px', fontStyle: 'bold', color: '#e6c87a' })
-      .setOrigin(0.5);
-    const skinPrev = this.add
-      .text(cardX - 150, 156, '◀', {
-        fontFamily: FONT,
-        fontSize: '20px',
-        color: '#ffe066',
-        backgroundColor: '#1a223a',
-        padding: { x: 12, y: 4 },
-      })
-      .setOrigin(0.5)
-      .setInteractive({ useHandCursor: true });
-    const skinNext = this.add
-      .text(cardX + 150, 156, '▶', {
-        fontFamily: FONT,
-        fontSize: '20px',
-        color: '#ffe066',
-        backgroundColor: '#1a223a',
-        padding: { x: 12, y: 4 },
-      })
-      .setOrigin(0.5)
-      .setInteractive({ useHandCursor: true });
-
-    this.menuSkinName = this.add
-      .text(cardX, 150, '', { fontFamily: FONT, fontSize: '16px', fontStyle: 'bold', color: '#ffffff' })
-      .setOrigin(0.5);
-    this.menuSkinDesc = this.add
-      .text(cardX, 173, '', { fontFamily: FONT, fontSize: '10px', color: '#a5f3fc' })
-      .setOrigin(0.5);
-
-    skinPrev.on('pointerdown', (p: Phaser.Input.Pointer) => {
-      p.event.stopPropagation();
-      this.cycleSkin(-1);
-    });
-    skinNext.on('pointerdown', (p: Phaser.Input.Pointer) => {
-      p.event.stopPropagation();
-      this.cycleSkin(1);
-    });
-
-    this.menuContainer.add([skinLbl, skinPrev, skinNext, this.menuSkinName, this.menuSkinDesc]);
-
-    const wLbl = this.add
-      .text(cardX, 206, 'CHỌN VŨ KHÍ', { fontFamily: FONT, fontSize: '10px', fontStyle: 'bold', color: '#e6c87a' })
-      .setOrigin(0.5);
-    this.menuContainer.add(wLbl);
-
-    WEAPON_LIST.forEach((w, idx) => {
-      const wx = cardX + (idx - 1) * 149;
-      const wy = 256;
-      const bg = this.add
-        .rectangle(wx, wy, 140, 74, 0x161e33, 0.92)
-        .setStrokeStyle(2, 0x4b5b7e, 0.8)
-        .setInteractive({ useHandCursor: true });
-      const wt = this.add
-        .text(wx, wy - 18, w.name, { fontFamily: FONT, fontSize: '13px', fontStyle: 'bold', color: w.accentHex })
-        .setOrigin(0.5);
-      const wd = this.add
-        .text(wx, wy + 10, `${w.comboDmg.join('/')} dmg • ${w.slashCd}s\n3/3: ${w.ultiName}`, {
-          fontFamily: FONT,
-          fontSize: '10px',
-          color: '#dbe4f5',
-          align: 'center',
-        })
-        .setOrigin(0.5);
-      bg.on('pointerdown', (p: Phaser.Input.Pointer) => {
-        p.event.stopPropagation();
-        this.selectedWeapon = w.id;
-        this.refreshMenu();
+    const add = (...items: Phaser.GameObjects.GameObject[]) => this.menuContainer.add(items);
+    const text = (x: number, y: number, value: string, size: number, color = '#eee2cc', bold = false) =>
+      this.add.text(x, y, value, { fontFamily: FONT, fontSize: size + 'px', color, fontStyle: bold ? 'bold' : '' });
+    const button = (x: number, y: number, w: number, h: number, fill: number, rim: number, click: () => void) => {
+      const bg = this.add.rectangle(x, y, w, h, fill).setStrokeStyle(1, rim).setInteractive({ useHandCursor: true });
+      bg.on('pointerdown', (_p: Phaser.Input.Pointer, _x: number, _y: number, event: Phaser.Types.Input.EventData) => {
+        event.stopPropagation();
+        click();
       });
-      this.menuWeaponCards.push({ id: w.id, bg, title: wt, desc: wd });
-      this.menuContainer.add([bg, wt, wd]);
-    });
+      return bg;
+    };
 
-    // Primary CTA: BẢN ĐỒ ẢI (World Map)
-    const mapBg = this.add
-      .rectangle(cardX, 340, 240, 46, 0x8a1c24, 0.96)
-      .setStrokeStyle(2.5, 0xffe066, 1)
-      .setInteractive({ useHandCursor: true });
-    const mapTxt = this.add
-      .text(cardX, 340, 'BẢN ĐỒ ẢI', {
-        fontFamily: FONT,
-        fontSize: '19px',
-        fontStyle: 'bold',
-        color: '#ffe066',
-        stroke: '#090912',
-        strokeThickness: 4,
-      })
-      .setOrigin(0.5);
-    mapBg.on('pointerdown', (p: Phaser.Input.Pointer) => {
-      p.event.stopPropagation();
-      this.enterWorldMap();
-    });
+    const title = this.add.text(43, 42, 'MỘT KIẾM', {
+      fontFamily: 'Georgia, Times New Roman, serif',
+      fontSize: '61px',
+      fontStyle: 'bold',
+      color: '#f5e3ba',
+    }).setShadow(0, 3, '#090e12', 0, false, true);
+    add(title, this.add.rectangle(45, 118, 78, 2, 0xc29b65).setOrigin(0));
 
-    // Secondary CTA: TIẾP TỤC checkpoint if present
-    this.menuContinueBg = this.add
-      .rectangle(cardX, 392, 240, 32, 0x103845, 0.94)
-      .setStrokeStyle(1.8, 0x5ef2ff, 0.95)
-      .setInteractive({ useHandCursor: true });
-    this.menuContinueTxt = this.add
-      .text(cardX, 392, '', {
-        fontFamily: FONT,
-        fontSize: '12px',
-        fontStyle: 'bold',
-        color: '#5ef2ff',
-        stroke: '#090912',
-        strokeThickness: 3,
-      })
-      .setOrigin(0.5);
-    this.menuContinueBg.on('pointerdown', (p: Phaser.Input.Pointer) => {
-      p.event.stopPropagation();
-      if (this.progress.checkpoint) this.startMatch(this.progress.checkpoint.stageIndex, true);
-    });
+    this.menuHero = this.add.sprite(204, 369, ATLAS_KEY, 'p_knight_sword_idle0')
+      .setOrigin(0.5, 0.94).setScale(PLAYER_SCALE * 2.4);
+    this.menuFx = this.add.image(0, 0, 'parry', 0).setOrigin(0.5, 0.59).setVisible(false);
+    add(this.menuHero, this.menuFx);
 
-    this.menuContainer.add([mapBg, mapTxt, this.menuContinueBg, this.menuContinueTxt]);
+    // One equipment panel above the painted title scene.
+    const panel = this.add.graphics();
+    this.drawPanelFrame(panel, 419, 29, 349, 388, 0x5c5347, 0xc29b65);
+    panel.fillStyle(0x303a3c).fillRect(441, 89, 305, 1).fillRect(441, 168, 305, 1);
+    add(panel, text(441, 51, 'Trang bị', 25, '#f5e3ba', true));
+    add(text(441, 102, 'NHÂN VẬT', 10, '#bca17b', true).setLetterSpacing(1));
+    this.menuSkinName = text(441, 118, '', 18, '#f4ead9', true);
+    this.menuSkinDesc = text(441, 143, '', 10, '#9bb3af');
+    add(this.menuSkinName, this.menuSkinDesc);
+
+    const skinPrev = button(676, 126, 44, 42, 0x17262b, 0x50605d, () => this.cycleSkin(-1));
+    const skinNext = button(725, 126, 44, 42, 0x17262b, 0x50605d, () => this.cycleSkin(1));
+    add(skinPrev, skinNext,
+      text(676, 125, '‹', 25, '#ead5aa', true).setOrigin(0.5),
+      text(725, 125, '›', 25, '#ead5aa', true).setOrigin(0.5));
+
+    add(text(441, 180, 'VŨ KHÍ', 10, '#bca17b', true).setLetterSpacing(1));
+    WEAPON_LIST.forEach((weapon, index) => {
+      const x = 489 + index * 104;
+      const bg = button(x, 235, 97, 75, 0x111e23, 0x415352, () => {
+        if (this.selectedWeapon === weapon.id) return;
+        this.selectedWeapon = weapon.id;
+        this.refreshMenu();
+        this.menuFxTime = 0.3;
+      });
+      const icons = this.add.graphics();
+      const blade = (ox: number, span: number, thickness: number) => {
+        const px = x + ox;
+        icons.fillStyle(weapon.accentNum).fillTriangle(px - 9, 232, px + span, 208, px + 2, 232 + thickness);
+        icons.fillStyle(0xf9e6c5).fillTriangle(px - 6, 230, px + span, 208, px + 1, 229 + thickness);
+        icons.lineStyle(3, 0xad8855).lineBetween(px - 13, 227, px + 1, 237);
+        icons.lineStyle(3, 0x756355).lineBetween(px - 6, 232, px - 14, 240);
+      };
+      if (weapon.id === 'dualblades') {
+        blade(-6, 10, 0);
+        blade(9, 9, 0);
+      } else {
+        blade(0, 13, weapon.id === 'greatsword' ? 5 : 0);
+      }
+      const label = text(x, 258, weapon.name, 11, '#b9c8c0', true).setOrigin(0.5);
+      this.menuWeaponCards.push({ id: weapon.id, bg, title: label });
+      add(bg, icons, label);
+    });
+    this.menuWeaponDetail = text(441, 280, '', 11, '#bdc8bd').setLineSpacing(3);
+    add(this.menuWeaponDetail);
+
+    this.menuMapBg = button(593, 354, 305, 43, 0xd3aa71, 0xffda9e, () => this.enterWorldMap());
+    this.menuMapTxt = text(593, 354, 'BẢN ĐỒ ẢI   ›', 15, '#1c1712', true).setOrigin(0.5);
+    this.menuContinueBg = button(593, 398, 305, 34, 0x15272b, 0x4b7068, () => {
+      const checkpoint = this.progress.checkpoint;
+      if (checkpoint) this.startMatch(checkpoint.stageIndex, true);
+    });
+    this.menuContinueTxt = text(593, 398, '', 13, '#a5daca', true).setOrigin(0.5);
+    add(this.menuMapBg, this.menuMapTxt, this.menuContinueBg, this.menuContinueTxt);
   }
 
   private buildWorldMap() {
@@ -993,19 +960,24 @@ class Fight extends Phaser.Scene {
     this.menuSkinName.setText(skin.name);
     this.menuSkinDesc.setText(skin.passiveDesc);
 
-    for (const c of this.menuWeaponCards) {
-      const active = c.id === this.selectedWeapon;
-      c.bg.setFillStyle(active ? 0x243356 : 0x12182a, 0.95);
-      c.bg.setStrokeStyle(active ? 2.5 : 1.5, active ? 0xffe066 : 0x4b5b7e, active ? 1 : 0.7);
+    const selected = WEAPONS[this.selectedWeapon];
+    this.menuWeaponDetail.setText(`${selected.comboDmg.join(' / ')} sát thương   ·   ${selected.slashCd}s hồi chém\nTuyệt kỹ  ${selected.ultiName}`);
+    for (const card of this.menuWeaponCards) {
+      const active = card.id === selected.id;
+      card.bg.setFillStyle(active ? 0x283331 : 0x111e23);
+      card.bg.setStrokeStyle(active ? 2 : 1, active ? 0xe0bb80 : 0x415352);
+      card.title.setColor(active ? '#fde5ba' : '#b9c8c0');
     }
 
     const cp = this.progress.checkpoint;
     const hasCp = Boolean(cp);
-    this.menuContinueBg.setVisible(hasCp);
-    this.menuContinueTxt.setVisible(hasCp);
-    if (cp) {
-      this.menuContinueTxt.setText(`TIẾP TỤC Ải ${cp.stageIndex + 1} (Điểm lưu)`);
-    }
+    this.menuContinueBg.setVisible(hasCp).setY(350);
+    this.menuContinueBg.setFillStyle(0xd3aa71).setStrokeStyle(1, 0xffda9e);
+    this.menuContinueTxt.setVisible(hasCp).setY(350).setColor('#1c1712');
+    this.menuMapBg.setY(hasCp ? 392 : 369).setDisplaySize(305, hasCp ? 35 : 43);
+    this.menuMapBg.setFillStyle(hasCp ? 0x15272b : 0xd3aa71).setStrokeStyle(1, hasCp ? 0x4b7068 : 0xffda9e);
+    this.menuMapTxt.setY(hasCp ? 392 : 369).setColor(hasCp ? '#a5daca' : '#1c1712');
+    if (cp) this.menuContinueTxt.setText(`TIẾP TỤC ẢI ${cp.stageIndex + 1}   ›`);
   }
 
   private refreshWorldMap() {
@@ -1069,12 +1041,15 @@ class Fight extends Phaser.Scene {
 
   private enterMenu() {
     this.uiMode = 'menu';
-    this.cameras.main.setZoom(1).setScroll(0, 0);
+    this.cameras.main.setZoom(1).setScroll(-this.uiCamera.x, -this.uiCamera.y);
     this.progress = loadProgress();
     this.clearActiveTouches();
     this.hideBanner();
     this.vfx.clearTransient();
-    this.vfx.resetStage('forest');
+    this.vfx.finishTransition();
+    this.menuBackdrop.setVisible(true);
+    this.menuFxTime = 0;
+    this.menuFx.setVisible(false);
     this.menuContainer.setVisible(true);
     this.mapContainer.setVisible(false);
     this.pickerContainer.setVisible(false);
@@ -1085,18 +1060,20 @@ class Fight extends Phaser.Scene {
     this.respawnTxt.setVisible(false);
     this.forAllEnemySprites((sp) => sp.setVisible(false));
     this.forAllProjSprites((sp) => sp.setVisible(false));
-    this.playerSprite.setVisible(true).setPosition(185, FLOOR + 2).setScale(PLAYER_SCALE * 1.25).setFlipX(false).setAlpha(1);
-    this.auraGfx.clear().fillStyle(0x05060c, 0.48).fillEllipse(185, FLOOR + 2, 46, 10);
+    this.playerSprite.setVisible(false);
+    this.auraGfx.clear();
     this.teleGfx.clear();
     this.refreshMenu();
   }
 
   private enterWorldMap() {
     this.uiMode = 'map';
-    this.cameras.main.setZoom(1).setScroll(0, 0);
+    this.cameras.main.setZoom(1).setScroll(-this.uiCamera.x, -this.uiCamera.y);
     this.clearActiveTouches();
     this.hideBanner();
     this.vfx.clearTransient();
+    this.vfx.finishTransition();
+    this.menuBackdrop.setVisible(true);
     this.menuContainer.setVisible(false);
     this.mapContainer.setVisible(true);
     this.pickerContainer.setVisible(false);
@@ -1129,6 +1106,7 @@ class Fight extends Phaser.Scene {
     this.hideBanner();
     this.vfx.clearTransient();
     this.vfx.resetStage(STAGES[this.g.stageIndex].biome);
+    this.menuBackdrop.setVisible(false);
     this.menuContainer.setVisible(false);
     this.mapContainer.setVisible(false);
     this.pickerContainer.setVisible(false);
@@ -1239,14 +1217,16 @@ class Fight extends Phaser.Scene {
       }
       if (!this.touchUiVisible) return;
 
-      const dir = resolveDpadDirection(p.x, p.y, true);
+      const x = p.x - this.uiCamera.x;
+      const y = p.y - this.uiCamera.y;
+      const dir = resolveDpadDirection(x, y);
       if (dir !== 0 && this.movePointerId === null) {
         this.movePointerId = p.id;
         this.touchMove = dir;
         return;
       }
 
-      const btn = resolveActionButton(p.x, p.y, 10);
+      const btn = resolveActionButton(x, y, 10);
       if (btn) {
         this.actionPointers.set(p.id, btn);
         this.fireActionEnter(btn);
@@ -1261,14 +1241,16 @@ class Fight extends Phaser.Scene {
         return;
       }
       if (this.uiMode !== 'play') return;
+      const x = p.x - this.uiCamera.x;
+      const y = p.y - this.uiCamera.y;
       if (p.id === this.movePointerId) {
-        const dir = resolveDpadDirection(p.x, p.y, true);
+        const dir = resolveDpadDirection(x, y);
         if (dir !== 0) this.touchMove = dir;
         return;
       }
       if (this.actionPointers.has(p.id)) {
         const prev = this.actionPointers.get(p.id);
-        const next = resolveActionButton(p.x, p.y, 10);
+        const next = resolveActionButton(x, y, 10);
         if (next !== prev) {
           this.actionPointers.set(p.id, next);
           if (next) this.fireActionEnter(next);
@@ -1330,9 +1312,7 @@ class Fight extends Phaser.Scene {
     this.setTextIfChanged(this.uiBtnTxt, v ? 'NÚT: BẬT' : 'NÚT: TẮT', v ? '#ffe066' : '#b8c4db');
     this.setTextIfChanged(
       this.hintTxt,
-      v
-        ? 'Trượt D-pad để đi • Trượt qua CHÉM / CHẶN / LƯỚT / NHẢY'
-        : 'A/D Đi • Space Nhảy • J Chém • K Lướt • S/L Chặn & Parry • M Âm • R Chơi lại'
+      v ? '' : 'A/D Đi • Space Nhảy • J Chém • K Lướt • S/L Chặn & Parry • M Âm • R Chơi lại'
     );
   }
 
@@ -1378,17 +1358,14 @@ class Fight extends Phaser.Scene {
 
   private showStageIntro() {
     const st = getStageConfig(this.g.stageIndex);
-    const waveCount = st.segments.filter((s) => s.kind === 'wave').length;
-    this.vfx.spawnText(W / 2, 134, `Ải ${st.index + 1} / ${STAGES.length}`, '#ffe066', 24, true, 1.35, true);
-    this.vfx.spawnText(W / 2, 164, st.name.toUpperCase(), st.themeColor, 16, false, 1.35, true);
     this.vfx.spawnText(
       W / 2,
-      188,
-      this.g.bossActive ? `Boss: ${st.bossName}` : `Đợt ${this.g.segmentIndex + 1}/${waveCount} • Dọn sạch quái!`,
-      this.g.bossActive ? '#ff8787' : '#a5f3fc',
-      13,
-      false,
-      1.35,
+      126,
+      this.g.bossActive ? st.bossName : st.name,
+      '#f5e3ba',
+      24,
+      true,
+      1.1,
       true
     );
   }
@@ -1762,8 +1739,12 @@ class Fight extends Phaser.Scene {
       if (this.uiMode === 'menu') {
         const pose = Math.floor(this.animTime * 2.4) % 2 === 0 ? 'idle0' : 'idle1';
         const frame = `p_${this.selectedSkin}_${this.selectedWeapon}_${pose}`;
-        if (this.playerSprite.frame.name !== frame) this.playerSprite.setFrame(frame);
-        this.vfx.update(rawDt, 'forest', this.cameras.main, W / 2, false);
+        if (this.menuHero.frame.name !== frame) this.menuHero.setFrame(frame);
+        if (this.menuFxTime > 0) {
+          this.menuFxTime = Math.max(0, this.menuFxTime - rawDt);
+          const frame = Math.min(12, Math.floor((0.3 - this.menuFxTime) * 44));
+          this.menuFx.setVisible(this.menuFxTime > 0).setFrame(frame).setAlpha(this.menuFxTime * 1.8);
+        }
         return;
       }
 
@@ -2133,15 +2114,15 @@ class Fight extends Phaser.Scene {
     borderColor: number,
     cornerColor = 0xe6c87a
   ) {
-    h.fillStyle(0x0a0d19, 0.84).fillRoundedRect(x, y, w, hg, 5);
-    h.lineStyle(1, borderColor, 0.78).strokeRoundedRect(x, y, w, hg, 5);
-    h.fillStyle(0xffffff, 0.06).fillRect(x + 6, y + 1, w - 12, 2);
-    const c = 7;
-    h.lineStyle(2, cornerColor, 0.9);
-    h.lineBetween(x - 1, y + c, x - 1, y - 1).lineBetween(x - 1, y - 1, x + c, y - 1);
-    h.lineBetween(x + w - c, y - 1, x + w + 1, y - 1).lineBetween(x + w + 1, y - 1, x + w + 1, y + c);
-    h.lineBetween(x - 1, y + hg - c, x - 1, y + hg + 1).lineBetween(x - 1, y + hg + 1, x + c, y + hg + 1);
-    h.lineBetween(x + w - c, y + hg + 1, x + w + 1, y + hg + 1).lineBetween(x + w + 1, y + hg + 1, x + w + 1, y + hg - c);
+    const bevel = 8;
+    const points = [
+      { x: x + bevel, y }, { x: x + w, y },
+      { x: x + w, y: y + hg - bevel }, { x: x + w - bevel, y: y + hg },
+      { x, y: y + hg }, { x, y: y + bevel },
+    ];
+    h.fillStyle(0x101a21, 0.93).fillPoints(points, true);
+    h.lineStyle(1, borderColor, 0.9).strokePoints(points, true);
+    h.fillStyle(cornerColor, 0.85).fillRect(x + bevel, y, Math.min(54, w / 3), 2);
   }
 
   private drawTouchActionButtons() {
@@ -2293,101 +2274,70 @@ class Fight extends Phaser.Scene {
     const h = this.hudGfx;
     h.clear();
 
-    // Top-left Player Card
-    this.drawPanelFrame(h, 10, 8, 204, 94, 0x4b5b7e, 0xe6c87a);
-
-    const hpW = 186;
+    this.drawPanelFrame(h, 12, 10, 205, 85, 0x506168, 0xb5c7ad);
     const hpRatio = Math.max(0, p.hp / p.maxHp);
-    const pTrailRatio = Math.max(hpRatio, Math.min(1, this.playerHpTrail / p.maxHp));
-    h.fillStyle(0x181c2e).fillRect(18, 26, hpW, 11);
-    h.fillStyle(0xfff3bf, 0.85).fillRect(18, 26, hpW * pTrailRatio, 11);
-    h.fillStyle(hpRatio > 0.3 ? 0x37b24d : 0xf03e3e).fillRect(18, 26, hpW * hpRatio, 11);
-    h.fillStyle(0xffffff, 0.28).fillRect(18, 26, hpW * hpRatio, 3);
-    h.lineStyle(1, 0x2c3652, 0.9).strokeRect(18, 26, hpW, 11);
-    this.setTextIfChanged(this.pHpTxt, `${fmtHp(p.hp)}/${p.maxHp} HP`);
+    const hpTrail = Math.max(hpRatio, Math.min(1, this.playerHpTrail / p.maxHp));
+    h.fillStyle(0x26333b).fillRect(24, 32, 180, 7);
+    h.fillStyle(0xe4c396).fillRect(24, 32, 180 * hpTrail, 7);
+    h.fillStyle(hpRatio > 0.3 ? 0x78c4a4 : 0xef8070).fillRect(24, 32, 180 * hpRatio, 7);
+    h.fillStyle(0xffffff, 0.23).fillRect(24, 32, 180 * hpRatio, 2);
+    this.setTextIfChanged(this.pHpTxt, `SINH LỰC   ${fmtHp(p.hp)} / ${p.maxHp}`);
 
-    const gdW = 160;
-    const gdRatio = Math.max(0, p.guard / p.maxGuard);
-    h.fillStyle(0x181c2e).fillRect(18, 54, gdW, 7);
-    const gdCol =
-      p.stunT > 0 ? 0xff4d4f : p.blocking && p.parryT > 0 ? 0xffe066 : gdRatio < 0.35 ? 0xff922b : 0x3bc9db;
-    h.fillStyle(gdCol).fillRect(18, 54, gdW * gdRatio, 7);
-    this.setTextIfChanged(
-      this.pGuardTxt,
-      p.stunT > 0 ? 'VỠ THẾ!' : this.touchUiVisible ? 'THẾ THỦ (CHẶN)' : 'THẾ THỦ (S/L)',
-      p.stunT > 0 ? '#ff6b6b' : '#a5f3fc'
-    );
+    const guard = Math.max(0, p.guard / p.maxGuard);
+    const guardColor =
+      p.stunT > 0 ? 0xff786a : p.blocking && p.parryT > 0 ? 0xf2cc86 : guard < 0.35 ? 0xe59f6a : 0x73b8cc;
+    h.fillStyle(0x26333b).fillRect(88, 48, 116, 5);
+    h.fillStyle(guardColor).fillRect(88, 48, 116 * guard, 5);
+    this.setTextIfChanged(this.pGuardTxt, p.stunT > 0 ? 'VỠ THẾ!' : 'THẾ THỦ', p.stunT > 0 ? '#ef8070' : '#a8ccd3');
 
     for (let i = 0; i < 3; i++) {
-      const px = 26 + i * 16;
-      const py = 72;
-      const filled = i < p.charge;
-      h.fillStyle(filled ? (p.charge >= 3 ? 0xffe066 : 0x5ef2ff) : 0x20273d);
-      h.fillTriangle(px, py - 6, px + 6, py, px, py + 6);
-      h.fillTriangle(px, py - 6, px - 6, py, px, py + 6);
-      h.lineStyle(1, filled ? 0xffffff : 0x627294, filled ? 0.9 : 0.65);
-      h.beginPath();
-      h.moveTo(px, py - 6).lineTo(px + 6, py).lineTo(px, py + 6).lineTo(px - 6, py);
-      h.closePath();
-      h.strokePath();
+      const x = 29 + i * 15;
+      const color = i < p.charge ? (p.charge >= 3 ? 0xf2cc86 : 0x75bcac) : 0x46535b;
+      h.fillStyle(color).fillTriangle(x, 61, x - 5, 66, x, 71);
+      h.fillTriangle(x, 61, x + 5, 66, x, 71);
     }
     this.setTextIfChanged(
       this.pChargeTxt,
-      p.riposteT > 0
-        ? weapon.parryCounterName.toUpperCase() + '!'
-        : p.charge >= 3
-          ? `${weapon.ultiName.toUpperCase()}!`
-          : `NỘI TẠI ${p.charge}/3`,
-      p.riposteT > 0 ? '#5ef2ff' : p.charge >= 3 ? '#ffe066' : '#cbd5e1'
+      p.riposteT > 0 ? weapon.parryCounterName : p.charge >= 3 ? weapon.ultiName : `Nội tại ${p.charge}/3`,
+      p.riposteT > 0 ? '#a3ded1' : p.charge >= 3 ? '#f4ce8c' : '#aebdb8'
     );
-    this.setTextIfChanged(this.pMetaTxt, `${skin.name} • ${weapon.name}`, weapon.accentHex);
+    this.setTextIfChanged(this.pMetaTxt, `${skin.name} · ${weapon.name}`, '#c2c8bd');
 
-    // Top-center Card: Wave Status vs Boss HP Bar
-    const bx = 238;
-    const bw = 324;
+    const centerX = 251;
+    const centerW = 298;
+    const accent = this.g.state === 'gate' ? 0x80c6ad : this.g.bossActive ? 0xdb8375 : 0xc29b65;
+    this.drawPanelFrame(h, centerX, 10, centerW, 54, 0x505961, accent);
     if (!this.g.bossActive) {
-      this.drawPanelFrame(h, bx - 8, 8, bw + 16, 54, this.g.state === 'gate' ? 0x5ef2ff : 0x4b5b7e, 0xe6c87a);
-      this.setTextIfChanged(this.bossNameTxt, `Ải ${st.index + 1}: ${st.name.toUpperCase()} • ĐỢT ${this.g.segmentIndex + 1}/${waveCount}`);
-      if (this.g.state === 'gate') {
-        this.setTextIfChanged(this.bossSubTxt, 'SẠCH QUÁI! CHẠY QUA CỔNG PHẢI ▶', '#5ef2ff');
-      } else {
-        this.setTextIfChanged(this.bossSubTxt, `QUÁI: ${this.g.enemies.length}`, '#ff8787');
-      }
-      // Segment progress pips
-      const totalSegs = st.segments.length;
-      for (let i = 0; i < totalSegs; i++) {
-        const px = W / 2 - ((totalSegs - 1) * 18) / 2 + i * 18;
+      this.setTextIfChanged(this.bossNameTxt, `Ải ${st.index + 1} · ${st.name}`);
+      const segCount = st.segments.length;
+      const gap = 4;
+      const segmentWidth = (centerW - 34 - (segCount - 1) * gap) / segCount;
+      for (let i = 0; i < segCount; i++) {
         const done = i < this.g.segmentIndex || (i === this.g.segmentIndex && this.g.state === 'gate');
-        const cur = i === this.g.segmentIndex;
-        h.fillStyle(done ? 0x5ef2ff : cur ? 0xffe066 : 0x26304d).fillCircle(px, 34, cur ? 5 : 4);
+        h.fillStyle(done ? 0x76bba6 : i === this.g.segmentIndex ? 0xd4ad72 : 0x34434b)
+          .fillRect(centerX + 17 + i * (segmentWidth + gap), 36, segmentWidth, 3);
       }
+      this.setTextIfChanged(
+        this.bossSubTxt,
+        this.g.state === 'gate' ? 'Qua cổng bên phải ›' : `Đợt ${this.g.segmentIndex + 1}/${waveCount}   ·   Còn ${this.g.enemies.length} quái`,
+        this.g.state === 'gate' ? '#98dbca' : '#bfc9c1'
+      );
     } else {
-      const by = 30;
       const enraged = b.hp <= b.maxHp * st.rageThreshold && b.hp > 0 && this.g.state === 'play';
-      this.drawPanelFrame(h, bx - 8, 8, bw + 16, 54, enraged ? 0xff5a4f : 0x6e4758, enraged ? 0xff8787 : 0xe6c87a);
-
-      h.fillStyle(0x1b111c).fillRect(bx, by, bw, 13);
-      const trailRatio = Math.max(0, Math.min(1, this.bossHpTrail / b.maxHp));
-      h.fillStyle(0xfff3bf, 0.88).fillRect(bx, by, bw * trailRatio, 13);
-      const bRatio = Math.max(0, Math.min(1, b.hp / b.maxHp));
-      h.fillStyle(b.phase === 'stagger' ? 0xffd43b : enraged ? 0xf03e3e : 0xd9433b).fillRect(bx, by, bw * bRatio, 13);
-      h.fillStyle(0xffffff, 0.24).fillRect(bx, by, bw * bRatio, 3);
-      h.lineStyle(1, 0x523442, 0.9).strokeRect(bx, by, bw, 13);
-
-      this.setTextIfChanged(this.bossNameTxt, `${st.bossName.toUpperCase()} (${st.index + 1}/${STAGES.length})`);
-      if (this.g.state === 'stageClear') {
-        this.setTextIfChanged(this.bossSubTxt, 'ĐÃ HẠ! CHẠY QUA CỔNG PHẢI ▶', '#5ef2ff');
-      } else if (b.phase === 'stagger') {
-        this.setTextIfChanged(this.bossSubTxt, 'CHOÁNG! BẤM CHÉM PHẢN CÔNG!', '#5ef2ff');
-      } else if (enraged) {
-        this.setTextIfChanged(this.bossSubTxt, `CUỒNG NỘ • ${fmtHp(b.hp)} / ${b.maxHp}`, '#ff8787');
-      } else {
-        this.setTextIfChanged(this.bossSubTxt, `${fmtHp(b.hp)} / ${b.maxHp}`, '#ffd43b');
-      }
+      const trail = Math.max(0, Math.min(1, this.bossHpTrail / b.maxHp));
+      const health = Math.max(0, Math.min(1, b.hp / b.maxHp));
+      const color = b.phase === 'stagger' ? 0xe3bc73 : enraged ? 0xff785f : 0xcf7469;
+      h.fillStyle(0x372a31).fillRect(centerX + 17, 34, centerW - 34, 6);
+      h.fillStyle(0xe4c396).fillRect(centerX + 17, 34, (centerW - 34) * trail, 6);
+      h.fillStyle(color).fillRect(centerX + 17, 34, (centerW - 34) * health, 6);
+      this.setTextIfChanged(this.bossNameTxt, st.bossName);
+      const status = this.g.state === 'stageClear' ? 'Đã hạ boss · Qua cổng ›'
+        : b.phase === 'stagger' ? 'Choáng · Chém phản công'
+          : `${enraged ? 'Cuồng nộ   ·   ' : ''}${fmtHp(b.hp)} / ${b.maxHp} HP`;
+      this.setTextIfChanged(this.bossSubTxt, status, enraged ? '#ff9a86' : '#e6c599');
     }
 
-    // Top-right Stats Card
-    this.drawPanelFrame(h, W - 202, 8, 192, 44, 0x4b5b7e, 0xe6c87a);
+    this.drawPanelFrame(h, W - 204, 10, 190, 41, 0x465760, 0xa89673);
 
     if (this.touchUiVisible) {
       const capX = DPAD_LEFT.x - 4;
@@ -2395,19 +2345,19 @@ class Fight extends Phaser.Scene {
       const capW = DPAD_RIGHT.x + DPAD_RIGHT.w - DPAD_LEFT.x + 8;
       const capH = DPAD_LEFT.h + 8;
 
-      h.fillStyle(0x080b16, 0.7).fillRoundedRect(capX, capY + 2, capW, capH, 16);
+      h.fillStyle(0x080e14, 0.7).fillRoundedRect(capX, capY + 3, capW, capH, 15);
 
       for (const dir of [-1, 1] as const) {
         const { x, y, w, h: height } = dir === -1 ? DPAD_LEFT : DPAD_RIGHT;
         const active = this.touchMove === dir;
-        const rim = active ? 0x5ef2ff : 0xe6c87a;
+        const rim = active ? 0x9ce0cc : 0xb89a70;
         const cx = x + w / 2;
         const cy = y + height / 2;
-        h.fillStyle(active ? 0x184b59 : 0x222b45, 0.86).fillRoundedRect(x, y, w, height, 12);
+        h.fillStyle(active ? 0x28514d : 0x202d37, 0.89).fillRoundedRect(x, y, w, height, 12);
         h.lineStyle(2, rim, active ? 0.95 : 0.65).strokeRoundedRect(x, y, w, height, 12);
         h.lineStyle(1, rim, active ? 0.55 : 0.24).strokeRoundedRect(x + 5, y + 5, w - 10, height - 10, 8);
-        h.lineStyle(4, active ? 0xffffff : 0xfff3df, 0.95).beginPath();
-        h.moveTo(cx - dir * 6, cy - 11).lineTo(cx + dir * 7, cy).lineTo(cx - dir * 6, cy + 11);
+        h.lineStyle(5, active ? 0xffffff : 0xfff3df, 0.95).beginPath();
+        h.moveTo(cx - dir * 8, cy - 13).lineTo(cx + dir * 9, cy).lineTo(cx - dir * 8, cy + 13);
         h.strokePath();
       }
     }

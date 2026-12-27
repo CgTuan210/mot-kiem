@@ -42,13 +42,13 @@ const makeCircleBtn = (
 });
 
 // Single source of truth for iOS/Android landscape touch layout.
-export const DPAD_LEFT: TouchRect = { x: 34, y: H - 88, w: 84, h: 62 };
-export const DPAD_RIGHT: TouchRect = { x: 128, y: H - 88, w: 84, h: 62 };
+export const DPAD_LEFT: TouchRect = { x: 34, y: H - 116, w: 96, h: 70 };
+export const DPAD_RIGHT: TouchRect = { x: 141, y: H - 116, w: 96, h: 70 };
 export const DPAD_MID_X = (DPAD_LEFT.x + DPAD_LEFT.w + DPAD_RIGHT.x) / 2;
 export const DPAD_ZONE: TouchRect = {
   x: 0,
   y: H - 150,
-  w: 230,
+  w: 250,
   h: 150,
 };
 

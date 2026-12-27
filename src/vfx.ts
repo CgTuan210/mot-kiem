@@ -100,7 +100,8 @@ const MAX_SPARKS = 100;
 const GHOST_POOL_SIZE = 18;
 const TEXT_POOL_SIZE = 16;
 const PIXEL_EFFECT_POOL_SIZE = 12;
-const BACKDROP_MARGIN = 320;
+const BACKDROP_MARGIN_X = 420;
+const BACKDROP_MARGIN_Y = 320;
 const BACKDROP_TEXTURE = 'arena-backdrop';
 const AMBIENT_INTERVAL = 1 / 20;
 
@@ -148,14 +149,14 @@ export class VfxManager {
     scene: Phaser.Scene,
     private readonly uiCamera: Phaser.Cameras.Scene2D.Camera
   ) {
-    this.backdrop = scene.add.image(-BACKDROP_MARGIN, -BACKDROP_MARGIN, '__DEFAULT').setOrigin(0).setDepth(0);
+    this.backdrop = scene.add.image(-BACKDROP_MARGIN_X, -BACKDROP_MARGIN_Y, '__DEFAULT').setOrigin(0).setDepth(0);
     this.bgGfx = scene.add.graphics().setDepth(2);
     this.bgAddGfx = scene.add.graphics().setDepth(4).setBlendMode(Phaser.BlendModes.ADD);
     this.vfxGfx = scene.add.graphics().setDepth(30);
     this.addGfx = scene.add.graphics().setDepth(32).setBlendMode(Phaser.BlendModes.ADD);
 
     this.flashRect = scene.add
-      .rectangle(W / 2, H / 2, W + 2 * BACKDROP_MARGIN, H + 2 * BACKDROP_MARGIN, 0xffffff, 0)
+      .rectangle(W / 2, H / 2, W + 2 * BACKDROP_MARGIN_X, H + 2 * BACKDROP_MARGIN_Y, 0xffffff, 0)
       .setDepth(28)
       .setScrollFactor(0)
       .setVisible(false);
@@ -273,6 +274,11 @@ export class VfxManager {
 
   triggerTransition() {
     this.transitionT = 0.46;
+  }
+
+  finishTransition() {
+    this.transitionT = 0;
+    this.wipeRect.setVisible(false);
   }
 
   addCameraPunch(dx: number, dy: number, trauma: number, zoom = 0) {
@@ -566,6 +572,8 @@ export class VfxManager {
     const shake = this.shakeTrauma * this.shakeTrauma;
     const sx = (Math.random() * 2 - 1) * 13 * shake;
     const sy = (Math.random() * 2 - 1) * 9 * shake;
+    const insetX = (cam.width - W) / 2;
+    const insetY = (cam.height - H) / 2;
     if (frame) {
       const speed = frame.zoom < this.framingZoom ? 13 : 4;
       this.framingZoom += (frame.zoom - this.framingZoom) * (1 - Math.exp(-speed * dt));
@@ -573,9 +581,10 @@ export class VfxManager {
       const zoom = Math.min(MAX_COMBAT_ZOOM, this.framingZoom + this.zoomPulse * Math.max(0, (this.framingZoom - 1) / 0.24));
       const edge = Math.max(0, W / 2 * (1 - 1 / zoom));
       const x = Phaser.Math.Clamp(this.framingX - W / 2 + this.punchX + sx, -edge, edge);
-      cam.setZoom(zoom).setScroll(x, Phaser.Math.Clamp(this.punchY + sy, -MAX_VERTICAL_SHAKE, MAX_VERTICAL_SHAKE));
+      const y = Phaser.Math.Clamp(this.punchY + sy, -MAX_VERTICAL_SHAKE, MAX_VERTICAL_SHAKE);
+      cam.setZoom(zoom).setScroll(x - insetX, y - insetY);
     } else {
-      cam.setZoom(1).setScroll(0, 0);
+      cam.setZoom(1).setScroll(-insetX, -insetY);
     }
 
     if (biome !== this.backdropBiome) this.bakeBackdrop(biome);
@@ -594,16 +603,16 @@ export class VfxManager {
     const scene = this.backdrop.scene;
     const g = new Phaser.GameObjects.Graphics(scene);
     const ba = new Phaser.GameObjects.Graphics(scene).setBlendMode(Phaser.BlendModes.ADD);
-    g.translateCanvas(BACKDROP_MARGIN, BACKDROP_MARGIN);
-    ba.translateCanvas(BACKDROP_MARGIN, BACKDROP_MARGIN);
-    const margin = BACKDROP_MARGIN;
+    g.translateCanvas(BACKDROP_MARGIN_X, BACKDROP_MARGIN_Y);
+    ba.translateCanvas(BACKDROP_MARGIN_X, BACKDROP_MARGIN_Y);
+    const margin = BACKDROP_MARGIN_X;
     const span = W + 2 * margin;
     const sky = (bands: number[]) => {
-      g.fillStyle(bands[0]).fillRect(-margin, -margin, span, margin);
+      g.fillStyle(bands[0]).fillRect(-margin, -BACKDROP_MARGIN_Y, span, BACKDROP_MARGIN_Y);
       for (let i = 0; i < bands.length; i++) g.fillStyle(bands[i]).fillRect(-margin, i * 80, span, 82);
     };
     const ground = (base: number, lip: number) => {
-      g.fillStyle(base).fillRect(-margin, FLOOR, span, H + margin - FLOOR);
+      g.fillStyle(base).fillRect(-margin, FLOOR, span, H + BACKDROP_MARGIN_Y - FLOOR);
       g.fillStyle(lip).fillRect(-margin, FLOOR, span, 12);
       for (let x = -margin; x < W + margin; x += 52) {
         const seam = FLOOR + 24 + (Math.abs(x) % 7) * 4;
@@ -634,8 +643,8 @@ export class VfxManager {
       for (let x = -margin; x < W + margin; x += 48) {
         g.fillTriangle(x, FLOOR, x + 26, FLOOR - 153 + (Math.abs(x) % 3) * 18, x + 52, FLOOR);
       }
-      g.fillStyle(0x3a5478, 0.14).fillRect(0, FLOOR - 110, W, 110);
-      g.fillStyle(0x527599, 0.12).fillRect(0, FLOOR - 54, W, 54);
+      g.fillStyle(0x3a5478, 0.14).fillRect(-margin, FLOOR - 110, span, 110);
+      g.fillStyle(0x527599, 0.12).fillRect(-margin, FLOOR - 54, span, 54);
 
       // Near pine ridge
       g.fillStyle(0x0c1522);
@@ -688,7 +697,7 @@ export class VfxManager {
         ba.fillStyle(0xffe066, rp * 0.7).fillRect(x + 50, 250, 3, 14);
         g.fillStyle(0x260f0c);
       }
-      g.fillStyle(0xff6b35, 0.08).fillRect(0, FLOOR - 74, W, 74);
+      g.fillStyle(0xff6b35, 0.08).fillRect(-margin, FLOOR - 74, span, 74);
 
       // Brazier stands and warm floor pools
       for (const x of [190, 610]) {
@@ -723,7 +732,7 @@ export class VfxManager {
         ba.fillStyle(0xd6336c, 0.45).fillRect(x - 5, top + 72, 10, 28);
         g.fillStyle(0x11061c);
       }
-      g.fillStyle(0x5c2b82, 0.12).fillRect(0, FLOOR - 80, W, 80);
+      g.fillStyle(0x5c2b82, 0.12).fillRect(-margin, FLOOR - 80, span, 80);
       for (const x of [140, 320, 500, 670]) {
         const sway = Math.sin(x * 0.02) * 14;
         g.lineStyle(3, 0x524f69, 0.78);
@@ -738,7 +747,7 @@ export class VfxManager {
       }
     }
 
-    const height = H + 2 * margin;
+    const height = H + 2 * BACKDROP_MARGIN_Y;
     const texture = scene.textures.exists(BACKDROP_TEXTURE)
       ? scene.textures.get(BACKDROP_TEXTURE) as Phaser.Textures.CanvasTexture
       : scene.textures.createCanvas(BACKDROP_TEXTURE, span, height);
