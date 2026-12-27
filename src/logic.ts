@@ -6,7 +6,7 @@ import { WEAPONS, type WeaponId } from './weapons';
 
 export const W = 800;
 export const H = 450;
-export const FLOOR = 390;
+export const FLOOR = 264;
 export const BASE_PARRY_WINDOW = 0.22;
 export const JUMP_VY = -560;
 export const GRAVITY = 1550;

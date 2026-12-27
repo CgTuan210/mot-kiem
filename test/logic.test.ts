@@ -436,7 +436,7 @@ describe('một kiếm — vũ khí, skin, quái theo đợt, savepoint & world 
         step(g, none, 0.016);
         if (g.p.y < minY) minY = g.p.y;
       }
-      expect(minY).toBeGreaterThan(220);
+      expect(FLOOR - minY).toBeLessThan(170);
       expect(minY).toBeLessThan(chargeTop);
     }
   });

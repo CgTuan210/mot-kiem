@@ -48,40 +48,7 @@ jobs:
             clean build
 
       - name: Package MotKiem-unsigned.ipa
-        working-directory: ios/App
-        run: |
-          set -euo pipefail
-          APP_PATH="build/Build/Products/Release-iphoneos/App.app"
-          if [ ! -d "$APP_PATH" ]; then
-            echo "ERROR: Built app not found at $APP_PATH" >&2
-            exit 1
-          fi
-          echo "DTSDKName: $(plutil -extract DTSDKName raw -o - "$APP_PATH/Info.plist" 2>/dev/null || echo unknown)"
-          plutil -extract UIApplicationSceneManifest xml1 -o - "$APP_PATH/Info.plist" >/dev/null || {
-            echo "ERROR: Missing UIApplicationSceneManifest in built Info.plist" >&2
-            exit 1
-          }
-          for req in "$APP_PATH/public/index.html" "$APP_PATH/capacitor.config.json" "$APP_PATH/Frameworks/Capacitor.framework"; do
-            if [ ! -e "$req" ]; then
-              echo "ERROR: Missing required bundle resource: $req" >&2
-              exit 1
-            fi
-          done
-          STAGE_DIR="ipa_stage"
-          rm -rf "$STAGE_DIR" ../../../MotKiem-unsigned.ipa
-          mkdir -p "$STAGE_DIR/Payload"
-          cp -R "$APP_PATH" "$STAGE_DIR/Payload/"
-          if [ -d "$STAGE_DIR/Payload/App.app/Frameworks" ]; then
-            for fw in "$STAGE_DIR/Payload/App.app/Frameworks"/*.framework "$STAGE_DIR/Payload/App.app/Frameworks"/*.dylib; do
-              if [ -e "$fw" ]; then
-                codesign --force --sign - "$fw"
-              fi
-            done
-          fi
-          codesign --force --sign - "$STAGE_DIR/Payload/App.app"
-          (cd "$STAGE_DIR" && zip -qry ../../../MotKiem-unsigned.ipa Payload)
-          rm -rf "$STAGE_DIR"
-          ls -lh ../../../MotKiem-unsigned.ipa
+        run: bash scripts/package-ios.sh ios/App/build/Build/Products/Release-iphoneos/App.app MotKiem-unsigned.ipa
 
       - name: Upload IPA artifact
         uses: actions/upload-artifact@v4

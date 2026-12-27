@@ -1,6 +1,7 @@
 import Phaser from 'phaser';
+import { MAX_COMBAT_ZOOM, MAX_VERTICAL_SHAKE, type frameCombat } from './combat-camera';
 import { FLOOR, H, W, type SlashKind } from './logic';
-import type { SkinConfig } from './skins';
+import { PIXEL_EFFECTS, type PixelEffectId } from './pixel-effects';
 import { ATLAS_KEY } from './sprites';
 import type { BiomeId } from './stages';
 import { WEAPONS, type WeaponId } from './weapons';
@@ -30,17 +31,10 @@ interface Ring {
   lineW: number;
 }
 
-interface SlashArc {
-  x: number;
-  y: number;
-  dir: number;
-  weapon: WeaponId;
-  kind: SlashKind;
-  outer: number;
-  mid: number;
-  core: number;
-  life: number;
-  maxLife: number;
+interface PixelEffect {
+  sprite: Phaser.GameObjects.Image;
+  id: PixelEffectId;
+  elapsed: number;
 }
 
 interface Starburst {
@@ -63,15 +57,6 @@ interface CutLine {
   maxLife: number;
   color: number;
   core: number;
-}
-
-interface GroundCrack {
-  x: number;
-  y: number;
-  w: number;
-  life: number;
-  maxLife: number;
-  color: number;
 }
 
 interface LightPool {
@@ -114,7 +99,8 @@ interface FloatingText {
 const MAX_SPARKS = 100;
 const GHOST_POOL_SIZE = 18;
 const TEXT_POOL_SIZE = 16;
-const ARC_STEPS = 18;
+const PIXEL_EFFECT_POOL_SIZE = 12;
+const BACKDROP_MARGIN = 320;
 
 export class VfxManager {
   private bgGfx: Phaser.GameObjects.Graphics;
@@ -128,10 +114,10 @@ export class VfxManager {
 
   private sparks: Spark[] = [];
   private rings: Ring[] = [];
-  private slashes: SlashArc[] = [];
+  private pixelEffects: PixelEffect[] = [];
+  private pixelEffectCursor = 0;
   private bursts: Starburst[] = [];
   private cutLines: CutLine[] = [];
-  private cracks: GroundCrack[] = [];
   private dynamicLights: LightPool[] = [];
   private motes: Mote[] = [];
 
@@ -139,11 +125,6 @@ export class VfxManager {
   private ghostCursor = 0;
   private textPool: FloatingText[] = [];
   private textCursor = 0;
-
-  private outerX = new Float32Array(ARC_STEPS + 1);
-  private outerY = new Float32Array(ARC_STEPS + 1);
-  private innerX = new Float32Array(ARC_STEPS + 1);
-  private innerY = new Float32Array(ARC_STEPS + 1);
 
   private currentBiome: BiomeId = 'forest';
   private flashAlpha = 0;
@@ -155,9 +136,14 @@ export class VfxManager {
   private punchX = 0;
   private punchY = 0;
   private zoomPulse = 0;
+  private framingX = W / 2;
+  private framingZoom = 1;
   private elapsed = 0;
 
-  constructor(scene: Phaser.Scene) {
+  constructor(
+    scene: Phaser.Scene,
+    private readonly uiCamera: Phaser.Cameras.Scene2D.Camera
+  ) {
     this.bgGfx = scene.add.graphics().setDepth(0);
     this.bgAddGfx = scene.add.graphics().setDepth(4).setBlendMode(Phaser.BlendModes.ADD);
     this.vfxGfx = scene.add.graphics().setDepth(30);
@@ -165,7 +151,7 @@ export class VfxManager {
     this.fgGfx = scene.add.graphics().setDepth(36);
 
     this.flashRect = scene.add
-      .rectangle(W / 2, H / 2, W + 80, H + 80, 0xffffff, 0)
+      .rectangle(W / 2, H / 2, W + 2 * BACKDROP_MARGIN, H + 2 * BACKDROP_MARGIN, 0xffffff, 0)
       .setDepth(28)
       .setScrollFactor(0);
     this.wipeRect = scene.add
@@ -212,6 +198,11 @@ export class VfxManager {
       this.textPool.push({ text, active: false, vy: -40, life: 0, maxLife: 1, pop: false });
     }
 
+    for (let i = 0; i < PIXEL_EFFECT_POOL_SIZE; i++) {
+      const sprite = scene.add.image(0, 0, 'sword-slash', 0).setDepth(31).setVisible(false);
+      this.pixelEffects.push({ sprite, id: 'sword-slash', elapsed: 0 });
+    }
+
     this.initMotes('forest');
   }
 
@@ -246,10 +237,9 @@ export class VfxManager {
   clearTransient() {
     this.sparks.length = 0;
     this.rings.length = 0;
-    this.slashes.length = 0;
+    for (const effect of this.pixelEffects) effect.sprite.setVisible(false);
     this.bursts.length = 0;
     this.cutLines.length = 0;
-    this.cracks.length = 0;
     this.dynamicLights.length = 0;
     for (const g of this.ghostPool) {
       g.active = false;
@@ -264,6 +254,8 @@ export class VfxManager {
     this.punchX = 0;
     this.punchY = 0;
     this.zoomPulse = 0;
+    this.framingX = W / 2;
+    this.framingZoom = 1;
     this.portalLabel.setVisible(false);
   }
 
@@ -288,44 +280,33 @@ export class VfxManager {
     this.flashAlpha = Math.max(this.flashAlpha, alpha);
   }
 
-  spawnSlash(x: number, y: number, dir: number, weapon: WeaponId, kind: SlashKind, skin: SkinConfig) {
-    const dur =
-      kind === 'ulti' || kind === 'parryCounter'
-        ? 0.28
-        : weapon === 'greatsword'
-          ? 0.29
-          : weapon === 'dualblades'
-            ? 0.16
-            : 0.21;
+  spawnSlash(x: number, y: number, dir: number, weapon: WeaponId, kind: SlashKind) {
+    const scale = 1.24 * WEAPONS[weapon].slashScale;
+    let effect: PixelEffectId = 'sword-slash';
+    if (kind === 'dashThrust') effect = 'thrust';
+    else if (kind === 'parryCounter') {
+      effect = weapon === 'greatsword' ? 'heavy-cleave' : weapon === 'dualblades' ? 'double-slash' : 'thrust';
+    } else if (kind === 'combo3') {
+      effect = weapon === 'greatsword' ? 'heavy-cleave' : 'double-slash';
+    } else if (weapon === 'dualblades' && kind === 'combo2') effect = 'double-slash';
 
-    // Weapon-signature outer/mid colors mixed with skin tint for ultra clear readability
-    let outer = skin.slashOuterNum;
-    let mid = skin.slashMidNum;
-    let core = skin.slashCoreNum;
-    if (weapon === 'greatsword') {
-      outer = 0xc92a2a;
-      mid = 0xffa94d;
-      core = 0xfff9db;
-    } else if (weapon === 'dualblades') {
-      outer = 0x7048e8;
-      mid = 0x66d9e8;
-      core = 0xffffff;
-    } else if (kind === 'parryCounter') {
-      outer = 0x1098ad;
-      mid = 0xffe066;
-      core = 0xffffff;
-    }
-
-    this.slashes.push({ x, y, dir, weapon, kind, outer, mid, core, life: dur, maxLife: dur });
-
-    if (weapon === 'greatsword' && (kind === 'combo3' || kind === 'ulti' || kind === 'parryCounter')) {
-      this.spawnGroundCrack(x + dir * 48, FLOOR, kind === 'ulti' ? 116 : 74, 0xff922b);
-      this.spawnHitSparks(x + dir * 44, FLOOR - 6, dir, 14, 0xffd43b, true);
-    }
+    this.spawnPixelEffect(effect, x, y, dir, scale, kind === 'air' ? 18 * dir : kind === 'combo2' ? -12 * dir : 0);
   }
 
-  spawnGroundCrack(x: number, y: number, w: number, color = 0xff922b) {
-    this.cracks.push({ x, y, w, life: 0.55, maxLife: 0.55, color });
+  spawnPixelEffect(id: PixelEffectId, x: number, y: number, dir = 1, scale = 1, angle = 0) {
+    const effect = this.pixelEffects[this.pixelEffectCursor];
+    this.pixelEffectCursor = (this.pixelEffectCursor + 1) % this.pixelEffects.length;
+    const def = PIXEL_EFFECTS[id];
+    effect.id = id;
+    effect.elapsed = 0;
+    effect.sprite
+      .setTexture(id, 0)
+      .setOrigin(def.x / def.width, def.y / def.height)
+      .setPosition(x, y)
+      .setScale(dir * scale, scale)
+      .setAngle(angle)
+      .setAlpha(1)
+      .setVisible(true);
   }
 
   spawnSavepointBurst(x: number, y: number) {
@@ -439,7 +420,8 @@ export class VfxManager {
     color = '#ffffff',
     size = 18,
     pop = true,
-    dur = 0.72
+    dur = 0.72,
+    screenSpace = false
   ) {
     const slot = this.textPool[this.textCursor];
     this.textCursor = (this.textCursor + 1) % TEXT_POOL_SIZE;
@@ -448,6 +430,8 @@ export class VfxManager {
     slot.life = dur;
     slot.maxLife = dur;
     slot.pop = pop;
+    slot.text.cameraFilter = screenSpace ? this.uiCamera.scene.cameras.main.id : this.uiCamera.id;
+    slot.text.setDepth(screenSpace ? 58 : 42);
     slot.text
       .setText(label)
       .setColor(color)
@@ -465,7 +449,8 @@ export class VfxManager {
     cam: Phaser.Cameras.Scene2D.Camera,
     playerX: number,
     gateOpen: boolean,
-    portalText = 'TIẾP ▶'
+    portalText = 'TIẾP ▶',
+    frame?: ReturnType<typeof frameCombat>
   ) {
     this.elapsed += dt;
     if (this.currentBiome !== biome) this.resetStage(biome);
@@ -527,10 +512,15 @@ export class VfxManager {
       r.r = 8 + (r.maxR - 8) * (1 - Math.pow(1 - prog, 3));
     }
 
-    for (let i = this.slashes.length - 1; i >= 0; i--) {
-      this.slashes[i].life -= dt;
-      if (this.slashes[i].life <= 0) this.slashes.splice(i, 1);
+    for (const effect of this.pixelEffects) {
+      if (!effect.sprite.visible) continue;
+      const def = PIXEL_EFFECTS[effect.id];
+      effect.elapsed += dt;
+      const phase = effect.elapsed / def.duration;
+      if (phase >= 1) effect.sprite.setVisible(false);
+      else effect.sprite.setFrame(Math.floor(phase * def.frames)).setAlpha(Math.min(1, (1 - phase) / 0.24));
     }
+
     for (let i = this.bursts.length - 1; i >= 0; i--) {
       this.bursts[i].life -= dt;
       if (this.bursts[i].life <= 0) this.bursts.splice(i, 1);
@@ -538,10 +528,6 @@ export class VfxManager {
     for (let i = this.cutLines.length - 1; i >= 0; i--) {
       this.cutLines[i].life -= dt;
       if (this.cutLines[i].life <= 0) this.cutLines.splice(i, 1);
-    }
-    for (let i = this.cracks.length - 1; i >= 0; i--) {
-      this.cracks[i].life -= dt;
-      if (this.cracks[i].life <= 0) this.cracks.splice(i, 1);
     }
 
     for (let i = 0; i < this.ghostPool.length; i++) {
@@ -594,8 +580,17 @@ export class VfxManager {
     const shake = this.shakeTrauma * this.shakeTrauma;
     const sx = (Math.random() * 2 - 1) * 13 * shake;
     const sy = (Math.random() * 2 - 1) * 9 * shake;
-    cam.setScroll(this.punchX + sx, this.punchY + sy);
-    cam.setZoom(1 + this.zoomPulse);
+    if (frame) {
+      const speed = frame.zoom < this.framingZoom ? 13 : 4;
+      this.framingZoom += (frame.zoom - this.framingZoom) * (1 - Math.exp(-speed * dt));
+      this.framingX += (frame.x - this.framingX) * (1 - Math.exp(-9 * dt));
+      const zoom = Math.min(MAX_COMBAT_ZOOM, this.framingZoom + this.zoomPulse * Math.max(0, (this.framingZoom - 1) / 0.24));
+      const edge = Math.max(0, W / 2 * (1 - 1 / zoom));
+      const x = Phaser.Math.Clamp(this.framingX - W / 2 + this.punchX + sx, -edge, edge);
+      cam.setZoom(zoom).setScroll(x, Phaser.Math.Clamp(this.punchY + sy, -MAX_VERTICAL_SHAKE, MAX_VERTICAL_SHAKE));
+    } else {
+      cam.setZoom(1).setScroll(0, 0);
+    }
 
     this.drawParallaxBackdrop(biome, playerX - W / 2, gateOpen, portalText);
     this.drawDynamicVfx(biome);
@@ -611,11 +606,26 @@ export class VfxManager {
     const midShift = -shift * 0.1;
     const nearShift = -shift * 0.18;
     const t = this.elapsed;
+    const margin = BACKDROP_MARGIN;
+    const span = W + 2 * margin;
+    const sky = (bands: number[]) => {
+      g.fillStyle(bands[0]).fillRect(-margin, -margin, span, margin);
+      for (let i = 0; i < bands.length; i++) g.fillStyle(bands[i]).fillRect(-margin, i * 80, span, 82);
+    };
+    const ground = (base: number, lip: number) => {
+      g.fillStyle(base).fillRect(-margin, FLOOR, span, H + margin - FLOOR);
+      g.fillStyle(lip).fillRect(-margin, FLOOR, span, 12);
+      for (let x = -margin; x < W + margin; x += 52) {
+        const seam = FLOOR + 24 + (Math.abs(x) % 7) * 4;
+        g.fillStyle(lip, 0.35).fillRect(x, seam, 32, 3);
+        g.fillStyle(lip, 0.18).fillRect(x + 19, seam + 38, 24, 2);
+      }
+    };
 
     if (biome === 'forest') {
       // HD-2D Rừng Trăng Xám: layered sky, moon halo, volumetric god rays, mist bands, pines, tombstones
       const bands = [0x09101d, 0x10192e, 0x172540, 0x1f3252, 0x263c5e];
-      for (let i = 0; i < 5; i++) g.fillStyle(bands[i]).fillRect(0, i * 80, W, 82);
+      sky(bands);
       const mx = 610 + farShift;
       ba.fillStyle(0x74c0fc, 0.09).fillCircle(mx, 102, 118);
       ba.fillStyle(0xdde7f5, 0.14).fillCircle(mx, 102, 72);
@@ -640,18 +650,18 @@ export class VfxManager {
 
       // Far pine ridge + soft horizon fog gradient
       g.fillStyle(0x121d30);
-      for (let x = -40; x < W + 80; x += 48) {
+      for (let x = -margin; x < W + margin; x += 48) {
         const px = x + midShift;
-        g.fillTriangle(px, FLOOR, px + 26, 208 + (Math.abs(x) % 3) * 18, px + 52, FLOOR);
+        g.fillTriangle(px, FLOOR, px + 26, FLOOR - 153 + (Math.abs(x) % 3) * 18, px + 52, FLOOR);
       }
       g.fillStyle(0x3a5478, 0.14).fillRect(0, FLOOR - 110, W, 110);
       g.fillStyle(0x527599, 0.12).fillRect(0, FLOOR - 54, W, 54);
 
       // Near pine ridge
       g.fillStyle(0x0c1522);
-      for (let x = -60; x < W + 100; x += 62) {
+      for (let x = -margin; x < W + margin; x += 62) {
         const px = x + nearShift;
-        g.fillTriangle(px, FLOOR, px + 34, 240 + (Math.abs(x) % 4) * 14, px + 68, FLOOR);
+        g.fillTriangle(px, FLOOR, px + 34, FLOOR - 123 + (Math.abs(x) % 4) * 14, px + 68, FLOOR);
       }
       // Mossy tombstones w/ moonlight top highlight
       for (const tx of [140, 320, 520, 680]) {
@@ -663,9 +673,8 @@ export class VfxManager {
         g.fillRect(x + 12, FLOOR - 18, 12, 4);
       }
       // Forest ground w/ rim specular strip
-      g.fillStyle(0x101720).fillRect(0, FLOOR, W, H - FLOOR);
-      g.fillStyle(0x233b30).fillRect(0, FLOOR, W, 12);
-      g.fillStyle(0x4b7a58).fillRect(0, FLOOR, W, 3);
+      ground(0x101720, 0x233b30);
+      g.fillStyle(0x4b7a58).fillRect(-margin, FLOOR, span, 3);
       ba.fillStyle(0x74c0fc, 0.08).fillRect(0, FLOOR - 4, W, 8);
       g.lineStyle(2, 0x67a86f, 0.85);
       for (let gx = 16; gx < W; gx += 34) {
@@ -676,7 +685,7 @@ export class VfxManager {
     } else if (biome === 'temple') {
       // HD-2D Đền Lửa Cổ: ember sun, drifting volumetric fire glow, rune arches, braziers w/ floor lights
       const bands = [0x120605, 0x220a08, 0x36110c, 0x521a10, 0x6b2214];
-      for (let i = 0; i < 5; i++) g.fillStyle(bands[i]).fillRect(0, i * 80, W, 82);
+      sky(bands);
       const mx = 400 + farShift;
       ba.fillStyle(0xff6b35, 0.18).fillCircle(mx, 128, 148);
       ba.fillStyle(0xff922b, 0.25).fillCircle(mx, 128, 86);
@@ -716,9 +725,8 @@ export class VfxManager {
         g.fillStyle(0xff6b35, 0.9).fillTriangle(x - 12, FLOOR - 60, x, FLOOR - 60 - fh, x + 12, FLOOR - 60);
         g.fillStyle(0xffe066, 0.95).fillTriangle(x - 6, FLOOR - 60, x, FLOOR - 60 - fh * 0.65, x + 6, FLOOR - 60);
       }
-      g.fillStyle(0x160907).fillRect(0, FLOOR, W, H - FLOOR);
-      g.fillStyle(0x4d1d14).fillRect(0, FLOOR, W, 12);
-      ba.fillStyle(0xff6b35, 0.5 + 0.2 * Math.sin(t * 4)).fillRect(0, FLOOR, W, 4);
+      ground(0x160907, 0x4d1d14);
+      ba.fillStyle(0xff6b35, 0.5 + 0.2 * Math.sin(t * 4)).fillRect(-margin, FLOOR, span, 4);
       for (let x = 24; x < W; x += 96) {
         g.fillStyle(0xff6b35, 0.72).fillRect(x, FLOOR + 15, 42, 4);
         ba.fillStyle(0xffe066, 0.65).fillRect(x + 8, FLOOR + 15, 24, 3);
@@ -726,7 +734,7 @@ export class VfxManager {
     } else {
       // HD-2D Thành Hắc Ám: blood moon, lightning god rays, gothic spires, swinging chains
       const bands = [0x080410, 0x130721, 0x210b33, 0x301040, 0x3d144a];
-      for (let i = 0; i < 5; i++) g.fillStyle(bands[i]).fillRect(0, i * 80, W, 82);
+      sky(bands);
       if (this.lightningAlpha > 0.02) {
         ba.fillStyle(0xf3d9fa, this.lightningAlpha).fillRect(0, 0, W, FLOOR);
       }
@@ -755,9 +763,8 @@ export class VfxManager {
         g.lineBetween(x, 0, x + sway, 190 + (cx % 3) * 32);
         g.fillStyle(0x787499).fillCircle(x + sway, 190 + (cx % 3) * 32, 4);
       }
-      g.fillStyle(0x0b0512).fillRect(0, FLOOR, W, H - FLOOR);
-      g.fillStyle(0x3a1d54).fillRect(0, FLOOR, W, 12);
-      ba.fillStyle(0xda77f2, 0.42).fillRect(0, FLOOR, W, 3);
+      ground(0x0b0512, 0x3a1d54);
+      ba.fillStyle(0xda77f2, 0.42).fillRect(-margin, FLOOR, span, 3);
       for (let x = 0; x < W; x += 48) {
         ba.fillStyle(0x9c36b5, 0.25).fillRect(x + 6, FLOOR + 16, 30, 3);
       }
@@ -785,45 +792,6 @@ export class VfxManager {
     }
   }
 
-  private drawCrescentArc(
-    g: Phaser.GameObjects.Graphics,
-    s: SlashArc,
-    startAngle: number,
-    endAngle: number,
-    radius: number,
-    thick: number,
-    widthMult: number,
-    squashY: number,
-    color: number,
-    passAlpha: number
-  ) {
-    const ox = this.outerX;
-    const oy = this.outerY;
-    const ix = this.innerX;
-    const iy = this.innerY;
-    for (let k = 0; k <= ARC_STEPS; k++) {
-      const u = k / ARC_STEPS;
-      const a = startAngle + (endAngle - startAngle) * u;
-      // Tapered crescent: thick near leading front tip (u ~ 0.7), razor needle at tail (u -> 0) and point (u -> 1)
-      const leadBias = Math.pow(Math.sin(Math.PI * u), 0.75) * (0.42 + 0.85 * u);
-      const curR = radius + Math.sin(Math.PI * u) * 10;
-      const curW = thick * widthMult * leadBias;
-      const cosA = Math.cos(a) * s.dir;
-      const sinA = Math.sin(a) * squashY;
-      ox[k] = s.x + cosA * curR;
-      oy[k] = s.y + sinA * curR;
-      ix[k] = s.x + cosA * Math.max(6, curR - curW);
-      iy[k] = s.y + sinA * Math.max(6, curR - curW);
-    }
-    g.fillStyle(color, passAlpha);
-    g.beginPath();
-    g.moveTo(ox[0], oy[0]);
-    for (let k = 1; k <= ARC_STEPS; k++) g.lineTo(ox[k], oy[k]);
-    for (let k = ARC_STEPS; k >= 0; k--) g.lineTo(ix[k], iy[k]);
-    g.closePath();
-    g.fillPath();
-  }
-
   private drawDynamicVfx(biome: BiomeId) {
     const g = this.vfxGfx;
     const ag = this.addGfx;
@@ -831,16 +799,6 @@ export class VfxManager {
     g.clear();
     ag.clear();
     fg.clear();
-
-    // Ground cracks from heavy greatsword slams
-    for (let i = 0; i < this.cracks.length; i++) {
-      const c = this.cracks[i];
-      const a = Math.max(0, c.life / c.maxLife);
-      g.lineStyle(3, 0x0b080a, a * 0.9).lineBetween(c.x - c.w * 0.5, c.y + 2, c.x + c.w * 0.5, c.y + 2);
-      ag.lineStyle(2, c.color, a * 0.85).lineBetween(c.x - c.w * 0.42, c.y + 1, c.x + c.w * 0.42, c.y + 1);
-      g.lineStyle(2, 0xffe066, a * 0.7).lineBetween(c.x - 16, c.y + 2, c.x - 32, c.y - 8);
-      g.lineBetween(c.x + 12, c.y + 2, c.x + 30, c.y - 9);
-    }
 
     // Background motes + soft foreground bokeh motes for HD-2D parallax depth
     const moteColor = biome === 'forest' ? 0xbef574 : biome === 'temple' ? 0xff922b : 0xda77f2;
@@ -854,86 +812,14 @@ export class VfxManager {
       }
     }
 
-    // Multi-layered Tapered Crescent Slash VFX with 5-frame smear fade-out trails!
-    for (let i = 0; i < this.slashes.length; i++) {
-      const s = this.slashes[i];
-      const prog = 1 - s.life / s.maxLife;
-      const alpha = Math.max(0, 1 - prog * prog);
-      const wScale = WEAPONS[s.weapon].slashScale;
-      const mult = s.kind === 'ulti' || s.kind === 'parryCounter' ? 1.38 : s.kind === 'combo3' ? 1.2 : 1.0;
-
-      if (s.kind === 'dashThrust') {
-        // Piercing wind-spear thrust + slipstream lines
-        const len = (118 * wScale) * (0.65 + Math.min(0.45, prog * 0.9));
-        const tx = s.x + s.dir * len;
-        const h = (14 + (1 - prog) * 10) * wScale;
-        ag.fillStyle(s.outer, alpha * 0.5).fillTriangle(s.x - s.dir * 8, s.y - h, s.x - s.dir * 8, s.y + h, tx, s.y);
-        ag.fillStyle(s.mid, alpha * 0.85).fillTriangle(s.x, s.y - h * 0.65, s.x, s.y + h * 0.65, tx + s.dir * 12, s.y);
-        ag.fillStyle(s.core, alpha).fillTriangle(s.x + s.dir * 6, s.y - h * 0.25, s.x + s.dir * 6, s.y + h * 0.25, tx + s.dir * 18, s.y);
-        ag.lineStyle(2, s.core, alpha * 0.7).lineBetween(s.x - s.dir * 24, s.y - 11, tx - s.dir * 18, s.y - 7);
-        ag.lineBetween(s.x - s.dir * 24, s.y + 11, tx - s.dir * 18, s.y + 7);
-        continue;
-      }
-
-      const radius = 56 * wScale * mult;
-      const thick = (s.weapon === 'greatsword' ? 26 : s.weapon === 'dualblades' ? 12 : 16) * mult * (1 - prog * 0.42);
-      let startBase = -1.6;
-      let endBase = 1.25;
-      let squashY = 0.72;
-      if (s.kind === 'combo2') {
-        startBase = 1.35;
-        endBase = -1.65;
-        squashY = 0.86;
-      } else if (s.kind === 'combo3' || s.kind === 'ulti') {
-        startBase = -2.15;
-        endBase = 1.22;
-        squashY = 0.94;
-      } else if (s.kind === 'air') {
-        startBase = -0.8;
-        endBase = 2.05;
-        squashY = 0.9;
-      }
-
-      // Sweep front head dynamically & leave 5 receding smear trail segments
-      const headU = Math.min(1, 0.42 + prog * 0.95);
-      for (let tr = 4; tr >= 0; tr--) {
-        const lag = tr * 0.08;
-        const localStart = startBase + (endBase - startBase) * Math.max(0, headU - 0.78 - lag);
-        const localEnd = startBase + (endBase - startBase) * Math.max(0.05, headU - lag * 0.55);
-        const trAlpha = alpha * (tr === 0 ? 1.0 : 0.46 - tr * 0.09);
-        const trThick = thick * (1 - tr * 0.14);
-        if (trAlpha <= 0.02) continue;
-
-        if (tr === 0) {
-          // Primary glowing crescent (outer aura -> mid gradient body -> bright white core)
-          this.drawCrescentArc(g, s, localStart, localEnd, radius, trThick, 1.35, squashY, s.outer, trAlpha * 0.45);
-          this.drawCrescentArc(ag, s, localStart, localEnd, radius, trThick, 1.65, squashY, s.outer, trAlpha * 0.45);
-          this.drawCrescentArc(ag, s, localStart, localEnd, radius, trThick, 1.0, squashY, s.mid, trAlpha * 0.88);
-          this.drawCrescentArc(ag, s, localStart, localEnd, radius, trThick, 0.36, squashY, s.core, trAlpha);
-        } else {
-          this.drawCrescentArc(ag, s, localStart, localEnd, radius - tr * 2.5, trThick, 0.88, squashY, tr % 2 === 0 ? s.mid : s.outer, trAlpha);
-        }
-      }
-
-      // Dualblades signature crossed X-Slash second opposing crescent!
-      if (s.weapon === 'dualblades') {
-        const xScale = s.kind === 'combo3' || s.kind === 'parryCounter' || s.kind === 'ulti' ? 1.0 : 0.86;
-        this.drawCrescentArc(ag, s, -startBase * 0.9, -endBase * 0.9, radius * xScale, thick * 0.9, 1.2, 0.86, s.mid, alpha * 0.72);
-        this.drawCrescentArc(ag, s, -startBase * 0.9, -endBase * 0.9, radius * xScale, thick * 0.9, 0.32, 0.86, s.core, alpha * 0.86);
-      }
-
-      // Subtle illumination on floor beneath slash arc
-      ag.fillStyle(s.mid, alpha * 0.16).fillEllipse(s.x + s.dir * 38, FLOOR + 2, radius * 1.4, 22);
-    }
-
     // Impact Cut Lines
     for (let i = 0; i < this.cutLines.length; i++) {
       const c = this.cutLines[i];
       const a = Math.max(0, c.life / c.maxLife);
       const dx = Math.cos(c.angle) * (c.len * 0.5);
       const dy = Math.sin(c.angle) * (c.len * 0.5);
-      ag.lineStyle(Math.max(2, 16 * a), c.color, a * 0.75).lineBetween(c.x - dx, c.y - dy, c.x + dx, c.y + dy);
-      ag.lineStyle(Math.max(1, 5 * a), c.core, a).lineBetween(c.x - dx * 1.12, c.y - dy * 1.12, c.x + dx * 1.12, c.y + dy * 1.12);
+      ag.lineStyle(Math.max(2, 9 * a), c.color, a * 0.75).lineBetween(c.x - dx, c.y - dy, c.x + dx, c.y + dy);
+      ag.lineStyle(Math.max(1, 3 * a), c.core, a).lineBetween(c.x - dx * 1.12, c.y - dy * 1.12, c.x + dx * 1.12, c.y + dy * 1.12);
     }
 
     // Shockwave Rings

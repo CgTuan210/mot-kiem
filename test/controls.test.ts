@@ -30,6 +30,18 @@ describe('controls — touch layout & slide/drag', () => {
     expect(resolveActionButton(W / 2, H / 2)).toBeNull();
   });
 
+  it('viền nút hành động vẫn nhận đúng thao tác khi có vùng chạm mở rộng', () => {
+    for (const button of Object.values(ACTION_BUTTONS)) {
+      for (const neighbor of Object.values(ACTION_BUTTONS)) {
+        if (neighbor === button) continue;
+        const dx = neighbor.cx - button.cx;
+        const dy = neighbor.cy - button.cy;
+        const rim = (button.r - 1) / Math.hypot(dx, dy);
+        expect(resolveActionButton(button.cx + dx * rim, button.cy + dy * rim, 10)).toBe(button.id);
+      }
+    }
+  });
+
   it('mọi nút nằm trong vùng an toàn safe-area màn hình ngang', () => {
     for (const btn of Object.values(ACTION_BUTTONS)) {
       expect(btn.x).toBeGreaterThanOrEqual(24);
