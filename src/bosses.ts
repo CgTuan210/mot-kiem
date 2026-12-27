@@ -256,8 +256,11 @@ export function computeBossRestScale(hp: number, maxHp: number, ngPlus = false):
 }
 
 export function getBossMove(id: BossId, moveId: string): BossMoveDef {
-  const cfg = getBossConfig(id);
-  return cfg.moves.find((m) => m.id === moveId) ?? cfg.moves[0];
+  const moves = getBossConfig(id).moves;
+  for (let i = 0; i < moves.length; i++) {
+    if (moves[i].id === moveId) return moves[i];
+  }
+  return moves[0];
 }
 
 export interface BossAIContext {
