@@ -1,6 +1,6 @@
 export type WeaponId = 'sword' | 'greatsword' | 'dualblades' | 'spear' | 'bloodblade';
 export type SkinId = 'knight' | 'rogue' | 'ironclad';
-export type BiomeId = 'forest' | 'temple' | 'citadel';
+export type BiomeId = 'forest' | 'temple' | 'snow' | 'citadel';
 export type EnemyKind =
   | 'grunt'
   | 'archer'
@@ -10,7 +10,9 @@ export type EnemyKind =
   | 'mage'
   | 'assassin'
   | 'flyer'
-  | 'warden';
+  | 'warden'
+  | 'frostWolf'
+  | 'iceSeer';
 
 export type BossId =
   | 'rust_knight'
@@ -18,7 +20,8 @@ export type BossId =
   | 'red_executioner'
   | 'lava_colossus'
   | 'shadow_king'
-  | 'dark_lord';
+  | 'dark_lord'
+  | 'frost_regent';
 
 export type SkillId =
   | 'kd_finisher'
@@ -36,7 +39,7 @@ export type SkillId =
 
 export type SkillBranch = 'kiem' | 'thu' | 'anh';
 export type RuneId = 'fire' | 'ice' | 'lightning' | 'blood' | 'wind';
-export type MaterialId = 'ironShard' | 'emberCore' | 'voidEssence' | 'bloodJade';
+export type MaterialId = 'ironShard' | 'emberCore' | 'iceCrystal' | 'voidEssence' | 'bloodJade';
 export type MaterialsBag = Record<MaterialId, number>;
 
 export type BoonId =
@@ -112,7 +115,7 @@ export type ProjectileKind =
   | 'bolt';
 
 export type HazardKind = 'fire' | 'lava' | 'curse' | 'pillar' | 'warning' | 'bomb';
-export type TrapKind = 'spikes' | 'fireVent';
+export type TrapKind = 'spikes' | 'fireVent' | 'iceVent';
 export type ChestRewardKind = 'materials' | 'heal' | 'runeShard';
 
 export type Input = {
@@ -367,6 +370,7 @@ export type EvType =
   | 'bossPhaseChange'
   | 'bossCounter'
   | 'projHit'
+  | 'iceVent'
   | 'boltShot'
   | 'shieldBlocked'
   | 'shieldBreak'
@@ -414,6 +418,8 @@ export type GameEvent = {
   marks?: number;
   label?: string;
   rewardType?: ChestRewardKind;
+  material?: MaterialId;
+  quantity?: number;
   bossId?: BossId;
   affix?: EliteAffix;
   moveId?: string;

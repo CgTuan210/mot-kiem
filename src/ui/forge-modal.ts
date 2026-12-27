@@ -88,7 +88,7 @@ export class ForgeModal {
     // Materials bar
     MATERIAL_LIST.forEach((mId, i) => {
       const m = MATERIALS[mId];
-      const mx = 264 + i * 104;
+      const mx = 241 + i * 91;
       const dot = scene.add.rectangle(mx, 34, 8, 8, m.hex);
       const t = scene.add
         .text(mx + 8, 34, '', { fontFamily: FONT, fontSize: '10px', fontStyle: 'bold', color: m.color })

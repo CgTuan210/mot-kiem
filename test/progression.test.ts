@@ -17,17 +17,17 @@ import {
   defaultProgress,
   equipRuneAction,
   loadProgress,
-  migrateV4ToV5,
+  migrateV4Progress,
   recordBossRushClear,
   recordStageClear,
   saveProgress,
   upgradeWeaponAction,
 } from '../src/progress';
-import { STAGES, buildBossRushSegments } from '../src/stages';
+import { STAGES, buildBossRushSegments, findStageIndex } from '../src/stages';
 
 const none: Input = { move: 0, jump: false, dash: 0, slash: false, block: false };
 
-describe('tiến trình v5, migration v4->v5, lò rèn, boon, chế độ chơi & chống double-hit', () => {
+describe('tiến trình v6, migration v4 và v5, lò rèn, boon, chế độ chơi & chống double-hit', () => {
   let prevStorage: Storage;
   let store: Record<string, string>;
 
@@ -55,7 +55,7 @@ describe('tiến trình v5, migration v4->v5, lò rèn, boon, chế độ chơi 
     });
   });
 
-  it('migration v4 -> v5 giữ nguyên ải đã mở, kỷ lục, checkpoint và cấp điểm võ học + nguyên liệu', () => {
+  it('migration v4 -> v6 giữ nguyên ải đã mở, kỷ lục, checkpoint và cấp điểm võ học + nguyên liệu', () => {
     const v4 = {
       unlockedStage: 3,
       records: {
@@ -73,23 +73,63 @@ describe('tiến trình v5, migration v4->v5, lò rèn, boon, chế độ chơi 
     };
     store['motkiem_progress_v4'] = JSON.stringify(v4);
     const loaded = loadProgress();
-    expect(loaded.version).toBe(5);
-    expect(loaded.unlockedStage).toBe(3);
+    expect(loaded.version).toBe(6);
+    expect(loaded.unlockedStage).toBe(4);
     expect(loaded.records[0]).toEqual({ stars: 3, bestTime: 48.2 });
-    expect(loaded.records[2]).toEqual({ stars: 3, bestTime: 65.1 });
+    expect(loaded.records[3]).toEqual({ stars: 3, bestTime: 65.1 });
     expect(loaded.checkpoint?.weaponId).toBe('greatsword');
     expect(loaded.skillPointsEarned).toBeGreaterThanOrEqual(5);
     expect(loaded.materials.ironShard).toBeGreaterThan(4);
     expect(loaded.challenges.bossesCleared.length).toBe(3);
 
-    // Direct migrateV4ToV5 on invalid input falls back safely
-    expect(migrateV4ToV5(null).version).toBe(5);
+    // Direct migrateV4Progress on invalid input falls back safely
+    expect(migrateV4Progress(null).version).toBe(6);
+  });
+
+  it('remaps every V5 chapter reference, retains other progress, and persists stage IDs', () => {
+    const v5 = {
+      ...defaultProgress(), version: 5, unlockedStage: 5,
+      records: { 2: { stars: 1, bestTime: 61 }, 4: { stars: 2, bestTime: 88 }, 5: { stars: 3, bestTime: 99 } },
+      challenges: { noHitStages: [4], basicWeaponStages: [2, 5], bossesCleared: ['dark_lord'], achievements: ['first_clear'] },
+      checkpoint: { stageIndex: 4, segmentIndex: 1, x: 255, weaponId: 'sword', skinId: 'knight', runBoons: ['wind'] },
+      weaponLevels: { ...defaultProgress().weaponLevels, sword: 4 },
+      materials: { ironShard: 19, emberCore: 10, voidEssence: 4, bloodJade: 5 },
+    };
+    store.motkiem_progress_v5 = JSON.stringify(v5);
+    const data = loadProgress();
+    const last = findStageIndex('citadel-2');
+    const citadel = findStageIndex('citadel-1');
+    const temple = findStageIndex('temple-1');
+    expect(data.unlockedStage).toBe(last);
+    expect(data.ngPlusUnlocked).toBe(true);
+    expect(data.records[citadel]).toEqual(v5.records[4]);
+    expect(data.records[findStageIndex('snow-1')]).toBeUndefined();
+    expect(data.challenges.noHitStages).toEqual([citadel]);
+    expect(data.challenges.basicWeaponStages).toEqual([temple, last]);
+    expect(data.checkpoint).toMatchObject({ stageIndex: citadel, segmentIndex: 1, x: 255 });
+    expect(data.weaponLevels.sword).toBe(4);
+    expect(data.materials).toEqual({ ...v5.materials, iceCrystal: 0 });
+    const saved = JSON.parse(store.motkiem_progress_v6);
+    expect(saved.unlockedStageId).toBe('citadel-2');
+    expect(saved.records['citadel-1']).toEqual(v5.records[4]);
+    expect(saved.checkpoint.stageId).toBe('citadel-1');
+    expect(loadProgress()).toEqual(data);
+  });
+
+  it('resumes an old boss-rush final checkpoint at Dark Lord after inserting the snow boss', () => {
+    store.motkiem_progress_v5 = JSON.stringify({
+      checkpoint: { stageIndex: 0, segmentIndex: 5, mode: 'bossRush', x: 200, weaponId: 'sword', skinId: 'knight' },
+    });
+    const checkpoint = loadProgress().checkpoint;
+    const game = newGame({ mode: 'bossRush', checkpoint });
+    expect(game.b.id).toBe('dark_lord');
+    expect(JSON.parse(store.motkiem_progress_v6).checkpoint.bossId).toBe('dark_lord');
   });
 
   it('lò rèn: chế tạo Trường Thương/Huyết Kiếm, nâng cấp +0..+5, visual tier, thông thạo & phù văn', () => {
     let prog = {
       ...defaultProgress(),
-      materials: { ironShard: 40, emberCore: 20, voidEssence: 10, bloodJade: 5 },
+      materials: { iceCrystal: 0, ironShard: 40, emberCore: 20, voidEssence: 10, bloodJade: 5 },
     };
     saveProgress(prog);
 
@@ -163,8 +203,8 @@ describe('tiến trình v5, migration v4->v5, lò rèn, boon, chế độ chơi 
     expect(g.runBoons.length).toBe(0);
   });
 
-  it('Boss Rush (6 boss), NG+, Training Room & ghi nhận thử thách No-Hit / Kiếm +0', () => {
-    expect(buildBossRushSegments().length).toBe(6);
+  it('Boss Rush (7 boss), NG+, Training Room & ghi nhận thử thách No-Hit / Kiếm +0', () => {
+    expect(buildBossRushSegments().length).toBe(7);
 
     const rush = newGame({ mode: 'bossRush', rng: () => 0 });
     expect(rush.bossActive).toBe(true);
@@ -182,15 +222,15 @@ describe('tiến trình v5, migration v4->v5, lò rèn, boon, chế độ chơi 
     expect(afterRush.challenges.achievements).toContain('boss_rush_clear');
 
     // Stage clear records No-Hit + Basic +0 Sword + NG+ unlock on stage 5
-    const res = recordStageClear(5, 95, 0, STAGES[5].parTime, 5, {
+    const res = recordStageClear(11, 95, 0, STAGES[11].parTime, 11, {
       weaponId: 'sword',
       noHit: true,
     });
     expect(res.data.ngPlusUnlocked).toBe(true);
     expect(res.rewards.noHit).toBe(true);
     expect(res.rewards.basicWeaponClear).toBe(true);
-    expect(res.data.challenges.noHitStages).toContain(5);
-    expect(res.data.challenges.basicWeaponStages).toContain(5);
+    expect(res.data.challenges.noHitStages).toContain(11);
+    expect(res.data.challenges.basicWeaponStages).toContain(11);
 
     // NG+ scales boss HP higher than story
     const gStory = newGame({ mode: 'story', stageIndex: 0, segmentIndex: 2 });
@@ -216,7 +256,7 @@ describe('tiến trình v5, migration v4->v5, lò rèn, boon, chế độ chơi 
     expect(evChest.some((e) => e.type === 'chestOpen')).toBe(true);
 
     // Trap activates on cycle and hits player at its centered hitbox tr.x
-    const gTrap = newGame({ stageIndex: 2, segmentIndex: 0, rng: () => 0 });
+    const gTrap = newGame({ stageIndex: 3, segmentIndex: 0, rng: () => 0 });
     expect(gTrap.traps.length).toBeGreaterThanOrEqual(1);
     const tr = gTrap.traps[0];
     tr.phaseT = tr.cycle - 0.1;

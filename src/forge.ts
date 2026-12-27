@@ -1,4 +1,5 @@
-import type { MaterialId, MaterialsBag, RuneId, WeaponId } from './types';
+import { getStageConfig } from './stages';
+import type { BiomeId, MaterialId, MaterialsBag, RuneId, WeaponId } from './types';
 import { WEAPONS } from './weapons';
 
 export interface MaterialDef {
@@ -11,15 +12,17 @@ export interface MaterialDef {
 export const MATERIALS: Record<MaterialId, MaterialDef> = {
   ironShard: { id: 'ironShard', name: 'Mảnh Thiết Tinh', color: '#a5b4cf', hex: 0xa5b4cf },
   emberCore: { id: 'emberCore', name: 'Hỏa Tinh Thạch', color: '#ff922b', hex: 0xff922b },
+  iceCrystal: { id: 'iceCrystal', name: 'Băng Tinh', color: '#a4e9ff', hex: 0xa4e9ff },
   voidEssence: { id: 'voidEssence', name: 'U Ảnh Tinh Hoa', color: '#da77f2', hex: 0xda77f2 },
   bloodJade: { id: 'bloodJade', name: 'Huyết Ngọc Cổ', color: '#ff6b6b', hex: 0xff6b6b },
 };
 
-export const MATERIAL_LIST: MaterialId[] = ['ironShard', 'emberCore', 'voidEssence', 'bloodJade'];
+export const MATERIAL_LIST: MaterialId[] = ['ironShard', 'emberCore', 'iceCrystal', 'voidEssence', 'bloodJade'];
 
 export const emptyMaterials = (): MaterialsBag => ({
   ironShard: 0,
   emberCore: 0,
+  iceCrystal: 0,
   voidEssence: 0,
   bloodJade: 0,
 });
@@ -136,6 +139,7 @@ export function deductCost(bag: MaterialsBag, cost: Partial<MaterialsBag>): Mate
   return {
     ironShard: Math.max(0, bag.ironShard - (cost.ironShard ?? 0)),
     emberCore: Math.max(0, bag.emberCore - (cost.emberCore ?? 0)),
+    iceCrystal: Math.max(0, bag.iceCrystal - (cost.iceCrystal ?? 0)),
     voidEssence: Math.max(0, bag.voidEssence - (cost.voidEssence ?? 0)),
     bloodJade: Math.max(0, bag.bloodJade - (cost.bloodJade ?? 0)),
   };
@@ -145,6 +149,7 @@ export function addMaterials(bag: MaterialsBag, gain: Partial<MaterialsBag>): Ma
   return {
     ironShard: bag.ironShard + (gain.ironShard ?? 0),
     emberCore: bag.emberCore + (gain.emberCore ?? 0),
+    iceCrystal: bag.iceCrystal + (gain.iceCrystal ?? 0),
     voidEssence: bag.voidEssence + (gain.voidEssence ?? 0),
     bloodJade: bag.bloodJade + (gain.bloodJade ?? 0),
   };
@@ -154,17 +159,19 @@ export function getWeaponCraftCost(id: WeaponId): Partial<MaterialsBag> | null {
   return WEAPONS[id].craftCost ?? null;
 }
 
-export function getStageRewardMaterials(
-  stageIndex: number,
-  isFirstClear: boolean,
-  isNgPlus: boolean
-): MaterialsBag {
-  const mult = isFirstClear ? 1.5 : 1.0;
-  const ngBonus = isNgPlus ? 2 : 0;
-  return {
-    ironShard: Math.round((4 + stageIndex) * mult) + ngBonus,
-    emberCore: Math.round((1 + Math.floor(stageIndex / 2)) * mult) + (isNgPlus ? 1 : 0),
-    voidEssence: stageIndex >= 2 ? Math.round((1 + Math.floor((stageIndex - 1) / 2)) * mult) : 0,
-    bloodJade: stageIndex >= 4 || (isFirstClear && stageIndex >= 2) ? 1 + (isNgPlus ? 1 : 0) : 0,
-  };
+export function getRegionalMaterial(biome: BiomeId, alternate = false): MaterialId {
+  switch (biome) {
+    case 'forest': return 'ironShard';
+    case 'temple': return 'emberCore';
+    case 'snow': return 'iceCrystal';
+    case 'citadel': return alternate ? 'bloodJade' : 'voidEssence';
+  }
+}
+
+export function getStageRewardMaterials(stageIndex: number, isFirstClear: boolean, isNgPlus: boolean): MaterialsBag {
+  const stage = getStageConfig(stageIndex);
+  const bag = emptyMaterials();
+  bag[getRegionalMaterial(stage.biome)] = (isFirstClear ? 5 : 3) + (isNgPlus ? 2 : 0);
+  if (stage.biome === 'citadel') bag.bloodJade = isFirstClear || isNgPlus ? 2 : 1;
+  return bag;
 }

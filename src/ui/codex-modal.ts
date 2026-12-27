@@ -101,7 +101,7 @@ export class CodexModal {
     // ---- BOSS DOSSIER PANE ----
     this.bossPane = scene.add.container(0, 0);
     BOSS_LIST.forEach((b, i) => {
-      const y = 96 + i * 52;
+      const y = 96 + i * 46;
       const bg = scene.add
         .rectangle(152, y, 214, 44, 0x132029, 0.96)
         .setStrokeStyle(1.5, 0x445660, 0.85)
@@ -159,7 +159,7 @@ export class CodexModal {
       this.hide();
       this.cb.onLaunchMode('training', 0);
     });
-    makeModeCard(400, 146, 'BOSS RUSH', 'Đánh liên tiếp cả 6 boss với cơ hội chọn Cường Hóa giữa trận.', 0xffa94d, () => {
+    makeModeCard(400, 146, 'BOSS RUSH', 'Đánh liên tiếp các boss với cơ hội chọn Cường Hóa giữa trận.', 0xffa94d, () => {
       this.hide();
       this.cb.onLaunchMode('bossRush', 0);
     });

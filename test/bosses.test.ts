@@ -14,12 +14,12 @@ const advance = (g: ReturnType<typeof newGame>, frames: number, input: Input = n
   return all;
 };
 
-describe('6 boss thiết kế lại — AI, telegraph, phase & khả năng hạ bằng kiếm +0', () => {
-  it('cả 6 boss đều có >= 5 chiêu thức, không kẹt trạng thái trong 1000 frame và có báo đòn trước active', () => {
-    expect(BOSS_LIST.length).toBe(6);
+describe('7 boss thiết kế lại — AI, telegraph, phase & khả năng hạ bằng kiếm +0', () => {
+  it('cả 7 boss đều có >= 5 chiêu thức, không kẹt trạng thái trong 1000 frame và có báo đòn trước active', () => {
+    expect(BOSS_LIST.length).toBe(7);
 
     for (let s = 0; s < STAGES.length; s++) {
-      const cfg = BOSS_LIST[s];
+      const cfg = BOSSES[STAGES[s].bossId];
       expect(cfg.moves.length).toBeGreaterThanOrEqual(5);
       const bossSeg = STAGES[s].segments.length - 1;
       let seed = 0.13 + s * 0.09;
@@ -100,7 +100,7 @@ describe('6 boss thiết kế lại — AI, telegraph, phase & khả năng hạ 
     expect(BOSSES.red_executioner.moves.some((m) => m.id === 'flame_zone')).toBe(true);
 
     // 4. Lava Colossus armor mitigates light attacks (0.55x) until broken
-    const g4 = newGame({ stageIndex: 3, segmentIndex: STAGES[3].segments.length - 1, weapon: 'sword', rng: () => 0 });
+    const g4 = newGame({ stageIndex: 4, segmentIndex: STAGES[4].segments.length - 1, weapon: 'sword', rng: () => 0 });
     expect(g4.b.armorMax).toBeGreaterThan(0);
     const startArmor = g4.b.armorHp;
     const startHp4 = g4.b.hp;
@@ -119,7 +119,7 @@ describe('6 boss thiết kế lại — AI, telegraph, phase & khả năng hạ 
     expect(postArmorHp - g4.b.hp).toBeGreaterThanOrEqual(1); // full damage without armor
 
     // 5. Shadow King counter stance counters spam light attacks
-    const g5 = newGame({ stageIndex: 4, segmentIndex: STAGES[4].segments.length - 1, weapon: 'sword', rng: () => 0 });
+    const g5 = newGame({ stageIndex: 9, segmentIndex: STAGES[9].segments.length - 1, weapon: 'sword', rng: () => 0 });
     g5.b.t = 99;
     g5.b.counterStanceT = 2.0;
     g5.b.x = g5.p.x + 56;
@@ -127,7 +127,7 @@ describe('6 boss thiết kế lại — AI, telegraph, phase & khả năng hạ 
     expect(e5.some((e) => e.type === 'bossCounter')).toBe(true);
 
     // 6. Dark Lord has 3 distinct phases (1 -> 2 at <=67%, 2 -> 3 at <=34%)
-    const g6 = newGame({ stageIndex: 5, segmentIndex: STAGES[5].segments.length - 1, weapon: 'sword', rng: () => 0 });
+    const g6 = newGame({ stageIndex: 11, segmentIndex: STAGES[11].segments.length - 1, weapon: 'sword', rng: () => 0 });
     expect(g6.b.phaseIdx).toBe(1);
     g6.b.hp = Math.floor(g6.b.maxHp * 0.65);
     const evP2 = step(g6, none, 0.016);
@@ -140,7 +140,7 @@ describe('6 boss thiết kế lại — AI, telegraph, phase & khả năng hạ 
     expect(evP3.some((e) => e.type === 'bossPhaseChange' && e.phaseIdx === 3)).toBe(true);
   });
 
-  it('cả 6 boss đều có thể bị gây sát thương và hạ gục bằng Trường Kiếm +0 cơ bản', () => {
+  it('cả 7 boss đều có thể bị gây sát thương và hạ gục bằng Trường Kiếm +0 cơ bản', () => {
     for (let s = 0; s < STAGES.length; s++) {
       const g = newGame({
         stageIndex: s,
@@ -172,7 +172,7 @@ describe('6 boss thiết kế lại — AI, telegraph, phase & khả năng hạ 
 
   it('tinh linh triệu hồi (wisp) của Chúa Tể Hắc Ám có thể bị chém/bắn hạ trong lúc bossActive', () => {
     // 1. Melee kills wisp
-    const gm = newGame({ stageIndex: 5, segmentIndex: STAGES[5].segments.length - 1, weapon: 'sword', rng: () => 0 });
+    const gm = newGame({ stageIndex: 11, segmentIndex: STAGES[11].segments.length - 1, weapon: 'sword', rng: () => 0 });
     gm.b.t = 99;
     gm.b.x = 740;
     gm.p.x = 200;
@@ -220,7 +220,7 @@ describe('6 boss thiết kế lại — AI, telegraph, phase & khả năng hạ 
     expect(evM.some((e) => e.type === 'hit')).toBe(true);
 
     // 2. Player projectile kills wisp
-    const gp = newGame({ stageIndex: 5, segmentIndex: STAGES[5].segments.length - 1, weapon: 'sword', rng: () => 0 });
+    const gp = newGame({ stageIndex: 11, segmentIndex: STAGES[11].segments.length - 1, weapon: 'sword', rng: () => 0 });
     gp.b.t = 99;
     gp.b.x = 740;
     gp.p.x = 120;
@@ -287,7 +287,7 @@ describe('6 boss thiết kế lại — AI, telegraph, phase & khả năng hạ 
   });
 
   it('parry vùng lửa trên sàn (hazard) không được phản sát thương hoặc làm choáng boss ở xa', () => {
-    const g = newGame({ stageIndex: 2, segmentIndex: STAGES[2].segments.length - 1, weapon: 'sword', rng: () => 0 });
+    const g = newGame({ stageIndex: 3, segmentIndex: STAGES[3].segments.length - 1, weapon: 'sword', rng: () => 0 });
     g.b.t = 99;
     g.b.x = 700;
     g.p.x = 200;

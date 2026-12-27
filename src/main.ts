@@ -11,7 +11,7 @@ import {
   type TouchButtonDef,
 } from './controls';
 import { ENEMIES } from './enemies';
-import { MATERIALS, RUNES } from './forge';
+import { MATERIALS, MATERIAL_LIST, RUNES } from './forge';
 import { HapticFeedback, initIosSystemUi } from './haptics';
 import {
   EXECUTE_RANGE,
@@ -49,7 +49,7 @@ import {
   type EnemyPose,
   type PlayerPose,
 } from './sprites';
-import { STAGES, getStageConfig } from './stages';
+import { STAGES, buildBossRushSegments, getStageConfig, trapWarning } from './stages';
 import type {
   BoonId,
   Enemy,
@@ -112,16 +112,15 @@ if (typeof window !== 'undefined') {
 
 const FONT = 'system-ui, -apple-system, "Segoe UI", "DejaVu Sans", sans-serif';
 const fmtHp = (v: number) => (Number.isInteger(v) ? String(v) : v.toFixed(1));
-const MAP_WORLD_W = 1120;
+const MAP_REGION_WIDTH = 480;
+const MAP_WORLD_W = 4 * MAP_REGION_WIDTH;
 const FIGHT_SPRITE_SCALE = 1.13;
-const MAP_NODE_POS: { x: number; y: number }[] = [
-  { x: 130, y: 222 },
-  { x: 305, y: 162 },
-  { x: 495, y: 218 },
-  { x: 665, y: 152 },
-  { x: 845, y: 214 },
-  { x: 1005, y: 150 },
-];
+const MAP_NODE_POS = STAGES.map((_, i) => ({
+  x: Math.floor(i / 3) * MAP_REGION_WIDTH + 88 + (i % 3) * 142,
+  y: [222, 155, 201, 173, 222, 151, 205, 144, 187, 165, 218, 146][i],
+}));
+const BOSS_RUSH_COUNT = buildBossRushSegments().length;
+
 
 class Fight extends Phaser.Scene {
   uiMode: 'menu' | 'map' | 'play' = 'menu';
@@ -918,7 +917,7 @@ class Fight extends Phaser.Scene {
     // Top Map Bar
     const topBar = this.add.rectangle(W / 2, 26, W, 52, 0x070a14, 0.86);
     const mapTitle = this.add
-      .text(20, 26, 'BẢN ĐỒ THẾ GIỚI — 6 ẢI', {
+      .text(20, 26, `BẢN ĐỒ THẾ GIỚI — ${STAGES.length} ẢI`, {
         fontFamily: FONT,
         fontSize: '16px',
         fontStyle: 'bold',
@@ -1032,42 +1031,26 @@ class Fight extends Phaser.Scene {
   }
 
   private drawWorldMapArt(g: Phaser.GameObjects.Graphics) {
-    // 3 seamless illustrated biome territories across MAP_WORLD_W (1120px)
-    // Region 1: Forest (0..390)
-    g.fillStyle(0x0f1a2d).fillRect(0, 0, 390, H);
-    g.fillStyle(0x182b44).fillRect(0, 120, 390, 220);
-    g.fillStyle(0xeef5fc, 0.85).fillCircle(170, 96, 28);
-    g.fillStyle(0x0f1a2d).fillCircle(180, 90, 24);
-    g.fillStyle(0x12242c);
-    for (let x = 0; x < 390; x += 38) g.fillTriangle(x, 320, x + 20, 200 + (x % 3) * 18, x + 40, 320);
-
-    // Region 2: Temple (390..750)
-    g.fillStyle(0x260d0a).fillRect(390, 0, 360, H);
-    g.fillStyle(0x45160f).fillRect(390, 130, 360, 210);
-    g.fillStyle(0xff6b35, 0.25).fillCircle(575, 112, 68);
-    g.fillStyle(0x30120d);
-    for (const ax of [440, 580, 690]) {
-      g.fillRect(ax - 22, 160, 10, 150);
-      g.fillRect(ax + 12, 160, 10, 150);
-      g.fillRect(ax - 26, 154, 52, 10);
-    }
-
-    // Region 3: Citadel (750..1120)
-    g.fillStyle(0x140821).fillRect(750, 0, 370, H);
-    g.fillStyle(0x290e3d).fillRect(750, 130, 370, 210);
-    g.fillStyle(0xe03131, 0.85).fillCircle(940, 92, 34);
-    g.fillStyle(0x11061c);
-    for (const sx of [800, 880, 960, 1045]) {
-      g.fillRect(sx - 18, 155, 36, 165);
-      g.fillTriangle(sx - 22, 155, sx, 108 + (sx % 2) * 16, sx + 22, 155);
-    }
-
-    // Soft atmospheric transitions between Forest/Temple (390) and Temple/Citadel (750)
-    for (let i = 0; i < 6; i++) {
-      const a = 0.22 - i * 0.032;
-      const w = 14 + i * 16;
-      g.fillStyle(0x16121b, a).fillRect(390 - w / 2, 0, w, 312);
-      g.fillStyle(0x1c0c20, a).fillRect(750 - w / 2, 0, w, 312);
+    const skies = [0x0f1a2d, 0x260d0a, 0x14253a, 0x140821];
+    const hills = [0x182b44, 0x45160f, 0x263b59, 0x290e3d];
+    const ground = [0x101e2c, 0x30120d, 0x4c7190, 0x11061c];
+    for (let region = 0; region < skies.length; region++) {
+      const x = region * MAP_REGION_WIDTH;
+      g.fillStyle(skies[region]).fillRect(x, 0, MAP_REGION_WIDTH, H);
+      g.fillStyle(hills[region]).fillRect(x, 125, MAP_REGION_WIDTH, 205);
+      g.fillStyle([0xeef5fc, 0xff7a35, 0xe0f5ff, 0xe03131][region], 0.6)
+        .fillCircle(x + 188, 98, region === 1 ? 58 : 32);
+      for (let offset = 0; offset < MAP_REGION_WIDTH; offset += 48) {
+        const left = x + offset;
+        const right = Math.min(x + MAP_REGION_WIDTH, left + 63);
+        const peak = 158 + offset % 71;
+        if (region === 1 || region === 3) {
+          g.fillStyle(ground[region]).fillRect(left + 12, peak, Math.min(23, right - left - 12), 320 - peak);
+        } else {
+          g.fillStyle(ground[region]).fillTriangle(left, 320, left + 22, peak, right, 320);
+          if (region === 2) g.fillStyle(0xa8ccde).fillTriangle(left + 15, peak + 44, left + 22, peak, left + 33, peak + 44);
+        }
+      }
     }
 
     // Terrain ground band
@@ -2030,6 +2013,14 @@ class Fight extends Phaser.Scene {
         case 'enemyDead': {
           this.vfx.spawnHitSparks(ex, ey, 0, 18, 0xff922b, true);
           this.vfx.spawnRing(ex, ey, 46, 0xffe066, 3, 0.26);
+          if (e.material && e.quantity) {
+            const material = MATERIALS[e.material];
+            this.vfx.spawnText(ex, ey - 15, `+${e.quantity} ${material.name}`, material.color, 11, false, 0.85);
+          }
+          break;
+        }
+        case 'iceVent': {
+          this.vfx.spawnPixelEffect('ice-spikes', ex - (e.dmg ?? 70) * 0.4, FLOOR, 1, 0.53);
           break;
         }
         case 'boltShot': {
@@ -2277,9 +2268,7 @@ class Fight extends Phaser.Scene {
             this.lastRewards = res.rewards;
             if (this.g.stageIndex < STAGES.length - 1) {
               const r = res.rewards;
-              const parts = [`+${r.materials.ironShard} Thiết`, `+${r.materials.emberCore} Hỏa`];
-              if (r.materials.voidEssence > 0) parts.push(`+${r.materials.voidEssence} U Ảnh`);
-              if (r.materials.bloodJade > 0) parts.push(`+${r.materials.bloodJade} Huyết`);
+              const parts = MATERIAL_LIST.filter(id => r.materials[id] > 0).map(id => `+${r.materials[id]} ${MATERIALS[id].name}`);
               if (r.skillPoints > 0) parts.push(`+${r.skillPoints} SP`);
               if (r.noHit) parts.push('VÔ KHUYẾT');
               if (r.basicWeaponClear) parts.push('KIẾM +0');
@@ -2313,13 +2302,13 @@ class Fight extends Phaser.Scene {
             const stars = computeStars(this.g.stageTime, st.parTime, this.g.deaths);
             const r = this.lastRewards;
             const matLine = r
-              ? `+${r.materials.ironShard} ${MATERIALS.ironShard.name.split(' ')[0]} · +${r.materials.emberCore} ${MATERIALS.emberCore.name.split(' ')[0]}${r.materials.voidEssence ? ' · +' + r.materials.voidEssence + ' U Ảnh' : ''}${r.materials.bloodJade ? ' · +' + r.materials.bloodJade + ' Huyết' : ''}`
+              ? MATERIAL_LIST.filter(id => r.materials[id] > 0).map(id => `+${r.materials[id]} ${MATERIALS[id].name}`).join(' · ')
               : '';
             const badgeLine = r
               ? `${r.noHit ? ' [VÔ KHUYẾT]' : ''}${r.basicWeaponClear ? ' [KIẾM +0]' : ''}${r.skillPoints > 0 ? ' [+' + r.skillPoints + ' ĐIỂM VÕ]' : ''}`
               : '';
             this.showBanner(
-              this.g.mode === 'ngPlus' ? 'PHÁ ĐẢO NEW GAME+!' : 'PHÁ ĐẢO TOÀN BỘ 6 ẢI!',
+              this.g.mode === 'ngPlus' ? 'PHÁ ĐẢO NEW GAME+!' : `PHÁ ĐẢO TOÀN BỘ ${STAGES.length} ẢI!`,
               `${'★'.repeat(stars)}${'☆'.repeat(3 - stars)} • ${this.g.stageTime.toFixed(1)}s • Max x${this.g.maxCombo} • Parry: ${this.g.parries}\nPhá thế: ${this.g.postureBreaks} • Kết liễu: ${this.g.executions}${badgeLine}\n${matLine}\nChạm hoặc Enter để về Bản Đồ`,
               0xe599f7,
               '#ffe066'
@@ -2803,8 +2792,18 @@ class Fight extends Phaser.Scene {
     // Arena cyclic traps (physics uses centered tr.x)
     for (const tr of this.g.traps) {
       const left = tr.x - tr.w * 0.5;
-      const warn = !tr.active && tr.phaseT >= Math.max(0.2, tr.cycle) - 0.55;
-      if (tr.kind === 'spikes') {
+      const warn = trapWarning(tr);
+      if (tr.kind === 'iceVent') {
+        hg.fillStyle(0x375e78).fillRect(left, FLOOR - 3, tr.w, 5);
+        if (tr.active) {
+          for (let x = left + 6; x < left + tr.w - 4; x += 13) {
+            hg.fillStyle(0x88dae9, 0.86).fillTriangle(x - 6, FLOOR, x + 3, FLOOR - 57, x + 6, FLOOR);
+            hg.fillStyle(0xe3fbff, 0.8).fillTriangle(x, FLOOR, x + 3, FLOOR - 53, x + 5, FLOOR);
+          }
+        } else if (warn) {
+          hg.lineStyle(2, 0xb4f1ff, 0.85).strokeRect(left, FLOOR - 58, tr.w, 58);
+        }
+      } else if (tr.kind === 'spikes') {
         hg.fillStyle(0x2a2f3a).fillRect(left, FLOOR - 2, tr.w, 5);
         if (tr.active) {
           for (let sx = left + 4; sx < left + tr.w - 2; sx += 10) {
@@ -3510,7 +3509,7 @@ class Fight extends Phaser.Scene {
         h.fillStyle(pi < b.phaseIdx ? 0xffd43b : 0x3b4450).fillCircle(centerX + centerW - 22 - pi * 10, 20, 3);
       }
 
-      this.setTextIfChanged(this.bossNameTxt, `${bCfg.name}${this.g.mode === 'bossRush' ? ` (${this.g.segmentIndex + 1}/6)` : ''}`);
+      this.setTextIfChanged(this.bossNameTxt, `${bCfg.name}${this.g.mode === 'bossRush' ? ` (${this.g.segmentIndex + 1}/${BOSS_RUSH_COUNT})` : ''}`);
       const status =
         this.g.state === 'stageClear'
           ? 'Đã hạ boss · Qua cổng ›'

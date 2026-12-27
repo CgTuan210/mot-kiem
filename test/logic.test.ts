@@ -202,7 +202,7 @@ describe('một kiếm — vũ khí, skin, quái theo đợt, savepoint & world 
   });
 
   it('đòn không thể đỡ (unblockable) xuyên qua block/parry & animation cancel có kiểm soát', () => {
-    const g = newGame({ weapon: 'sword', skin: 'ironclad', stageIndex: 2, segmentIndex: 2, rng: () => 0 });
+    const g = newGame({ weapon: 'sword', skin: 'ironclad', stageIndex: 3, segmentIndex: 2, rng: () => 0 });
     g.b.t = 99;
     g.p.x = 300;
     g.projs = [
@@ -541,9 +541,9 @@ describe('một kiếm — vũ khí, skin, quái theo đợt, savepoint & world 
     expect(g.segmentIndex).toBe(0);
     expect(g.p.hp).toBe(40 + SKINS.knight.healOnStage);
 
-    const lastSeg = STAGES[5].segments.length - 1;
+    const lastSeg = STAGES[11].segments.length - 1;
     expect(lastSeg).toBe(2);
-    const gEnd = newGame({ skin: 'rogue', weapon: 'greatsword', stageIndex: 5, segmentIndex: lastSeg, rng: () => 0 });
+    const gEnd = newGame({ skin: 'rogue', weapon: 'greatsword', stageIndex: 11, segmentIndex: lastSeg, rng: () => 0 });
     gEnd.b.t = 99;
     gEnd.b.x = gEnd.p.x + 70;
     gEnd.b.hp = 1;
@@ -627,7 +627,7 @@ describe('một kiếm — vũ khí, skin, quái theo đợt, savepoint & world 
       skin: 'invalid' as never,
       stageIndex: Number.NaN,
       checkpoint: {
-        stageIndex: 2,
+        stageIndex: 3,
         segmentIndex: 99,
         x: Number.POSITIVE_INFINITY,
         weaponId: 'invalid' as never,
@@ -645,7 +645,7 @@ describe('một kiếm — vũ khí, skin, quái theo đợt, savepoint & world 
     expect(badGame.p.x).toBe(beforeX);
     expect(badGame.time).toBe(beforeT);
 
-    const ge = newGame({ stageIndex: 2, segmentIndex: 2, rng: () => 0 });
+    const ge = newGame({ stageIndex: 3, segmentIndex: 2, rng: () => 0 });
     ge.b.t = 99;
     ge.b.x = 650;
     ge.projs = [

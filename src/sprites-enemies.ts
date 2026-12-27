@@ -288,6 +288,40 @@ function drawEnemyWarden(pose: EnemyPose): PixelBuf {
   return b;
 }
 
+function drawFrostWolf(pose: EnemyPose): PixelBuf {
+  const b = new PixelBuf(54, 41);
+  const y = pose === 'windup' ? 25 : pose === 'attack' ? 19 : pose === 'idle1' ? 22 : 21;
+  b.line(13, y + 6, 4, y - 3, '#617c9e', 5);
+  b.ellipse(25, y, 15, 8, '#617f9b');
+  b.ellipse(26, y - 4, 13, 4, '#edf9ff');
+  b.line(16, y + 5, 12, 35, '#92acc1', 4);
+  b.line(22, y + 6, 25, 35, '#526887', 3);
+  b.line(34, y + 4, 37, 35, '#edf9ff', 4);
+  b.ellipse(39, y - 3, 8, 7, '#b7cede');
+  b.line(36, y - 7, 34, y - 14, '#8fb8cb', 3);
+  b.rect(43, y - 2, 8, 5, '#92a9bb');
+  b.rect(44, y - 6, 2, 2, '#75f2ff');
+  b.outline('#182c40');
+  return b;
+}
+
+function drawIceSeer(pose: EnemyPose): PixelBuf {
+  const b = new PixelBuf(50, 58);
+  const lift = pose === 'windup' || pose === 'attack' ? 7 : 0;
+  b.line(20, 28, 15, 51, '#456786', 8);
+  b.line(25, 24, 31, 51, '#294861', 10);
+  b.ellipse(23, 16, 10, 11, '#b9dce6');
+  b.ellipse(25, 17, 6, 6, '#18324c');
+  b.rect(25, 16, 5, 1, '#a3ffff');
+  b.rect(16, 24, 16, 7, '#698eaa');
+  b.line(24, 28, 37, 32 - lift, '#98c3d4', 4);
+  b.line(39, 50 - lift, 39, 13 - lift, '#5a90a4', 3);
+  b.line(34, 16 - lift, 39, 7 - lift, '#aff2ff', 4);
+  b.line(39, 7 - lift, 44, 16 - lift, '#dffaff', 4);
+  b.outline('#172945');
+  return b;
+}
+
 export const ENEMY_DRAWERS: Record<EnemyKind, (p: EnemyPose) => PixelBuf> = {
   grunt: drawEnemyGrunt,
   archer: drawEnemyArcher,
@@ -298,4 +332,6 @@ export const ENEMY_DRAWERS: Record<EnemyKind, (p: EnemyPose) => PixelBuf> = {
   assassin: drawEnemyAssassin,
   flyer: drawEnemyFlyer,
   warden: drawEnemyWarden,
+  frostWolf: drawFrostWolf,
+  iceSeer: drawIceSeer,
 };

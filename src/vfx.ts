@@ -820,6 +820,17 @@ export class VfxManager {
         g.fillStyle(0xff6b35, 0.72).fillRect(x, FLOOR + 15, 42, 4);
         ba.fillStyle(0xffe066, 0.65).fillRect(x + 8, FLOOR + 15, 24, 3);
       }
+    } else if (biome === 'snow') {
+      sky([0x163047, 0x234861, 0x385b78, 0x456d89]);
+      g.fillStyle(0xe8fbff, 0.75).fillCircle(596, 87, 31);
+      for (let x = -margin; x < W + margin; x += 117) {
+        const peak = 68 + Math.abs(x * 7) % 84;
+        g.fillStyle(0x3f6284).fillTriangle(x, FLOOR, x + 67, peak, x + 159, FLOOR);
+        g.fillStyle(0xa2c6da).fillTriangle(x + 50, peak + 45, x + 67, peak, x + 90, peak + 45);
+        g.fillStyle(0x263e57).fillTriangle(x + 8, FLOOR, x + 49, 186 + Math.abs(x) % 19, x + 90, FLOOR);
+      }
+      ground(0x1e3448, 0x536e89);
+      g.fillStyle(0xc4e2ec).fillRect(-margin, FLOOR, span, 4);
     } else {
       // Thành Hắc Ám: blood moon, crimson rays, gothic spires and chains
       const bands = [0x080410, 0x130721, 0x210b33, 0x301040, 0x3d144a];
@@ -914,7 +925,7 @@ export class VfxManager {
       }
     }
 
-    const color = biome === 'forest' ? 0xbef574 : biome === 'temple' ? 0xff922b : 0xda77f2;
+    const color = biome === 'forest' ? 0xbef574 : biome === 'temple' ? 0xff922b : biome === 'snow' ? 0xb5e8f4 : 0xda77f2;
     for (const mote of this.motes) {
       g.fillStyle(color, mote.alpha).fillRect(Math.round(mote.x), Math.round(mote.y), mote.size, mote.size);
     }

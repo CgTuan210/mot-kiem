@@ -364,6 +364,35 @@ function drawDarkLord(pose: BossPose): PixelBuf {
   return b;
 }
 
+function drawFrostRegent(pose: BossPose): PixelBuf {
+  const b = new PixelBuf(94, 91);
+  const cast = pose === 'attack_cast' || pose === 'windup_cast';
+  const heavy = pose === 'attack_heavy' || pose === 'windup_high';
+  const strike = pose === 'attack_dash' || pose === 'attack_slash';
+  const y = pose === 'idle1' ? 2 : pose === 'stagger' ? 5 : 0;
+  b.line(38, 38 + y, 15, 78, '#284760', 13);
+  b.line(44, 55, 35, 84, '#416b89', 10);
+  b.line(53, 56, 58, 84, '#6697ae', 10);
+  b.ellipse(45, 47 + y, 16, 21, '#7fadc1');
+  b.ellipse(45, 44 + y, 13, 16, '#bedee9');
+  b.ellipse(46, 26 + y, 10, 12, '#85b5c7');
+  for (const [x, tip] of [[36, 11], [44, 5], [53, 10]]) {
+    b.line(x, 23 + y, x - 1, tip + y, '#e2f9ff', 4);
+  }
+  b.rect(40, 25 + y, 13, 5, '#243c53');
+  b.rect(45, 26 + y, 8, 2, '#c1ffff');
+  b.line(34, 38 + y, 27, cast ? 25 : 50 + y, '#86b1c5', 7);
+  b.line(55, 38 + y, 66, heavy ? 24 : 46 + y, '#d8f1fb', 7);
+  const tx = strike ? 88 : heavy ? 67 : 77;
+  const ty = strike ? 42 : heavy ? 6 : cast ? 20 : 14;
+  b.line(52, 67, tx, ty, '#6b92aa', 3);
+  b.line(tx - 6, ty + 12, tx, ty, '#e0faff', 5);
+  b.line(tx, ty, tx + 4, ty + 8, '#73d8ef', 3);
+  b.rimLight('#8ceaff', cast ? 0.38 : 0.28);
+  b.outline('#111d36');
+  return b;
+}
+
 const BOSS_DRAWERS: Record<BossId, (p: BossPose) => PixelBuf> = {
   rust_knight: drawRustKnight,
   sword_spirit: drawSwordSpirit,
@@ -371,6 +400,7 @@ const BOSS_DRAWERS: Record<BossId, (p: BossPose) => PixelBuf> = {
   lava_colossus: drawLavaColossus,
   shadow_king: drawShadowKing,
   dark_lord: drawDarkLord,
+  frost_regent: drawFrostRegent,
 };
 
 export function generateBossSprites(scene: Phaser.Scene) {

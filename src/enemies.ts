@@ -278,6 +278,18 @@ export const ENEMIES: Record<EnemyKind, EnemyConfig> = {
     scale: 1.65,
     recoilMult: 0.7,
   },
+  frostWolf: {
+    kind: 'frostWolf', name: 'Lang Tuyết', hp: 8, maxPosture: 25, w: 39, h: 31,
+    speed: 139, atkRange: 218, preferredMin: 0, preferredMax: 218, windup: 0.58,
+    atkDur: 0.25, recover: 0.86, dmg: 18, dashSpeed: 500, projSpeed: 0,
+    frontShield: false, flying: false, scale: 1.6, recoilMult: 0.92,
+  },
+  iceSeer: {
+    kind: 'iceSeer', name: 'Pháp Sư Băng', hp: 10, maxPosture: 35, w: 34, h: 52,
+    speed: 82, atkRange: 415, preferredMin: 175, preferredMax: 315, windup: 0.77,
+    atkDur: 0.21, recover: 1.4, dmg: 16, dashSpeed: 0, projSpeed: 330,
+    frontShield: false, flying: false, scale: 1.58, recoilMult: 0.72,
+  },
 };
 
 export function getScaledEnemyHp(
@@ -300,5 +312,7 @@ export const ENEMY_KINDS: EnemyKind[] = [
   'assassin',
   'flyer',
   'warden',
+  'frostWolf',
+  'iceSeer',
 ];
 export type { EnemyKind };

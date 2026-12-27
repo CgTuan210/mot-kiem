@@ -10,6 +10,7 @@ export const PIXEL_EFFECTS = {
   'dagger-flurry': { width: 148, height: 104, x: 36, y: 86, frames: 24, duration: 0.37 },
   'spin-slash': { width: 208, height: 104, x: 104, y: 84, frames: 19, duration: 0.34 },
   parry: { width: 200, height: 112, x: 100, y: 96, frames: 22, duration: 0.36 },
+  'ice-spikes': { width: 264, height: 112, x: 24, y: 96, frames: 22, duration: 0.55 },
   'ground-slam': { width: 288, height: 208, x: 144, y: 164, frames: 37, duration: 0.62 },
 } as const;
 

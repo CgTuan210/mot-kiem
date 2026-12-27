@@ -3,7 +3,7 @@
 Game hành động 2D đối kháng Boss kiểu pixel-art (Phaser 3 + TypeScript + Vite + Capacitor iOS).
 
 ## Tính năng chính
-- **5 màn chơi tăng tiến**: sát thương, tầm chém, hitstop, hiệu ứng vệt kiếm và kích thước/sức mạnh boss tăng dần qua từng màn (*Kiếm Sắt Thô* → *Thiên Kiếm*).
+- **12 ải thuộc 4 vùng**: Rừng Trăng Xám, Đền Lửa Cổ, Tuyết Sơn và Thành Hắc Ám. Mỗi vùng có nguyên liệu riêng. Phần thưởng rơi trong trận được cộng khi qua ải.
 - **Hệ thống Đỡ / Perfect Block / Parry**:
   - **Đỡ (Block)**: giảm 75% sát thương, trừ thanh **Thế Thủ**.
   - **Perfect Block (`0.22s`)**: nhận **0 sát thương**, **phản 100% sát thương** vào boss (hoặc đảo chiều toàn bộ sóng năng lượng), làm boss choáng.

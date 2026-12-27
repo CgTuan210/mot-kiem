@@ -108,7 +108,7 @@ describe('Đợt 1 — Chiến đấu: HP scaling, tinh anh, viện binh, mục 
   });
 
   it('tinh anh Nổ (explosive): chết thả bom báo trước rồi phát nổ không thể đỡ gây sát thương', () => {
-    const g = newGame({ stageIndex: 2, segmentIndex: 0, rng: () => 0 });
+    const g = newGame({ stageIndex: 3, segmentIndex: 0, rng: () => 0 });
     const exp = g.enemies.find((x) => x.eliteAffix === 'explosive')!;
     expect(exp).toBeDefined();
     g.enemies = [exp];
@@ -376,7 +376,7 @@ describe('Đợt 1 — Chiến đấu: HP scaling, tinh anh, viện binh, mục 
     expect(gChain.b.phase).toBe('recover');
 
     // 3. rangedOnly move creates zero phantom melee damage even right on top of player
-    const gRanged = newGame({ stageIndex: 5, segmentIndex: STAGES[5].segments.length - 1, rng: () => 0 });
+    const gRanged = newGame({ stageIndex: 11, segmentIndex: STAGES[11].segments.length - 1, rng: () => 0 });
     const rangedMove = BOSSES.dark_lord.moves.find((m) => m.rangedOnly)!;
     expect(rangedMove).toBeDefined();
     gRanged.b.moveId = rangedMove.id;

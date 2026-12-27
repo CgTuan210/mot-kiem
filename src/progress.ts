@@ -3,6 +3,7 @@ import {
 } from './controls';
 import {
   MAX_WEAPON_LEVEL,
+  MATERIAL_LIST,
   RUNES,
   addMaterials,
   canAfford,
@@ -14,7 +15,7 @@ import {
 } from './forge';
 import { MAX_SKILL_POINTS, SKILLS, canUnlockSkill } from './skills';
 import { SKINS } from './skins';
-import { STAGES, buildBossRushSegments } from './stages';
+import { STAGES, LEGACY_STAGE_IDS, buildBossRushSegments, buildTrainingSegments, findStageIndex } from './stages';
 import type {
   BoonId,
   GameMode,
@@ -51,7 +52,7 @@ export interface ChallengeData {
 }
 
 export interface ProgressData {
-  version: 5;
+  version: 6;
   unlockedStage: number; // 0..5 highest unlocked index
   records: Record<number, StageRecord>;
   ngPlusUnlocked: boolean;
@@ -70,6 +71,7 @@ export interface ProgressData {
   checkpoint: SavedCheckpoint | null;
 }
 
+const PROGRESS_KEY_V6 = 'motkiem_progress_v6';
 const PROGRESS_KEY_V5 = 'motkiem_progress_v5';
 const PROGRESS_KEY_V4 = 'motkiem_progress_v4';
 const MAX_STAGE_INDEX = STAGES.length - 1;
@@ -123,7 +125,7 @@ const defaultEquippedRunes = (): Record<WeaponId, RuneId | null> => ({
 
 export function defaultProgress(): ProgressData {
   return {
-    version: 5,
+    version: 6,
     unlockedStage: 0,
     records: {},
     ngPlusUnlocked: false,
@@ -136,7 +138,7 @@ export function defaultProgress(): ProgressData {
     },
     skillPointsEarned: 2, // starter points so players can explore Martial Arts immediately
     unlockedSkills: [],
-    materials: { ironShard: 4, emberCore: 1, voidEssence: 0, bloodJade: 0 },
+    materials: { ...emptyMaterials(), ironShard: 4, emberCore: 1, voidEssence: 0, bloodJade: 0 },
     unlockedWeapons: STARTER_WEAPONS.slice(),
     weaponLevels: defaultWeaponLevels(),
     weaponMastery: defaultWeaponMastery(),
@@ -194,7 +196,7 @@ function sanitizeCheckpoint(raw: unknown): SavedCheckpoint | null {
   const maxSeg =
     mode === 'bossRush'
       ? buildBossRushSegments().length - 1
-      : STAGES[stageIndex].segments.length - 1;
+      : mode === 'training' ? buildTrainingSegments().length - 1 : STAGES[stageIndex].segments.length - 1;
   const segmentIndex = Math.max(0, Math.min(maxSeg, Math.floor(cp.segmentIndex)));
   const x = Math.max(26, Math.min(774, cp.x));
   const runBoons = Array.isArray(cp.runBoons) ? cp.runBoons.filter(isValidBoonId) : [];
@@ -205,14 +207,14 @@ function sanitizeMaterials(raw: unknown): MaterialsBag {
   const base = emptyMaterials();
   if (!raw || typeof raw !== 'object') return base;
   const r = raw as Record<string, unknown>;
-  for (const k of ['ironShard', 'emberCore', 'voidEssence', 'bloodJade'] as const) {
+  for (const k of MATERIAL_LIST) {
     const v = r[k];
     if (typeof v === 'number' && Number.isFinite(v) && v >= 0) base[k] = Math.floor(v);
   }
   return base;
 }
 
-function sanitizeProgressV5(raw: unknown): ProgressData {
+function sanitizeProgress(raw: unknown): ProgressData {
   const base = defaultProgress();
   if (!raw || typeof raw !== 'object') return base;
   const p = raw as Partial<ProgressData>;
@@ -304,7 +306,7 @@ function sanitizeProgressV5(raw: unknown): ProgressData {
   };
 
   return {
-    version: 5,
+    version: 6,
     unlockedStage,
     records,
     ngPlusUnlocked: Boolean(p.ngPlusUnlocked || records[MAX_STAGE_INDEX]),
@@ -331,10 +333,10 @@ function sanitizeProgressV5(raw: unknown): ProgressData {
 }
 
 /** Migrate v4 save schema seamlessly without losing unlocked stages, records, or checkpoint. */
-export function migrateV4ToV5(v4Raw: unknown): ProgressData {
+export function migrateV4Progress(v4Raw: unknown): ProgressData {
   const base = defaultProgress();
   if (!v4Raw || typeof v4Raw !== 'object') return base;
-  const old = v4Raw as Record<string, unknown>;
+  const old = decodeStageReferences(v4Raw as Record<string, unknown>, true);
   const unlockedStage =
     typeof old.unlockedStage === 'number' && Number.isFinite(old.unlockedStage) && old.unlockedStage >= 0
       ? Math.min(MAX_STAGE_INDEX, Math.floor(old.unlockedStage))
@@ -361,6 +363,7 @@ export function migrateV4ToV5(v4Raw: unknown): ProgressData {
     },
     skillPointsEarned: migratedPoints,
     materials: {
+      ...emptyMaterials(),
       ironShard: 4 + clearedCount * 3,
       emberCore: 1 + Math.floor(clearedCount * 1.2),
       voidEssence: clearedCount >= 3 ? clearedCount - 2 : 0,
@@ -393,31 +396,105 @@ export function getAvailableSkillPoints(data: ProgressData): number {
   return Math.max(0, data.skillPointsEarned - getSpentSkillPoints(data.unlockedSkills));
 }
 
+// Keep numeric indices in the game and use stable identities at the storage boundary.
+function decodeStageReferences(raw: Record<string, unknown>, legacy: boolean): Record<string, unknown> {
+  const indexOf = (value: unknown, clampLegacy = false) => {
+    if (!legacy) return typeof value === 'string' ? findStageIndex(value) : -1;
+    if (typeof value !== 'number' || !Number.isFinite(value) || value < 0) return -1;
+    const index = clampLegacy ? Math.min(LEGACY_STAGE_IDS.length - 1, Math.floor(value)) : value;
+    return findStageIndex(LEGACY_STAGE_IDS[index] ?? '');
+  };
+  const remapList = (value: unknown) => Array.isArray(value)
+    ? [...new Set(value.map(item => indexOf(item)).filter(idx => idx >= 0))]
+    : [];
+  const records: Record<number, unknown> = {};
+  if (raw.records && typeof raw.records === 'object') {
+    for (const [key, value] of Object.entries(raw.records)) {
+      const idx = indexOf(legacy ? Number(key) : key);
+      if (idx >= 0) records[idx] = value;
+    }
+  }
+  const oldCp = raw.checkpoint && typeof raw.checkpoint === 'object'
+    ? raw.checkpoint as Record<string, unknown>
+    : null;
+  const idx = oldCp ? indexOf(legacy ? oldCp.stageIndex : oldCp.stageId, true) : -1;
+  const checkpoint = oldCp && idx >= 0 ? { ...oldCp, stageIndex: idx } as Record<string, unknown> : null;
+  if (checkpoint?.mode === 'bossRush') {
+    const order = buildBossRushSegments();
+    const previous = ['rust_knight', 'sword_spirit', 'red_executioner', 'lava_colossus', 'shadow_king', 'dark_lord'];
+    const boss = legacy && typeof checkpoint.segmentIndex === 'number'
+      ? previous[checkpoint.segmentIndex]
+      : checkpoint.bossId;
+    const segment = order.findIndex(s => s.kind === 'boss' && s.bossId === boss);
+    if (segment >= 0) checkpoint.segmentIndex = segment;
+  }
+  const challenges = raw.challenges as Record<string, unknown> | undefined;
+  return {
+    ...raw,
+    unlockedStage: Math.max(0, indexOf(legacy ? raw.unlockedStage : raw.unlockedStageId, true)),
+    records,
+    checkpoint,
+    challenges: {
+      ...challenges,
+      noHitStages: remapList(challenges?.noHitStages),
+      basicWeaponStages: remapList(challenges?.basicWeaponStages),
+    },
+  };
+}
+
 export function loadProgress(): ProgressData {
   const store = getStorage();
   if (!store) return defaultProgress();
-  try {
-    const rawV5 = store.getItem(PROGRESS_KEY_V5);
-    if (rawV5) {
-      return sanitizeProgressV5(JSON.parse(rawV5));
-    }
-    const rawV4 = store.getItem(PROGRESS_KEY_V4);
-    if (rawV4) {
-      const migrated = migrateV4ToV5(JSON.parse(rawV4));
+  const versions = [PROGRESS_KEY_V6, PROGRESS_KEY_V5, PROGRESS_KEY_V4];
+  for (const key of versions) {
+    try {
+      const raw = store.getItem(key);
+      if (!raw) continue;
+      const parsed = JSON.parse(raw);
+      if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) continue;
+      if (key === PROGRESS_KEY_V6) return sanitizeProgress(decodeStageReferences(parsed, false));
+      const migrated = key === PROGRESS_KEY_V5
+        ? sanitizeProgress(decodeStageReferences(parsed, true))
+        : migrateV4Progress(parsed);
       saveProgress(migrated);
       return migrated;
+    } catch {
+      // An unreadable snapshot does not prevent recovery from an older copy.
     }
-    return defaultProgress();
-  } catch {
-    return defaultProgress();
   }
+  return defaultProgress();
 }
 
 export function saveProgress(data: ProgressData): void {
   const store = getStorage();
   if (!store) return;
+  const { unlockedStage, records, checkpoint, challenges, ...rest } = data;
+  const stageId = (i: number) => STAGES[i]?.id;
+  const asIds = (indices: number[]) => indices.map(stageId).filter(Boolean);
+  const savedRecords = Object.fromEntries(
+    Object.entries(records).flatMap(([key, rec]) => {
+      const id = stageId(Number(key));
+      return id ? [[id, rec]] : [];
+    })
+  );
+  let savedCheckpoint = null;
+  if (checkpoint && stageId(checkpoint.stageIndex)) {
+    const { stageIndex, ...details } = checkpoint;
+    const segment = checkpoint.mode === 'bossRush' ? buildBossRushSegments()[checkpoint.segmentIndex] : null;
+    savedCheckpoint = { ...details, stageId: stageId(stageIndex), bossId: segment?.kind === 'boss' ? segment.bossId : undefined };
+  }
   try {
-    store.setItem(PROGRESS_KEY_V5, JSON.stringify(data));
+    store.setItem(PROGRESS_KEY_V6, JSON.stringify({
+      ...rest,
+      unlockedStageId: stageId(unlockedStage) ?? STAGES[0].id,
+      records: savedRecords,
+      checkpoint: savedCheckpoint,
+      challenges: {
+        ...challenges,
+        noHitStages: asIds(challenges.noHitStages),
+        basicWeaponStages: asIds(challenges.basicWeaponStages),
+      },
+    }));
   } catch {
     /* ignore quota errors */
   }

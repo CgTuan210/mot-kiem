@@ -136,7 +136,7 @@ function makeStage(
   };
 }
 
-export const STAGES: StageConfig[] = [
+const legacyStages: StageConfig[] = [
   makeStage(
     0,
     'forest-1',
@@ -156,6 +156,7 @@ export const STAGES: StageConfig[] = [
         kind: 'wave',
         objective: 'eliminate',
         reinforcementWaves: 2,
+        traps: [{ kind: 'spikes', x: 365, w: 50, cycle: 4.6, activeDur: 0.8, dmg: 8 }],
         spawns: [
           { kind: 'grunt', x: 480 },
           { kind: 'grunt', x: 590 },
@@ -199,6 +200,7 @@ export const STAGES: StageConfig[] = [
         objective: 'eliminate',
         reinforcementWaves: 2,
         platforms: [{ x: 280, y: 184, w: 150 }, { x: 560, y: 184, w: 150 }],
+        traps: [{ kind: 'spikes', x: 527, w: 72, cycle: 4.2, activeDur: 0.9, dmg: 10 }],
         spawns: [
           { kind: 'grunt', x: 470 },
           { kind: 'assassin', x: 610, eliteAffix: 'leech' },
@@ -385,6 +387,7 @@ export const STAGES: StageConfig[] = [
       {
         kind: 'wave',
         objective: 'destroyTotem',
+        traps: [{ kind: 'spikes', x: 410, w: 102, cycle: 3.6, activeDur: 1, dmg: 18 }],
         totems: [
           { x: 260, hp: 30, summonInterval: 6.2 },
           { x: 680, hp: 30, summonInterval: 6.8 },
@@ -418,6 +421,89 @@ export const STAGES: StageConfig[] = [
   ),
 ];
 
+type WaveConfig = Extract<SegmentConfig, { kind: 'wave' }>;
+
+function squad(...spawns: EnemySpawn[]): ReinforcementSquad {
+  return { spawns };
+}
+
+function trap(kind: TrapKind, x: number, w: number, cycle: number, dmg: number): TrapSpawn {
+  return { kind, x, w, cycle, activeDur: kind === 'iceVent' ? 0.85 : 1, dmg };
+}
+
+function chapterWaves(first: WaveConfig, second: WaveConfig, bossId: BossId, platforms: Platform[]): SegmentConfig[] {
+  return [
+    first,
+    { ...second, hasSavepoint: true, hasBoon: true },
+    { kind: 'boss', bossId, platforms, hasSavepoint: true },
+  ];
+}
+
+// Legacy chapters keep their segment order so old checkpoints land in the same battle.
+const addedStages = [
+  makeStage(2, 'forest-3', 'forest', 'Rừng Trăng Xám III', 'Cầu Rễ Cổ', 'rust_knight', '#a3cb86', 124, [
+    squad({ kind: 'flyer', x: 690 }, { kind: 'grunt', x: 252, eliteAffix: 'explosive' }),
+    squad({ kind: 'warden', x: 710 }, { kind: 'dasher', x: 564, eliteAffix: 'frenzy' }),
+  ], chapterWaves(
+    { kind: 'wave', objective: 'survive', objectiveDuration: 30, spawns: [{ kind: 'flyer', x: 520 }, { kind: 'archer', x: 724 }], platforms: [{ x: 370, y: 197, w: 208 }], traps: [trap('spikes', 352, 84, 3.9, 11)] },
+    { kind: 'wave', objective: 'destroyTotem', totems: [{ x: 635, hp: 32 }], spawns: [{ kind: 'brute', x: 480, eliteAffix: 'armored' }, { kind: 'warden', x: 668 }], platforms: [{ x: 285, y: 185, w: 157 }] },
+    'rust_knight', [{ x: 288, y: 196, w: 165 }]
+  )),
+  makeStage(5, 'temple-3', 'temple', 'Đền Lửa Cổ III', 'Cầu Tro Than', 'red_executioner', '#ffa36c', 148, [
+    squad({ kind: 'brute', x: 592, eliteAffix: 'explosive' }, { kind: 'mage', x: 731 }),
+    squad({ kind: 'archer', x: 466 }, { kind: 'assassin', x: 620, eliteAffix: 'leech' }),
+  ], chapterWaves(
+    { kind: 'wave', objective: 'destroyTotem', totems: [{ x: 240, hp: 26 }, { x: 641, hp: 33 }], spawns: [{ kind: 'warden', x: 517 }, { kind: 'dasher', x: 692, eliteAffix: 'explosive' }], traps: [trap('fireVent', 382, 72, 4.1, 16), trap('fireVent', 785, 20, 5.1, 16)], platforms: [{ x: 400, y: 192, w: 190 }] },
+    { kind: 'wave', objective: 'survive', objectiveDuration: 30, spawns: [{ kind: 'flyer', x: 535, eliteAffix: 'frenzy' }, { kind: 'brute', x: 602 }, { kind: 'mage', x: 745 }] },
+    'red_executioner', [{ x: 522, y: 194, w: 135 }]
+  )),
+  makeStage(6, 'snow-1', 'snow', 'Tuyết Sơn I', 'Đèo Gió Trắng', 'sword_spirit', '#9de4f8', 137, [
+    squad({ kind: 'frostWolf', x: 499, eliteAffix: 'frenzy' }, { kind: 'flyer', x: 705 }),
+    squad({ kind: 'iceSeer', x: 740 }, { kind: 'frostWolf', x: 282 }),
+  ], chapterWaves(
+    { kind: 'wave', spawns: [{ kind: 'frostWolf', x: 403 }, { kind: 'frostWolf', x: 564 }, { kind: 'iceSeer', x: 688 }], platforms: [{ x: 394, y: 188, w: 142 }], traps: [trap('iceVent', 455, 70, 3.7, 14)] },
+    { kind: 'wave', objective: 'survive', objectiveDuration: 30, spawns: [{ kind: 'frostWolf', x: 637, eliteAffix: 'frenzy' }, { kind: 'archer', x: 706 }], platforms: [{ x: 535, y: 194, w: 180 }], chests: [{ x: 350, rewardType: 'materials', secret: true }] },
+    'sword_spirit', [{ x: 234, y: 185, w: 104 }]
+  )),
+  makeStage(7, 'snow-2', 'snow', 'Tuyết Sơn II', 'Hồ Băng Nứt', 'lava_colossus', '#b9e4ff', 150, [
+    squad({ kind: 'frostWolf', x: 240 }, { kind: 'iceSeer', x: 680, eliteAffix: 'leech' }),
+    squad({ kind: 'shield', x: 498, eliteAffix: 'armored' }, { kind: 'frostWolf', x: 605 }),
+  ], chapterWaves(
+    { kind: 'wave', objective: 'destroyTotem', totems: [{ x: 300, hp: 30 }, { x: 722, hp: 31 }], spawns: [{ kind: 'iceSeer', x: 670 }, { kind: 'shield', x: 497, eliteAffix: 'armored' }], platforms: [{ x: 280, y: 190, w: 112 }, { x: 620, y: 166, w: 132 }], traps: [trap('iceVent', 277, 82, 4.3, 15), trap('iceVent', 626, 88, 3.4, 15)] },
+    { kind: 'wave', spawns: [{ kind: 'frostWolf', x: 530, eliteAffix: 'explosive' }, { kind: 'warden', x: 702 }] },
+    'lava_colossus', [{ x: 379, y: 173, w: 207 }]
+  )),
+  makeStage(8, 'snow-3', 'snow', 'Tuyết Sơn III', 'Điện Hàn Vương', 'frost_regent', '#c8f3ff', 158, [
+    squad({ kind: 'iceSeer', x: 554, eliteAffix: 'explosive' }, { kind: 'iceSeer', x: 716 }),
+    squad({ kind: 'frostWolf', x: 209, eliteAffix: 'leech' }, { kind: 'warden', x: 732 }),
+  ], chapterWaves(
+    { kind: 'wave', objective: 'survive', objectiveDuration: 30, spawns: [{ kind: 'iceSeer', x: 455 }, { kind: 'frostWolf', x: 580 }, { kind: 'iceSeer', x: 737, eliteAffix: 'armored' }], platforms: [{ x: 379, y: 171, w: 184 }], traps: [trap('iceVent', 518, 124, 4.8, 18)] },
+    { kind: 'wave', objective: 'destroyTotem', totems: [{ x: 595, hp: 40 }], spawns: [{ kind: 'frostWolf', x: 472, eliteAffix: 'frenzy' }, { kind: 'shield', x: 628 }, { kind: 'iceSeer', x: 724 }], platforms: [{ x: 297, y: 166, w: 115 }, { x: 490, y: 200, w: 133 }] },
+    'frost_regent', [{ x: 188, y: 199, w: 110 }, { x: 643, y: 179, w: 140 }]
+  )),
+  makeStage(10, 'citadel-vault', 'citadel', 'Thành Hắc Ám II', 'Mật Thất U Ảnh', 'shadow_king', '#e684db', 170, [
+    squad({ kind: 'assassin', x: 224, eliteAffix: 'leech' }, { kind: 'brute', x: 676, eliteAffix: 'frenzy' }),
+    squad({ kind: 'mage', x: 720 }, { kind: 'warden', x: 647 }, { kind: 'flyer', x: 553 }),
+  ], chapterWaves(
+    { kind: 'wave', objective: 'destroyTotem', totems: [{ x: 195, hp: 37 }, { x: 699, hp: 37 }], spawns: [{ kind: 'assassin', x: 441, eliteAffix: 'explosive' }, { kind: 'warden', x: 742 }], traps: [trap('spikes', 265, 92, 3.3, 17), trap('spikes', 569, 68, 4.2, 19)], platforms: [{ x: 222, y: 189, w: 109 }, { x: 569, y: 173, w: 118 }] },
+    { kind: 'wave', spawns: [{ kind: 'mage', x: 610, eliteAffix: 'armored' }, { kind: 'shield', x: 472 }, { kind: 'assassin', x: 728 }], optionalChallenge: 'noHit' },
+    'shadow_king', [{ x: 437, y: 169, w: 146 }]
+  )),
+];
+
+export const STAGES: StageConfig[] = [
+  legacyStages[0], legacyStages[1], addedStages[0],
+  legacyStages[2], legacyStages[3], addedStages[1],
+  addedStages[2], addedStages[3], addedStages[4],
+  legacyStages[4], addedStages[5], { ...legacyStages[5], name: 'Thành Hắc Ám III' },
+].map((stage, index) => ({ ...stage, index }));
+
+export const LEGACY_STAGE_IDS = ['forest-1', 'forest-2', 'temple-1', 'temple-2', 'citadel-1', 'citadel-2'] as const;
+
+export function findStageIndex(id: string): number {
+  return STAGES.findIndex(stage => stage.id === id);
+}
+
 export function buildBossRushSegments(): SegmentConfig[] {
   return [
     { kind: 'boss', bossId: 'rust_knight', hasSavepoint: true },
@@ -425,6 +511,7 @@ export function buildBossRushSegments(): SegmentConfig[] {
     { kind: 'boss', bossId: 'red_executioner', hasSavepoint: true, hasBoon: true },
     { kind: 'boss', bossId: 'lava_colossus', hasSavepoint: true, hasBoon: true },
     { kind: 'boss', bossId: 'shadow_king', hasSavepoint: true, hasBoon: true },
+    { kind: 'boss', bossId: 'frost_regent', hasSavepoint: true, hasBoon: true },
     { kind: 'boss', bossId: 'dark_lord', hasSavepoint: true, hasBoon: true },
   ];
 }
@@ -452,6 +539,11 @@ export function createArenaTraps(spawns?: TrapSpawn[]): ArenaTrap[] {
     active: false,
     dmg: s.dmg,
   }));
+}
+
+export function trapWarning(trap: ArenaTrap): boolean {
+  const activation = Math.max(0.2, trap.cycle) - trap.activeDur;
+  return !trap.active && trap.phaseT >= Math.max(0, activation - 0.55);
 }
 
 export function getStageConfig(stageIndex: number): StageConfig {

@@ -195,6 +195,20 @@ export const BOSSES: Record<BossId, BossConfig> = {
       { id: 'shadow_cage', name: 'Ám Lao Trận', attackKind: 'swipe', minDist: 0, maxDist: 700, phases: [1, 2], windup: 0.52, active: 0.22, recover: 0.6, dmg: 16, postureDmg: 16, rangedOnly: true, cooldown: 5.8, weight: 1.9, windupPose: 'windup_cast', attackPose: 'attack_cast', telegraph: 'pillars', fxId: 'spin-slash' },
     ],
   },
+  frost_regent: {
+    id: 'frost_regent', name: 'Băng Vương', title: 'Người Giữ Đỉnh Tuyết', biome: 'snow',
+    hp: 72, maxPosture: 126, armorMax: 0, hitW: 62, hitH: 81, chargeHitH: 62, scale: 2.18,
+    phaseThresholds: [0.55], reflectDmg: 3.25,
+    dossierDesc: 'Băng Vương quét trường thương và dựng cột băng theo vị trí người chơi.',
+    dossierTip: 'Rời vùng báo xanh trước khi cột băng trồi lên. Đợi qua nhịp giả rồi mới đỡ đòn đâm.',
+    moves: [
+      { id: 'frost_sweep', name: 'Tảo Tuyết', attackKind: 'swipe', minDist: 0, maxDist: 168, phases: [1, 2], windup: 0.53, active: 0.21, recover: 0.63, dmg: 23, postureDmg: 28, cooldown: 1.2, weight: 3.2, windupPose: 'windup_low', attackPose: 'attack_slash', telegraph: 'arc', fxId: 'double-slash', chainTo: 'frost_spires', chainPhases: [2], chainChance: 0.7 },
+      { id: 'frost_spires', name: 'Tam Trụ Băng', attackKind: 'swipe', minDist: 0, maxDist: 780, phases: [1, 2], windup: 0.62, active: 0.24, recover: 0.76, dmg: 20, postureDmg: 22, rangedOnly: true, cooldown: 5, weight: 2.2, windupPose: 'windup_cast', attackPose: 'attack_cast', telegraph: 'pillars', fxId: 'ground-slam' },
+      { id: 'frost_lance', name: 'Hàn Thương', attackKind: 'charge', minDist: 75, maxDist: 780, phases: [1, 2], windup: 0.64, active: 0.52, recover: 0.66, dmg: 25, postureDmg: 31, cooldown: 3.1, weight: 2.6, windupPose: 'windup_low', attackPose: 'attack_dash', telegraph: 'lane', fxId: 'thrust' },
+      { id: 'frost_feint', name: 'Hư Thương', attackKind: 'charge', minDist: 0, maxDist: 480, phases: [1, 2], windup: 0.39, active: 0.46, recover: 0.6, dmg: 25, postureDmg: 29, cooldown: 4.5, weight: 2.1, windupPose: 'windup_low', attackPose: 'attack_dash', telegraph: 'feint', fxId: 'thrust', feint: { fakeTime: 0.32, delayAfter: 0.42, stepX: -55 } },
+      { id: 'avalanche', name: 'Tuyết Băng', attackKind: 'slam', minDist: 0, maxDist: 540, phases: [2], windup: 0.8, active: 0.56, recover: 1, dmg: 32, postureDmg: 36, unblockable: true, cooldown: 5.9, weight: 2.5, windupPose: 'windup_high', attackPose: 'attack_heavy', telegraph: 'ring', fxId: 'ground-slam' },
+    ],
+  },
   dark_lord: {
     id: 'dark_lord',
     name: 'Chúa Tể Hắc Ám',
@@ -236,6 +250,7 @@ export const BOSS_LIST: BossConfig[] = [
   BOSSES.sword_spirit,
   BOSSES.red_executioner,
   BOSSES.lava_colossus,
+  BOSSES.frost_regent,
   BOSSES.shadow_king,
   BOSSES.dark_lord,
 ];
@@ -538,6 +553,7 @@ export function stepBossAI(ctx: BossAIContext, dt: number) {
           }
           break;
         }
+        case 'frost_spires':
         case 'sword_rain': {
           for (let i = -1; i <= 1; i++) {
             ctx.spawnHazard({
@@ -545,8 +561,8 @@ export function stepBossAI(ctx: BossAIContext, dt: number) {
               owner: 'boss',
               x: clampArena(playerX + i * 96, 48, arenaW - 48),
               y: floor,
-              w: 38,
-              h: 132,
+              w: b.moveId === 'frost_spires' ? 54 : 38,
+              h: b.moveId === 'frost_spires' ? 96 : 132,
               life: 0.95,
               maxLife: 0.95,
               delay: 0.52 + (i + 1) * 0.1,

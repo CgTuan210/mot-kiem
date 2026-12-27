@@ -1,7 +1,7 @@
 import { getBossConfig, getBossMaxHp, getBossMove, stepBossAI } from './bosses';
 import { rollBoonChoices, type BoonDef } from './boons';
 import { ENEMIES, getScaledEnemyHp } from './enemies';
-import { getMasteryLevel, getWeaponDamageMult } from './forge';
+import { emptyMaterials, getMasteryLevel, getRegionalMaterial, getWeaponDamageMult } from './forge';
 import { computeSkillModifiers } from './skills';
 import { SKINS } from './skins';
 import {
@@ -424,7 +424,7 @@ export function newGame(opts: NewGameOptions = {}) {
     runBoons: (opts.runBoons ?? cp?.runBoons ?? []).slice() as BoonId[],
     pendingBoon: false,
     boonChoices: [] as BoonDef[],
-    chestBonusMaterials: { ironShard: 0, emberCore: 0, voidEssence: 0, bloodJade: 0 },
+    chestBonusMaterials: emptyMaterials(),
     nextProjId: 1,
     nextEnemyId: 1,
     nextHazardId: 1,
@@ -505,7 +505,7 @@ export function advanceStage(g: Game): Game {
   g.hitTakenInStage = false;
   g.checkpoint = null;
   g.runBoons = [];
-  g.chestBonusMaterials = { ironShard: 0, emberCore: 0, voidEssence: 0, bloodJade: 0 };
+  g.chestBonusMaterials = emptyMaterials();
   const prevHp = g.p.hp;
   const prevCharge = g.p.charge;
   g.p = makePlayer(g.skinId, 86);
@@ -540,7 +540,7 @@ export function retryStage(g: Game): Game {
   g.postureBreaks = 0;
   g.executions = 0;
   g.runBoons = [];
-  g.chestBonusMaterials = { ironShard: 0, emberCore: 0, voidEssence: 0, bloodJade: 0 };
+  g.chestBonusMaterials = emptyMaterials();
   g.p = makePlayer(g.skinId, 110);
   loadSegment(g, 0, false);
   return g;
@@ -575,7 +575,7 @@ export const swipeBox = (g: Game): Rect => {
 };
 
 export const enemyAttackBox = (e: Enemy): Rect => {
-  if (e.kind === 'dasher' || e.kind === 'flyer') return box(e.x, e.y, e.w + 10, e.h - 4);
+  if (e.kind === 'dasher' || e.kind === 'frostWolf' || e.kind === 'flyer') return box(e.x, e.y, e.w + 10, e.h - 4);
   const range = e.kind === 'brute' ? 76 : e.kind === 'assassin' ? 60 : 52;
   const h = e.kind === 'brute' ? 62 : 46;
   return box(e.x + e.dir * (e.w * 0.35 + range * 0.4), e.y, range, h);
@@ -1159,8 +1159,7 @@ function finishCurrentWave(g: Game, ev: GameEvent[]) {
       (g.optionalChallenge === 'fastClear' && g.segTimer <= 25);
     if (ok) {
       g.challengeDone = true;
-      g.chestBonusMaterials.ironShard += 3;
-      g.chestBonusMaterials.emberCore += 1;
+      g.chestBonusMaterials[getRegionalMaterial(getStageConfig(g.stageIndex).biome)] += 4;
       ev.push({ type: 'challengeComplete', x: W / 2, y: 120, label: g.optionalChallenge });
     }
   }
@@ -1193,7 +1192,10 @@ function checkWaveOrBossClear(g: Game, ev: GameEvent[]) {
         g.subwaveKills += 1;
         if (g.equippedRune === 'blood') applyCappedHeal(g, 5, ev, 'blood');
         spawnExplosiveBomb(g, e, ev);
-        ev.push({ type: 'enemyDead', x: e.x, y: e.y - e.h * 0.5, source: e.kind, affix: e.eliteAffix });
+        const material = getRegionalMaterial(getStageConfig(g.stageIndex).biome, e.id % 3 === 0);
+        const quantity = e.eliteAffix ? 2 : 1;
+        g.chestBonusMaterials[material] += quantity;
+        ev.push({ type: 'enemyDead', x: e.x, y: e.y - e.h * 0.5, source: e.kind, affix: e.eliteAffix, material, quantity });
       } else {
         alive.push(e);
       }
@@ -1578,7 +1580,7 @@ export function step(g: Game, i: Input, dt: number): GameEvent[] {
         g.chestBonusMaterials.emberCore += 2;
         g.chestBonusMaterials.voidEssence += 1;
       } else {
-        g.chestBonusMaterials.ironShard += 4;
+        g.chestBonusMaterials[getRegionalMaterial(getStageConfig(g.stageIndex).biome)] += 4;
         g.chestBonusMaterials.emberCore += 1;
       }
       ev.push({ type: 'chestOpen', x: ch.x, y: ch.y - 24, rewardType: ch.rewardType });
@@ -2031,8 +2033,10 @@ export function step(g: Game, i: Input, dt: number): GameEvent[] {
   // 4a. Update Arena Traps
   for (const tr of g.traps) {
     const cycle = Math.max(0.2, tr.cycle);
+    const wasActive = tr.active;
     tr.phaseT = (tr.phaseT + dt) % cycle;
     tr.active = tr.phaseT >= cycle - tr.activeDur;
+    if (!wasActive && tr.active && tr.kind === 'iceVent') ev.push({ type: 'iceVent', x: tr.x, y: FLOOR, dmg: tr.w });
   }
 
   // 4b. Update Wave Objectives, Pending Reinforcements, Totems & 9 Regular Enemy AIs
@@ -2148,7 +2152,7 @@ export function step(g: Game, i: Input, dt: number): GameEvent[] {
         e.dir = dx >= 0 ? 1 : -1;
         if (cfg.flying) e.y = e.baseY + Math.sin(g.time * 3.5 + e.id) * 10;
 
-        if (e.kind === 'archer' || e.kind === 'mage' || e.kind === 'warden') {
+        if (e.kind === 'archer' || e.kind === 'mage' || e.kind === 'warden' || e.kind === 'iceSeer') {
           if (dist < cfg.preferredMin) e.x = clampX(e.x - e.dir * cfg.speed * eSpdMult * dt, 34);
           else if (dist > cfg.preferredMax) e.x = clampX(e.x + e.dir * cfg.speed * eSpdMult * dt, 34);
           if (e.t <= 0 && dist <= cfg.atkRange) {
@@ -2161,7 +2165,7 @@ export function step(g: Game, i: Input, dt: number): GameEvent[] {
             e.unblockable = false;
           }
         } else {
-          if (dist > (e.kind === 'dasher' || e.kind === 'assassin' || e.kind === 'flyer' ? cfg.atkRange - 36 : cfg.atkRange - 12)) {
+          if (dist > (e.kind === 'dasher' || e.kind === 'frostWolf' || e.kind === 'assassin' || e.kind === 'flyer' ? cfg.atkRange - 36 : cfg.atkRange - 12)) {
             e.x = clampX(e.x + e.dir * cfg.speed * eSpdMult * dt, 34);
           }
           if (e.t <= 0 && dist <= cfg.atkRange) {
@@ -2194,6 +2198,8 @@ export function step(g: Game, i: Input, dt: number): GameEvent[] {
           if (e.kind === 'archer') {
             spawnProj(g, { owner: 'boss', kind: 'bolt', x: e.x + e.dir * 20, y: e.aimY + 5, vx: e.dir * cfg.projSpeed, vy: 0, w: 22, h: 10, dmg: cfg.dmg, life: 2.2, sourceEnemyId: e.id });
             ev.push({ type: 'boltShot', x: e.x + e.dir * 18, y: e.aimY, dir: e.dir });
+          } else if (e.kind === 'iceSeer') {
+            spawnProj(g, { owner: 'boss', kind: 'bolt', x: p.x, y: FLOOR - 155, vx: 0, vy: 310, w: 19, h: 24, dmg: cfg.dmg, life: 0.55, sourceEnemyId: e.id });
           } else if (e.kind === 'mage') {
             spawnProj(g, { owner: 'boss', kind: 'darkorb', x: e.x + e.dir * 18, y: e.aimY, vx: e.dir * cfg.projSpeed, vy: 0, w: 22, h: 22, dmg: cfg.dmg, life: 2.2, sourceEnemyId: e.id });
             spawnHazard(g, { kind: 'curse', owner: 'boss', x: clampX(p.x, 56), y: FLOOR, w: 84, h: 24, life: 2.8, maxLife: 2.8, delay: 0.65, dmg: 12, tickCd: 0, unblockable: false });
@@ -2202,7 +2208,7 @@ export function step(g: Game, i: Input, dt: number): GameEvent[] {
           }
         }
       } else if (e.phase === 'attack') {
-        if (e.kind === 'dasher') {
+        if (e.kind === 'dasher' || e.kind === 'frostWolf') {
           const pad = Math.max(30, Math.round(e.w * 0.5));
           e.x += e.dir * cfg.dashSpeed * dt;
           if ((e.dir < 0 && e.x <= pad) || (e.dir > 0 && e.x >= W - pad)) {
@@ -2411,7 +2417,7 @@ export function step(g: Game, i: Input, dt: number): GameEvent[] {
   }
   for (const tr of g.traps) {
     if (tr.active) {
-      hazards.push({ rect: box(tr.x, FLOOR, tr.w, 26), dmg: tr.dmg, source: 'trap', unblockable: true });
+      hazards.push({ rect: box(tr.x, FLOOR, tr.w, tr.kind === 'iceVent' ? 58 : 26), dmg: tr.dmg, source: 'trap', unblockable: true });
     }
   }
   if (g.bossActive) {
@@ -2424,7 +2430,7 @@ export function step(g: Game, i: Input, dt: number): GameEvent[] {
     }
   } else {
     for (const e of g.enemies) {
-      if (e.phase === 'attack' && !e.attackHitDone && e.kind !== 'archer' && e.kind !== 'mage' && e.kind !== 'warden') {
+      if (e.phase === 'attack' && !e.attackHitDone && e.kind !== 'archer' && e.kind !== 'mage' && e.kind !== 'warden' && e.kind !== 'iceSeer') {
         hazards.push({
           rect: enemyAttackBox(e),
           dmg: ENEMIES[e.kind].dmg,
