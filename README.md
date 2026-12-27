@@ -37,3 +37,5 @@ npm run ios:open   # Mở Xcode (trên macOS)
 
 ## Build IPA (iOS)
 Push repo lên GitHub → vào tab **Actions** → chạy workflow **Build iOS IPA (unsigned)** → tải artifact **`MotKiem-unsigned-ipa`**.
+
+Từ menu chọn **Vào sảnh kiếm**. Đi bằng A/D, phím mũi tên hoặc nút cảm ứng. Đến gần thợ rèn, sư phụ, bia đá hay cổng rồi nhấn E hoặc nút tương tác. Cổng mở bản đồ thế giới. Mục **Tiếp tục** trong menu mở lại điểm lưu.

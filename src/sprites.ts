@@ -1,5 +1,7 @@
 import Phaser from 'phaser';
 import { ENEMY_KINDS } from './enemies';
+import { LOBBY_STATIONS } from './lobby';
+import { drawLobbyStation } from './sprites-lobby';
 import { PixelBuf, mix, shade } from './pixel-buf';
 import { SKIN_LIST, type SkinConfig } from './skins';
 import { ENEMY_DRAWERS, ENEMY_POSES, type EnemyPose } from './sprites-enemies';
@@ -473,6 +475,10 @@ export function generateAllSprites(scene: Phaser.Scene) {
         entries.push({ key, buf, white: false });
         entries.push({ key: `${key}_w`, buf, white: true });
       }
+    }
+
+    for (const { id } of LOBBY_STATIONS) {
+      entries.push({ key: `lobby_${id}`, buf: drawLobbyStation(id), white: false });
     }
 
     entries.push({ key: 'savepoint_off', buf: drawSavepoint(false), white: false });
