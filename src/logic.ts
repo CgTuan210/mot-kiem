@@ -1,7 +1,8 @@
 import { getBossConfig, getBossMaxHp, getBossMove, stepBossAI } from './bosses';
 import { rollBoonChoices, type BoonDef } from './boons';
+import { bossKillXp, characterHpBonus, clampCharacterLevel, enemyKillXp } from './character-progress';
 import { ENEMIES, getScaledEnemyHp } from './enemies';
-import { emptyMaterials, getMasteryLevel, getRegionalMaterial, getWeaponDamageMult } from './forge';
+import { DEFENSE_BRANCH_GUARD_MULT, clampWeaponLevel, emptyMaterials, getMasteryLevel, getRegionalMaterial, getWeaponDamageMult, weaponBranchAtLevel, type WeaponBranch } from './forge';
 import { computeSkillModifiers } from './skills';
 import { SKINS } from './skins';
 import {
@@ -65,7 +66,9 @@ export interface NewGameOptions {
   segmentIndex?: number;
   mode?: GameMode;
   unlockedSkills?: SkillId[];
+  characterLevel?: number;
   weaponLevel?: number;
+  weaponBranch?: WeaponBranch | null;
   masteryXp?: number;
   equippedRune?: RuneId | null;
   runBoons?: BoonId[];
@@ -78,16 +81,16 @@ const addHp = (hp: number, heal: number, maxHp: number) =>
   Math.min(maxHp, Math.round((hp + heal) * 100) / 100);
 const hasOwn = (obj: object, key: string) => Object.prototype.hasOwnProperty.call(obj, key);
 
-function makePlayer(skinId: SkinId, startX = 110) {
-  const skin = SKINS[skinId];
+function makePlayer(skinId: SkinId, startX: number, level: number) {
+  const maxHp = SKINS[skinId].maxHp + characterHpBonus(level);
   return {
     x: startX,
     y: FLOOR,
     vx: 0,
     vy: 0,
     face: 1 as -1 | 1,
-    hp: skin.maxHp,
-    maxHp: skin.maxHp,
+    hp: maxHp,
+    maxHp,
     guard: 100,
     maxGuard: 100,
     dashT: 0,
@@ -127,7 +130,7 @@ function makePlayer(skinId: SkinId, startX = 110) {
     dodgeEmpowerT: 0,
     windBonusT: 0,
     segmentHealed: 0,
-    segmentHealCap: Math.round(skin.maxHp * 0.45),
+    segmentHealCap: Math.round(maxHp * 0.45),
     healCd: 0,
     lightningHitCount: 0,
     lightningIcd: 0,
@@ -368,6 +371,8 @@ export function newGame(opts: NewGameOptions = {}) {
   const segmentIndex = Number.isFinite(rawSeg) ? Math.floor(rawSeg) : 0;
   const startX = cp && Number.isFinite(cp.x) ? Math.max(26, Math.min(W - 26, cp.x)) : 110;
   const rng = opts.rng ?? Math.random;
+  const characterLevel = clampCharacterLevel(opts.characterLevel ?? 1);
+  const weaponLevel = clampWeaponLevel(opts.weaponLevel ?? 0);
   const segs = getSegmentsForMode(mode, stageIndex);
 
   const safeCp: SavedCheckpoint | null = cp
@@ -418,7 +423,9 @@ export function newGame(opts: NewGameOptions = {}) {
     trainingMode: 'idle' as TrainingDummyMode,
     trainingDamageTotal: 0,
     unlockedSkills: (opts.unlockedSkills ?? []).slice() as SkillId[],
-    weaponLevel: Math.max(0, Math.min(5, Math.floor(opts.weaponLevel ?? 0))),
+    characterLevel,
+    weaponLevel,
+    weaponBranch: weaponBranchAtLevel(weaponLevel, opts.weaponBranch),
     masteryXp: Math.max(0, Math.floor(opts.masteryXp ?? 0)),
     equippedRune: (opts.equippedRune ?? null) as RuneId | null,
     runBoons: (opts.runBoons ?? cp?.runBoons ?? []).slice() as BoonId[],
@@ -434,7 +441,7 @@ export function newGame(opts: NewGameOptions = {}) {
     nextTotemId: 1,
     savepoint: null as SavepointState | null,
     checkpoint: safeCp,
-    p: makePlayer(skinId, startX),
+    p: makePlayer(skinId, startX, characterLevel),
     b: makeBoss(getStageConfig(stageIndex).bossId, mode === 'ngPlus'),
     enemies: [] as Enemy[],
     pendingSpawns: [] as PendingSpawn[],
@@ -466,10 +473,22 @@ export function pickBoon(g: Game, boonId: BoonId): boolean {
   return true;
 }
 
-export function setWeaponInRun(g: Game, weaponId: WeaponId, level = 0, masteryXp = 0, rune: RuneId | null = null) {
+export function setCharacterLevelInRun(g: Game, level: number): void {
+  const next = clampCharacterLevel(level);
+  const bonus = characterHpBonus(next) - characterHpBonus(g.characterLevel);
+  g.characterLevel = next;
+  g.p.maxHp += bonus;
+  g.p.segmentHealCap = Math.round(g.p.maxHp * 0.45);
+  if (g.p.hp > 0) g.p.hp = Math.max(1, Math.min(g.p.maxHp, g.p.hp + bonus));
+}
+
+export function setWeaponInRun(
+  g: Game, weaponId: WeaponId, level = 0, masteryXp = 0, rune: RuneId | null = null, branch: WeaponBranch | null = null,
+) {
   if (!hasOwn(WEAPONS, weaponId)) return;
   g.weaponId = weaponId;
-  g.weaponLevel = Math.max(0, Math.min(5, Math.floor(level)));
+  g.weaponLevel = clampWeaponLevel(level);
+  g.weaponBranch = weaponBranchAtLevel(g.weaponLevel, branch);
   g.masteryXp = Math.max(0, Math.floor(masteryXp));
   g.equippedRune = rune;
   g.p.comboStep = 0;
@@ -491,7 +510,7 @@ export function advanceSegment(g: Game): Game {
   const prevHp = g.p.hp;
   const prevCharge = g.p.charge;
   const healBonus = g.mode === 'bossRush' ? Math.round(g.p.maxHp * 0.25) : 0;
-  g.p = makePlayer(g.skinId, 86);
+  g.p = makePlayer(g.skinId, 86, g.characterLevel);
   g.p.hp = addHp(prevHp, healBonus, g.p.maxHp);
   g.p.charge = prevCharge;
   loadSegment(g, nextIdx, false);
@@ -508,7 +527,7 @@ export function advanceStage(g: Game): Game {
   g.chestBonusMaterials = emptyMaterials();
   const prevHp = g.p.hp;
   const prevCharge = g.p.charge;
-  g.p = makePlayer(g.skinId, 86);
+  g.p = makePlayer(g.skinId, 86, g.characterLevel);
   g.p.hp = addHp(prevHp, skin.healOnStage, g.p.maxHp);
   g.p.charge = prevCharge;
   loadSegment(g, 0, false);
@@ -518,7 +537,7 @@ export function advanceStage(g: Game): Game {
 export function respawnAtCheckpoint(g: Game): Game {
   if (!g.checkpoint) return retryStage(g);
   const prevCharge = Math.min(g.p.charge, 1);
-  g.p = makePlayer(g.skinId, g.checkpoint.x);
+  g.p = makePlayer(g.skinId, g.checkpoint.x, g.characterLevel);
   g.p.charge = prevCharge;
   g.p.inv = 1.0;
   g.comboHits = 0;
@@ -541,7 +560,7 @@ export function retryStage(g: Game): Game {
   g.executions = 0;
   g.runBoons = [];
   g.chestBonusMaterials = emptyMaterials();
-  g.p = makePlayer(g.skinId, 110);
+  g.p = makePlayer(g.skinId, 110, g.characterLevel);
   loadSegment(g, 0, false);
   return g;
 }
@@ -663,7 +682,7 @@ function computePlayerAttackMult(g: Game, targetX: number, kind: SlashKind): num
   const p = g.p;
   const mods = computeSkillModifiers(g.unlockedSkills);
   const mLv = getMasteryLevel(g.masteryXp);
-  let mult = getWeaponDamageMult(g.weaponLevel, g.masteryXp);
+  let mult = getWeaponDamageMult(g.weaponLevel, g.masteryXp, g.weaponBranch);
 
   // Spear sweet-spot spacing mechanic
   if (w.id === 'spear' && w.sweetSpotMin && kind !== 'skill2' && kind !== 'ulti' && kind !== 'execute') {
@@ -1195,7 +1214,7 @@ function checkWaveOrBossClear(g: Game, ev: GameEvent[]) {
         const material = getRegionalMaterial(getStageConfig(g.stageIndex).biome, e.id % 3 === 0);
         const quantity = e.eliteAffix ? 2 : 1;
         g.chestBonusMaterials[material] += quantity;
-        ev.push({ type: 'enemyDead', x: e.x, y: e.y - e.h * 0.5, source: e.kind, affix: e.eliteAffix, material, quantity });
+        ev.push({ type: 'enemyDead', x: e.x, y: e.y - e.h * 0.5, source: e.kind, affix: e.eliteAffix, material, quantity, xp: enemyKillXp(g.stageIndex, Boolean(e.eliteAffix)) });
       } else {
         alive.push(e);
       }
@@ -1236,6 +1255,8 @@ function checkWaveOrBossClear(g: Game, ev: GameEvent[]) {
 
   if (g.b.hp <= 0) {
     g.b.hp = 0;
+    const xpStage = g.mode === 'bossRush' ? STAGES.findIndex((stage) => stage.bossId === g.b.id) : g.stageIndex;
+    ev.push({ type: 'bossDead', bossId: g.b.id, xp: bossKillXp(Math.max(0, xpStage)) });
     g.projs = g.projs.filter((pr) => pr.owner === 'player');
     g.hazards = [];
     g.bossClones = [];
@@ -2544,7 +2565,8 @@ export function step(g: Game, i: Input, dt: number): GameEvent[] {
       const taken = Math.max(1, Math.round(hitHazard.dmg * (1 - skin.blockReduction)));
       if (g.mode !== 'training') p.hp = subHp(p.hp, taken);
       tryEnemyLeech(hitHazard);
-      p.guard = Math.max(0, p.guard - Math.round(32 * mods.blockGuardLossMult));
+      const branchGuardMult = g.weaponBranch === 'defense' ? DEFENSE_BRANCH_GUARD_MULT : 1;
+      p.guard = Math.max(0, p.guard - Math.round(32 * mods.blockGuardLossMult * branchGuardMult));
       p.inv = 0.38;
       p.vx = -(hitHazard.rect.x + hitHazard.rect.w / 2 >= p.x ? 1 : -1) * 200;
       g.freeze = 0.06;

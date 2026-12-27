@@ -1,17 +1,22 @@
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import { rollBoonChoices } from '../src/boons';
-import { getMasteryLevel, getWeaponVisualTier } from '../src/forge';
+import { characterLevelForXp, characterTitle, xpForLevel } from '../src/character-progress';
+import { getMasteryLevel, getUpgradeCost, getWeaponDamageMult, getWeaponVisualTier } from '../src/forge';
 import {
   FLOOR,
   GATE_TRIGGER_X,
+  advanceSegment,
   advanceStage,
   newGame,
   pickBoon,
+  respawnAtCheckpoint,
   retryStage,
+  setCharacterLevelInRun,
   step,
   type Input,
 } from '../src/logic';
 import {
+  awardCharacterXp,
   craftRuneAction,
   craftWeaponAction,
   defaultProgress,
@@ -21,13 +26,14 @@ import {
   recordBossRushClear,
   recordStageClear,
   saveProgress,
+  setWeaponBranchAction,
   upgradeWeaponAction,
 } from '../src/progress';
 import { STAGES, buildBossRushSegments, findStageIndex } from '../src/stages';
 
 const none: Input = { move: 0, jump: false, dash: 0, slash: false, block: false };
 
-describe('tiến trình v6, migration v4 và v5, lò rèn, boon, chế độ chơi & chống double-hit', () => {
+describe('tiến trình v7, migration v4–v6, lò rèn, boon, chế độ chơi & chống double-hit', () => {
   let prevStorage: Storage;
   let store: Record<string, string>;
 
@@ -55,7 +61,7 @@ describe('tiến trình v6, migration v4 và v5, lò rèn, boon, chế độ ch�
     });
   });
 
-  it('migration v4 -> v6 giữ nguyên ải đã mở, kỷ lục, checkpoint và cấp điểm võ học + nguyên liệu', () => {
+  it('migration v4 -> v7 giữ nguyên ải đã mở, kỷ lục, checkpoint và cấp điểm võ học + nguyên liệu', () => {
     const v4 = {
       unlockedStage: 3,
       records: {
@@ -73,7 +79,7 @@ describe('tiến trình v6, migration v4 và v5, lò rèn, boon, chế độ ch�
     };
     store['motkiem_progress_v4'] = JSON.stringify(v4);
     const loaded = loadProgress();
-    expect(loaded.version).toBe(6);
+    expect(loaded.version).toBe(7);
     expect(loaded.unlockedStage).toBe(4);
     expect(loaded.records[0]).toEqual({ stars: 3, bestTime: 48.2 });
     expect(loaded.records[3]).toEqual({ stars: 3, bestTime: 65.1 });
@@ -83,7 +89,7 @@ describe('tiến trình v6, migration v4 và v5, lò rèn, boon, chế độ ch�
     expect(loaded.challenges.bossesCleared.length).toBe(3);
 
     // Direct migrateV4Progress on invalid input falls back safely
-    expect(migrateV4Progress(null).version).toBe(6);
+    expect(migrateV4Progress(null).version).toBe(7);
   });
 
   it('remaps every V5 chapter reference, retains other progress, and persists stage IDs', () => {
@@ -107,13 +113,93 @@ describe('tiến trình v6, migration v4 và v5, lò rèn, boon, chế độ ch�
     expect(data.challenges.noHitStages).toEqual([citadel]);
     expect(data.challenges.basicWeaponStages).toEqual([temple, last]);
     expect(data.checkpoint).toMatchObject({ stageIndex: citadel, segmentIndex: 1, x: 255 });
-    expect(data.weaponLevels.sword).toBe(4);
+    expect(data.weaponLevels.sword).toBe(8);
     expect(data.materials).toEqual({ ...v5.materials, iceCrystal: 0 });
-    const saved = JSON.parse(store.motkiem_progress_v6);
+    const saved = JSON.parse(store.motkiem_progress_v7);
     expect(saved.unlockedStageId).toBe('citadel-2');
     expect(saved.records['citadel-1']).toEqual(v5.records[4]);
     expect(saved.checkpoint.stageId).toBe('citadel-1');
     expect(loadProgress()).toEqual(data);
+  });
+
+  it('migrates all six old weapon tiers once and preserves stage IDs from V6', () => {
+    for (let level = 0; level <= 5; level++) {
+      delete store.motkiem_progress_v7;
+      store.motkiem_progress_v6 = JSON.stringify({
+        version: 6,
+        unlockedStageId: 'snow-2',
+        records: { 'snow-1': { stars: 2, bestTime: 80 } },
+        weaponLevels: { sword: level },
+        weaponMastery: { sword: 8 },
+        skillPointsEarned: 9,
+      });
+      const data = loadProgress();
+      expect(data.weaponLevels.sword).toBe(level * 2);
+      expect(data.weaponMastery.sword).toBe(8);
+      expect(data.skillPointsEarned).toBe(9);
+      expect(data.characterXp).toBe(0);
+      expect(data.unlockedStage).toBe(findStageIndex('snow-2'));
+      expect(data.records[findStageIndex('snow-1')]).toEqual({ stars: 2, bestTime: 80 });
+      expect(loadProgress()).toEqual(data);
+    }
+  });
+
+  it('awards points for each even level, caps XP and preserves HP bonuses through transitions', () => {
+    const start = defaultProgress();
+    const data = awardCharacterXp(start, xpForLevel(6));
+    expect(data.skillPointsEarned).toBe(start.skillPointsEarned + 3);
+    expect(loadProgress()).toEqual(data);
+    expect(characterLevelForXp(xpForLevel(6) - 1)).toBe(5);
+    expect([1, 7, 13, 19, 25].map(characterTitle)).toEqual(['Tân Thủ', 'Kiếm Sĩ', 'Kiếm Khách', 'Kiếm Sư', 'Kiếm Thánh']);
+    const maxed = awardCharacterXp(data, 100000);
+    expect(characterLevelForXp(maxed.characterXp)).toBe(30);
+    expect(maxed.skillPointsEarned).toBe(start.skillPointsEarned + 15);
+    expect(awardCharacterXp(maxed, 50)).toBe(maxed);
+
+    const game = newGame();
+    const baseHp = game.p.maxHp;
+    game.p.hp -= 8;
+    setCharacterLevelInRun(game, 6);
+    expect(game.p.hp).toBe(baseHp + 10 - 8);
+    advanceSegment(game);
+    expect(game.p.maxHp).toBe(baseHp + 10);
+    advanceStage(game);
+    expect(game.p.maxHp).toBe(baseHp + 10);
+    game.checkpoint = { stageIndex: game.stageIndex, segmentIndex: 0, weaponId: 'sword', skinId: 'knight', x: 150 };
+    respawnAtCheckpoint(game);
+    expect(game.p.hp).toBe(baseHp + 10);
+    retryStage(game);
+    expect(game.p.maxHp).toBe(baseHp + 10);
+  });
+
+  it('awards XP for kills and prevents repeat boss XP and training XP', () => {
+    const wave = newGame();
+    wave.enemies[0].hp = 0;
+    expect(step(wave, none, 1 / 60).find((ev) => ev.type === 'enemyDead')?.xp).toBeGreaterThan(0);
+    const boss = newGame({ mode: 'bossRush' });
+    boss.b.hp = 0;
+    expect(step(boss, none, 1 / 60).filter((ev) => ev.xp)).toHaveLength(1);
+    expect(step(boss, none, 1 / 60).filter((ev) => ev.xp)).toHaveLength(0);
+    const training = newGame({ mode: 'training' });
+    training.enemies[0].hp = 0;
+    expect(step(training, none, 1 / 60).some((ev) => ev.xp)).toBe(false);
+  });
+
+  it('uses regional forge recipes and saves a freely swappable branch from +5', () => {
+    for (const level of [0, 1, 2]) expect(Object.keys(getUpgradeCost(level)!)).toEqual(['ironShard']);
+    expect(getUpgradeCost(3)).toHaveProperty('emberCore');
+    expect(getUpgradeCost(5)).toHaveProperty('iceCrystal');
+    expect(getUpgradeCost(9)).toHaveProperty('bloodJade');
+    const data = defaultProgress();
+    data.weaponLevels.sword = 4;
+    expect(setWeaponBranchAction(data, 'sword', 'attack')).toBeNull();
+    data.weaponLevels.sword = 5;
+    const attack = setWeaponBranchAction(data, 'sword', 'attack')!;
+    expect(getWeaponDamageMult(5, 0, attack.weaponBranches.sword)).toBeCloseTo(1.33);
+    const defense = setWeaponBranchAction(attack, 'sword', 'defense')!;
+    expect(loadProgress().weaponBranches.sword).toBe('defense');
+    expect(defense.materials).toEqual(data.materials);
+    expect(getWeaponDamageMult(10, 0, defense.weaponBranches.sword)).toBe(1.5);
   });
 
   it('resumes an old boss-rush final checkpoint at Dark Lord after inserting the snow boss', () => {
@@ -123,13 +209,13 @@ describe('tiến trình v6, migration v4 và v5, lò rèn, boon, chế độ ch�
     const checkpoint = loadProgress().checkpoint;
     const game = newGame({ mode: 'bossRush', checkpoint });
     expect(game.b.id).toBe('dark_lord');
-    expect(JSON.parse(store.motkiem_progress_v6).checkpoint.bossId).toBe('dark_lord');
+    expect(JSON.parse(store.motkiem_progress_v7).checkpoint.bossId).toBe('dark_lord');
   });
 
-  it('lò rèn: chế tạo Trường Thương/Huyết Kiếm, nâng cấp +0..+5, visual tier, thông thạo & phù văn', () => {
+  it('lò rèn: chế tạo Trường Thương/Huyết Kiếm, nâng cấp +0..+10, visual tier, thông thạo & phù văn', () => {
     let prog = {
       ...defaultProgress(),
-      materials: { iceCrystal: 0, ironShard: 40, emberCore: 20, voidEssence: 10, bloodJade: 5 },
+      materials: { iceCrystal: 100, ironShard: 200, emberCore: 100, voidEssence: 100, bloodJade: 20 },
     };
     saveProgress(prog);
 
@@ -141,15 +227,17 @@ describe('tiến trình v6, migration v4 và v5, lò rèn, boon, chế độ ch�
     expect(prog.unlockedWeapons.indexOf('spear')).not.toBe(-1);
     expect(prog.materials.ironShard).toBeLessThan(ironBefore);
 
-    // Upgrade sword +0 -> +5
-    for (let lv = 0; lv < 5; lv++) {
+    // Upgrade sword +0 -> +10
+    for (let lv = 0; lv < 10; lv++) {
       prog = upgradeWeaponAction(prog, 'sword')!;
       expect(prog.weaponLevels.sword).toBe(lv + 1);
     }
-    expect(upgradeWeaponAction(prog, 'sword')).toBeNull(); // max +5
+    expect(upgradeWeaponAction(prog, 'sword')).toBeNull(); // max +10
     expect(getWeaponVisualTier(0)).toBe(0);
-    expect(getWeaponVisualTier(2)).toBe(1);
-    expect(getWeaponVisualTier(4)).toBe(2);
+    expect(getWeaponVisualTier(2)).toBe(0);
+    expect(getWeaponVisualTier(3)).toBe(1);
+    expect(getWeaponVisualTier(6)).toBe(2);
+    expect(getWeaponVisualTier(10)).toBe(3);
 
     // Mastery levels
     expect(getMasteryLevel(0)).toBe(0);

@@ -340,7 +340,6 @@ export interface HudSettings {
 export interface RunRewards {
   materials: MaterialsBag;
   masteryXp: number;
-  skillPoints: number;
   newAchievements: string[];
   noHit: boolean;
   basicWeaponClear: boolean;
@@ -380,6 +379,7 @@ export type EvType =
   | 'boonReady'
   | 'challengeComplete'
   | 'enemyDead'
+  | 'bossDead'
   | 'enemyHeal'
   | 'eliteExplodeWarn'
   | 'eliteExplode'
@@ -420,6 +420,7 @@ export type GameEvent = {
   rewardType?: ChestRewardKind;
   material?: MaterialId;
   quantity?: number;
+  xp?: number;
   bossId?: BossId;
   affix?: EliteAffix;
   moveId?: string;

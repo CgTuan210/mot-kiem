@@ -2,7 +2,7 @@ import Phaser from 'phaser';
 import { MAX_COMBAT_ZOOM, MAX_VERTICAL_SHAKE, type frameCombat } from './combat-camera';
 import { FLOOR, H, W } from './logic';
 import { PIXEL_EFFECTS, type PixelEffectId } from './pixel-effects';
-import { RUNES } from './forge';
+import { RUNES, getWeaponVisualTier } from './forge';
 import { ATLAS_KEY } from './sprites';
 import type { BiomeId, RuneId, SlashKind, WeaponId } from './types';
 import { WEAPONS } from './weapons';
@@ -304,7 +304,7 @@ export class VfxManager {
     this.flashAlpha = Math.max(this.flashAlpha, alpha);
   }
 
-  spawnSlash(x: number, y: number, dir: number, weapon: WeaponId, kind: SlashKind, runeId?: RuneId | null) {
+  spawnSlash(x: number, y: number, dir: number, weapon: WeaponId, kind: SlashKind, runeId?: RuneId | null, weaponLevel = 0) {
     let scale = 1.24 * WEAPONS[weapon].slashScale;
     let effect: PixelEffectId = 'sword-slash';
     let angle = kind === 'air' ? 18 * dir : kind === 'air2' ? -22 * dir : kind === 'combo2' ? -12 * dir : 0;
@@ -364,6 +364,13 @@ export class VfxManager {
             ? 0x96f2d7
             : undefined;
     this.spawnPixelEffect(effect, x, y, dir, scale, angle, tint);
+    const tier = getWeaponVisualTier(weaponLevel);
+    if (tier === 0) return;
+    const hue = tint ?? WEAPONS[weapon].accentNum;
+    const strong = kind === 'combo3' || kind === 'charge' || kind === 'execute' || kind === 'ulti';
+    this.spawnCutLine(x + dir * 26, y - 28, -0.3 * dir, 38 * scale, hue, 0xffffff);
+    if (tier >= 2 && strong) this.spawnHitSparks(x + dir * 40, y - 30, dir, this.lowFx ? 4 : 8, hue);
+    if (tier === 3 && strong) this.spawnRing(x + dir * 35, y - 33, 48 * scale, hue, 2.5, 0.22);
   }
 
   spawnPixelEffect(id: PixelEffectId, x: number, y: number, dir = 1, scale = 1, angle = 0, tint?: number) {

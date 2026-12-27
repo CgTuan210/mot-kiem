@@ -93,30 +93,48 @@ export const RUNE_LIST: RuneDef[] = [
   RUNES.wind,
 ];
 
-export const MAX_WEAPON_LEVEL = 5;
+export const MAX_WEAPON_LEVEL = 10;
+export const WEAPON_BRANCH_LEVEL = 5;
+export const ATTACK_BRANCH_BONUS = 0.08;
+export const DEFENSE_BRANCH_GUARD_MULT = 0.8;
+export type WeaponBranch = 'attack' | 'defense';
+
+export function clampWeaponLevel(level: number): number {
+  return Number.isFinite(level) ? Math.max(0, Math.min(MAX_WEAPON_LEVEL, Math.floor(level))) : 0;
+}
+
+export function weaponBranchAtLevel(level: number, branch: unknown): WeaponBranch | null {
+  return level >= WEAPON_BRANCH_LEVEL && (branch === 'attack' || branch === 'defense') ? branch : null;
+}
 export const MASTERY_THRESHOLDS = [0, 3, 8, 16]; // clears / score needed for Lv 0, 1, 2, 3
 
+const UPGRADE_COSTS: Partial<MaterialsBag>[] = [
+  { ironShard: 3 },
+  { ironShard: 5 },
+  { ironShard: 7 },
+  { ironShard: 7, emberCore: 2 },
+  { ironShard: 8, emberCore: 4 },
+  { ironShard: 9, emberCore: 4, iceCrystal: 2 },
+  { ironShard: 10, emberCore: 5, iceCrystal: 4 },
+  { ironShard: 10, iceCrystal: 5, voidEssence: 2 },
+  { ironShard: 11, iceCrystal: 6, voidEssence: 4, bloodJade: 1 },
+  { ironShard: 12, iceCrystal: 8, voidEssence: 5, bloodJade: 3 },
+];
+
 export function getUpgradeCost(currentLevel: number): Partial<MaterialsBag> | null {
-  if (currentLevel >= MAX_WEAPON_LEVEL) return null;
-  const table: Partial<MaterialsBag>[] = [
-    { ironShard: 3 },
-    { ironShard: 4, emberCore: 1 },
-    { ironShard: 5, emberCore: 2 },
-    { ironShard: 6, emberCore: 2, voidEssence: 1 },
-    { ironShard: 8, emberCore: 3, voidEssence: 2, bloodJade: 1 },
-  ];
-  return table[Math.max(0, Math.min(table.length - 1, currentLevel))];
+  return UPGRADE_COSTS[clampWeaponLevel(currentLevel)] ?? null;
 }
 
-export function getWeaponDamageMult(level: number, masteryXp = 0): number {
-  const safeLv = Math.max(0, Math.min(MAX_WEAPON_LEVEL, Math.floor(level)));
-  const mLv = getMasteryLevel(masteryXp);
-  return 1 + safeLv * 0.08 + mLv * 0.04;
+export function getWeaponDamageMult(level: number, masteryXp = 0, branch: WeaponBranch | null = null): number {
+  const safeLv = clampWeaponLevel(level);
+  const branchBonus = weaponBranchAtLevel(safeLv, branch) === 'attack' ? ATTACK_BRANCH_BONUS : 0;
+  return 1 + safeLv * 0.05 + getMasteryLevel(masteryXp) * 0.04 + branchBonus;
 }
 
-export function getWeaponVisualTier(level: number): 0 | 1 | 2 {
-  if (level >= 4) return 2;
-  if (level >= 2) return 1;
+export function getWeaponVisualTier(level: number): 0 | 1 | 2 | 3 {
+  if (level >= 10) return 3;
+  if (level >= 6) return 2;
+  if (level >= 3) return 1;
   return 0;
 }
 

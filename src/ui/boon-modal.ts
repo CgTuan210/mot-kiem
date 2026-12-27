@@ -29,7 +29,7 @@ export class BoonModal {
       })
       .setOrigin(0.5);
     const sub = scene.add
-      .text(W / 2, 118, 'Hiệu lực trong lần chạy hiện tại — không ảnh hưởng nâng cấp vĩnh viễn', {
+      .text(W / 2, 118, 'Boon chỉ có hiệu lực trong lượt chơi này', {
         fontFamily: FONT,
         fontSize: '11px',
         color: '#cfd6e6',

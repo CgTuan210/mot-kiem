@@ -1,4 +1,5 @@
 import Phaser from 'phaser';
+import { MAX_CHARACTER_LEVEL, characterLevelForXp, characterTitle, xpForLevel } from '../character-progress';
 import { H, W } from '../logic';
 import {
   getAvailableSkillPoints,
@@ -6,7 +7,7 @@ import {
   unlockSkillAction,
   type ProgressData,
 } from '../progress';
-import { MAX_SKILL_POINTS, SKILLS, SKILL_LIST, canUnlockSkill } from '../skills';
+import { SKILLS, SKILL_LIST, canUnlockSkill } from '../skills';
 import type { SkillBranch, SkillId } from '../types';
 
 const FONT = 'system-ui, -apple-system, "Segoe UI", "DejaVu Sans", sans-serif';
@@ -42,7 +43,7 @@ export class SkillTreeModal {
       .text(44, 34, 'CÂY VÕ HỌC', { fontFamily: FONT, fontSize: '18px', fontStyle: 'bold', color: '#f5e3ba' })
       .setOrigin(0, 0.5);
     this.pointsTxt = scene.add
-      .text(210, 34, '', { fontFamily: FONT, fontSize: '12px', fontStyle: 'bold', color: '#ffe066' })
+      .text(210, 35, '', { fontFamily: FONT, fontSize: '10px', fontStyle: 'bold', color: '#ffe066' }).setLineSpacing(2)
       .setOrigin(0, 0.5);
 
     const resetBg = scene.add
@@ -148,7 +149,9 @@ export class SkillTreeModal {
   refresh() {
     const prog = this.cb.getProgress();
     const avail = getAvailableSkillPoints(prog);
-    this.pointsTxt.setText(`Điểm khả dụng: ${avail}  (Đã có ${prog.skillPointsEarned}/${MAX_SKILL_POINTS})`);
+    const level = characterLevelForXp(prog.characterXp);
+    const xp = level < MAX_CHARACTER_LEVEL ? `${prog.characterXp}/${xpForLevel(level + 1)} XP` : 'Cấp tối đa';
+    this.pointsTxt.setText(`Cấp ${level} · ${characterTitle(level)} · ${xp} · ${avail} điểm võ\nMỗi 2 cấp nhân vật nhận 1 điểm học kỹ năng`);
 
     for (const item of this.nodes) {
       const def = SKILLS[item.id];

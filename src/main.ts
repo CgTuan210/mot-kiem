@@ -1,5 +1,6 @@
 import Phaser from 'phaser';
 import { gameViewport } from './viewport';
+import { characterLevelForXp, recommendedCharacterLevel } from './character-progress';
 import { getBossConfig, getBossMove } from './bosses';
 import { frameCombat } from './combat-camera';
 import {
@@ -23,12 +24,14 @@ import {
   newGame,
   pickBoon,
   retryStage,
+  setCharacterLevelInRun,
   setWeaponInRun,
   step,
   swipeBox,
 } from './logic';
 import { loadPixelEffects } from './pixel-effects';
 import {
+  awardCharacterXp,
   computeStars,
   getAvailableSkillPoints,
   loadProgress,
@@ -655,7 +658,8 @@ class Fight extends Phaser.Scene {
         next,
         this.progress.weaponLevels[next] ?? 0,
         this.progress.weaponMastery[next] ?? 0,
-        this.progress.equippedRunes[next] ?? null
+        this.progress.equippedRunes[next] ?? null,
+        this.progress.weaponBranches[next],
       );
     });
     this.trainingStatsTxt = this.add
@@ -1281,7 +1285,7 @@ class Fight extends Phaser.Scene {
     const rec = this.progress.records[this.selectedStage];
 
     this.mapCardTitle.setText(`Ải ${st.index + 1}: ${st.name} — ${st.subtitle}`);
-    this.mapCardSub.setText(`${waveCount} Đợt quái • Boss: ${st.bossName} • Chuẩn 3★: ≤${st.parTime}s`);
+    this.mapCardSub.setText(`Cấp đề nghị ${recommendedCharacterLevel(st.index)} · ${waveCount} đợt · ${st.bossName} · 3★ ≤${st.parTime}s`);
     const badges: string[] = [];
     if (this.progress.challenges.noHitStages.indexOf(this.selectedStage) !== -1) badges.push('No-Hit');
     if (this.progress.challenges.basicWeaponStages.indexOf(this.selectedStage) !== -1) badges.push('Kiếm +0');
@@ -1391,6 +1395,8 @@ class Fight extends Phaser.Scene {
       stageIndex: this.selectedStage,
       mode: runMode,
       unlockedSkills: this.progress.unlockedSkills,
+      characterLevel: characterLevelForXp(this.progress.characterXp),
+      weaponBranch: this.progress.weaponBranches[chosenW],
       weaponLevel: this.progress.weaponLevels[chosenW] ?? 0,
       masteryXp: this.progress.weaponMastery[chosenW] ?? 0,
       equippedRune: this.progress.equippedRunes[chosenW] ?? null,
@@ -1836,6 +1842,20 @@ class Fight extends Phaser.Scene {
     const weapon = WEAPONS[this.g.weaponId];
     const rune = this.g.equippedRune;
 
+    let earnedXp = 0;
+    for (const event of events) earnedXp += event.xp ?? 0;
+    if (earnedXp > 0) {
+      const previousPoints = this.progress.skillPointsEarned;
+      this.progress = awardCharacterXp(this.progress, earnedXp);
+      const level = characterLevelForXp(this.progress.characterXp);
+      if (level > this.g.characterLevel) {
+        setCharacterLevelInRun(this.g, level);
+        const gainedPoints = this.progress.skillPointsEarned - previousPoints;
+        const reward = gainedPoints ? ` · +${gainedPoints} ĐIỂM VÕ` : '';
+        this.vfx.spawnText(p.x, p.y - 85, `LÊN CẤP ${level}${reward}`, '#ffe066', 15, true, 1.35);
+      }
+    }
+
     for (let i = 0; i < events.length; i++) {
       const e = events[i];
       const ex = e.x ?? b.x;
@@ -1846,7 +1866,7 @@ class Fight extends Phaser.Scene {
         case 'slash': {
           const sk = e.slashKind ?? 'combo1';
           this.sfx.slash(this.g.weaponId, sk);
-          this.vfx.spawnSlash(p.x + p.face * 10, p.y + 2, p.face, this.g.weaponId, sk, rune);
+          this.vfx.spawnSlash(p.x + p.face * 10, p.y + 2, p.face, this.g.weaponId, sk, rune, this.g.weaponLevel);
           this.pSquashX = sk === 'parryCounter' || sk === 'dashThrust' || sk === 'charge' ? 1.3 : 1.16;
           this.pSquashY = sk === 'parryCounter' || sk === 'dashThrust' || sk === 'charge' ? 0.8 : 0.88;
           if (sk === 'dashThrust' || sk === 'parryCounter' || sk === 'combo3' || sk === 'charge') {
@@ -1870,7 +1890,7 @@ class Fight extends Phaser.Scene {
           const sk = e.type;
           this.sfx.skill(this.g.weaponId);
           this.haptics.hit(this.g.stageIndex, sk);
-          this.vfx.spawnSlash(p.x + p.face * 12, p.y + 2, p.face, this.g.weaponId, sk, rune);
+          this.vfx.spawnSlash(p.x + p.face * 12, p.y + 2, p.face, this.g.weaponId, sk, rune, this.g.weaponLevel);
           this.vfx.spawnGhost(this.playerSprite, weapon.accentNum, 0.5, 0.18);
           this.vfx.addCameraPunch(dir * 5, 0, 0.28, 0.015);
           const sName = sk === 'skill1' ? weapon.skill1.name : weapon.skill2.name;
@@ -1916,7 +1936,7 @@ class Fight extends Phaser.Scene {
         case 'execute': {
           this.sfx.execute();
           this.haptics.execute();
-          this.vfx.spawnSlash(p.x + dir * 18, p.y + 2, dir, this.g.weaponId, 'execute', rune);
+          this.vfx.spawnSlash(p.x + dir * 18, p.y + 2, dir, this.g.weaponId, 'execute', rune, this.g.weaponLevel);
           this.vfx.spawnPostureBreak(ex, ey);
           this.vfx.spawnCutLine(ex, ey, -0.3 * dir, 220, 0xffe066, 0xffffff);
           this.vfx.flashScreen(0xfff3bf, 0.34);
@@ -2031,7 +2051,7 @@ class Fight extends Phaser.Scene {
         case 'ulti': {
           this.sfx.ulti(this.g.weaponId);
           this.haptics.hit(2, 'ulti');
-          this.vfx.spawnSlash(p.x + dir * 16, p.y + 2, dir, this.g.weaponId, 'ulti', rune);
+          this.vfx.spawnSlash(p.x + dir * 16, p.y + 2, dir, this.g.weaponId, 'ulti', rune, this.g.weaponLevel);
           this.vfx.flashScreen(skin.slashMidNum, 0.18);
           this.vfx.addCameraPunch(dir * 11, -3, 0.68, 0.04);
           this.vfx.spawnText(p.x, p.y - 72, `${weapon.ulti.name.toUpperCase()}!`, '#ffe066', 19, true, 0.92);
@@ -2269,7 +2289,6 @@ class Fight extends Phaser.Scene {
             if (this.g.stageIndex < STAGES.length - 1) {
               const r = res.rewards;
               const parts = MATERIAL_LIST.filter(id => r.materials[id] > 0).map(id => `+${r.materials[id]} ${MATERIALS[id].name}`);
-              if (r.skillPoints > 0) parts.push(`+${r.skillPoints} SP`);
               if (r.noHit) parts.push('VÔ KHUYẾT');
               if (r.basicWeaponClear) parts.push('KIẾM +0');
               this.vfx.spawnText(W / 2, 134, parts.join(' · '), '#ffe066', 13, true, 1.8, true);
@@ -2305,7 +2324,7 @@ class Fight extends Phaser.Scene {
               ? MATERIAL_LIST.filter(id => r.materials[id] > 0).map(id => `+${r.materials[id]} ${MATERIALS[id].name}`).join(' · ')
               : '';
             const badgeLine = r
-              ? `${r.noHit ? ' [VÔ KHUYẾT]' : ''}${r.basicWeaponClear ? ' [KIẾM +0]' : ''}${r.skillPoints > 0 ? ' [+' + r.skillPoints + ' ĐIỂM VÕ]' : ''}`
+              ? `${r.noHit ? ' [VÔ KHUYẾT]' : ''}${r.basicWeaponClear ? ' [KIẾM +0]' : ''}`
               : '';
             this.showBanner(
               this.g.mode === 'ngPlus' ? 'PHÁ ĐẢO NEW GAME+!' : `PHÁ ĐẢO TOÀN BỘ ${STAGES.length} ẢI!`,
@@ -3392,7 +3411,7 @@ class Fight extends Phaser.Scene {
       stageIndex, this.g.segmentIndex, this.g.bossActive, this.g.state, this.g.enemies.length, this.g.mode,
       this.g.waveObjective, this.g.objectiveTimer.toFixed(1), this.g.totems.length, Math.ceil(totemHpSum),
       this.g.pendingSpawns.length, this.g.reinforcementsLeft,
-      this.g.skinId, this.g.weaponId, this.g.weaponLevel, p.hp, p.maxHp, this.playerHpTrail, p.guard, p.maxGuard,
+      this.g.skinId, this.g.weaponId, this.g.weaponLevel, this.g.characterLevel, p.hp, p.maxHp, this.playerHpTrail, p.guard, p.maxGuard,
       p.stunT > 0, p.blocking && p.parryT > 0, p.charge, p.riposteT > 0, p.bloodSeals,
       b.id, b.hp, b.maxHp, b.posture, b.armorHp, b.phase, b.phaseIdx, this.bossHpTrail, this.touchUiVisible, this.touchMove,
       this.progress.hudSettings.btnAlpha,
@@ -3415,7 +3434,7 @@ class Fight extends Phaser.Scene {
     h.fillStyle(0xe4c396).fillRect(24, 30, 180 * hpTrail, 7);
     h.fillStyle(hpRatio > 0.3 ? 0x78c4a4 : 0xef8070).fillRect(24, 30, 180 * hpRatio, 7);
     h.fillStyle(0xffffff, 0.23).fillRect(24, 30, 180 * hpRatio, 2);
-    this.setTextIfChanged(this.pHpTxt, `SINH LỰC   ${fmtHp(p.hp)} / ${p.maxHp}`);
+    this.setTextIfChanged(this.pHpTxt, `CẤP ${this.g.characterLevel}  ·  SINH LỰC ${fmtHp(p.hp)}/${p.maxHp}`);
 
     const guard = Math.max(0, p.guard / p.maxGuard);
     const guardColor =

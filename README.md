@@ -4,6 +4,8 @@ Game hành động 2D đối kháng Boss kiểu pixel-art (Phaser 3 + TypeScript
 
 ## Tính năng chính
 - **12 ải thuộc 4 vùng**: Rừng Trăng Xám, Đền Lửa Cổ, Tuyết Sơn và Thành Hắc Ám. Mỗi vùng có nguyên liệu riêng. Phần thưởng rơi trong trận được cộng khi qua ải.
+- **Cấp nhân vật 1–30**. Hạ địch để nhận XP và tăng sinh lực. Mỗi 2 cấp có 1 điểm học kỹ năng. Bản đồ ghi cấp đề nghị cho từng ải.
+- **Lò rèn +10**. Mỗi cấp thêm 5% sát thương. Mốc +3, +6 và +10 mở hiệu ứng. Từ +5 có thể đổi giữa nhánh Công và Thủ. Boon chỉ hiệu lực trong lượt chơi hiện tại.
 - **Hệ thống Đỡ / Perfect Block / Parry**:
   - **Đỡ (Block)**: giảm 75% sát thương, trừ thanh **Thế Thủ**.
   - **Perfect Block (`0.22s`)**: nhận **0 sát thương**, **phản 100% sát thương** vào boss (hoặc đảo chiều toàn bộ sóng năng lượng), làm boss choáng.

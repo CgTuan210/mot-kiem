@@ -6,6 +6,8 @@ import {
   MASTERY_THRESHOLDS,
   RUNES,
   RUNE_LIST,
+  WEAPON_BRANCH_LEVEL,
+  type WeaponBranch,
   canAfford,
   getMasteryLevel,
   getUpgradeCost,
@@ -18,11 +20,17 @@ import {
   craftRuneAction,
   craftWeaponAction,
   equipRuneAction,
+  setWeaponBranchAction,
   upgradeWeaponAction,
   type ProgressData,
 } from '../progress';
 import type { MaterialsBag, RuneId, WeaponId } from '../types';
 import { WEAPONS, WEAPON_LIST } from '../weapons';
+
+const MATERIAL_LABELS = {
+  ironShard: 'Thiết Tinh', emberCore: 'Hỏa Tinh', iceCrystal: 'Băng Tinh',
+  voidEssence: 'U Ảnh', bloodJade: 'Huyết Ngọc',
+};
 
 const FONT = 'system-ui, -apple-system, "Segoe UI", "DejaVu Sans", sans-serif';
 
@@ -31,7 +39,7 @@ function fmtCost(cost: Partial<MaterialsBag> | null): string {
   const parts: string[] = [];
   for (const k of MATERIAL_LIST) {
     const n = cost[k] ?? 0;
-    if (n > 0) parts.push(`${MATERIALS[k].name.split(' ')[0]} ${n}`);
+    if (n > 0) parts.push(`${MATERIAL_LABELS[k]} ${n}`);
   }
   return parts.length ? parts.join(' • ') : 'Miễn phí';
 }
@@ -54,6 +62,7 @@ export class ForgeModal {
   private detailProsCons: Phaser.GameObjects.Text;
   private craftBtnBg: Phaser.GameObjects.Rectangle;
   private craftBtnTxt: Phaser.GameObjects.Text;
+  private branches: { id: WeaponBranch; bg: Phaser.GameObjects.Rectangle; label: Phaser.GameObjects.Text }[] = [];
   private upgradeCostTxt: Phaser.GameObjects.Text;
   private runeCards: { id: RuneId; bg: Phaser.GameObjects.Rectangle; title: Phaser.GameObjects.Text; state: Phaser.GameObjects.Text }[] = [];
   private runeRuleTxt: Phaser.GameObjects.Text;
@@ -67,7 +76,7 @@ export class ForgeModal {
     const frame = scene.add.rectangle(W / 2, H / 2, 748, 404, 0x0d151d, 0.98).setStrokeStyle(2, 0xc29b65, 1);
 
     const heading = scene.add
-      .text(44, 34, 'LÒ RÈN & PHÙ VĂN', { fontFamily: FONT, fontSize: '16px', fontStyle: 'bold', color: '#f5e3ba' })
+      .text(44, 34, 'LÒ RÈN VŨ KHÍ', { fontFamily: FONT, fontSize: '16px', fontStyle: 'bold', color: '#f5e3ba' })
       .setOrigin(0, 0.5);
 
     const closeBg = scene.add
@@ -88,7 +97,7 @@ export class ForgeModal {
     // Materials bar
     MATERIAL_LIST.forEach((mId, i) => {
       const m = MATERIALS[mId];
-      const mx = 241 + i * 91;
+      const mx = 198 + i * 101;
       const dot = scene.add.rectangle(mx, 34, 8, 8, m.hex);
       const t = scene.add
         .text(mx + 8, 34, '', { fontFamily: FONT, fontSize: '10px', fontStyle: 'bold', color: m.color })
@@ -129,11 +138,11 @@ export class ForgeModal {
       .text(224, 138, '', { fontFamily: FONT, fontSize: '9.5px', color: '#b9c8c0', wordWrap: { width: 372 } })
       .setLineSpacing(2);
     this.detailProsCons = scene.add
-      .text(224, 272, '', { fontFamily: FONT, fontSize: '9.5px', color: '#a5d8ff', wordWrap: { width: 372 } })
+      .text(224, 237, '', { fontFamily: FONT, fontSize: '9.5px', color: '#a5d8ff', wordWrap: { width: 372 } })
       .setLineSpacing(2);
 
     this.upgradeCostTxt = scene.add
-      .text(224, 316, '', { fontFamily: FONT, fontSize: '10px', fontStyle: 'bold', color: '#ffd43b' });
+      .text(224, 310, '', { fontFamily: FONT, fontSize: '10px', fontStyle: 'bold', color: '#ffd43b' });
     this.craftBtnBg = scene.add
       .rectangle(518, 348, 168, 36, 0x8a4f1c, 0.98)
       .setStrokeStyle(2, 0xffe066, 1)
@@ -163,6 +172,28 @@ export class ForgeModal {
       this.craftBtnBg,
       this.craftBtnTxt,
     ]);
+
+    const branchButtons = [
+      { id: 'attack', x: 316, label: 'CÔNG · +8% SÁT THƯƠNG' },
+      { id: 'defense', x: 505, label: 'THỦ · −20% HAO THẾ' },
+    ] as const;
+    for (const item of branchButtons) {
+      const bg = scene.add.rectangle(item.x, 282, 177, 26, 0x132029)
+        .setStrokeStyle(1, 0x4b626e).setInteractive({ useHandCursor: true });
+      const label = scene.add.text(item.x, 282, item.label, {
+        fontFamily: FONT, fontSize: '10px', fontStyle: 'bold', color: '#dce7f2',
+      }).setOrigin(0.5);
+      bg.on('pointerdown', (p: Phaser.Input.Pointer) => {
+        p.event.stopPropagation();
+        const next = setWeaponBranchAction(this.cb.getProgress(), this.cb.getSelectedWeapon(), item.id);
+        if (next) {
+          this.cb.setProgress(next);
+          this.refresh();
+        }
+      });
+      this.branches.push({ id: item.id, bg, label });
+      this.container.add([bg, label]);
+    }
 
     // Right column: 5 Runes
     const rHeader = scene.add.text(622, 64, 'PHÙ VĂN', { fontFamily: FONT, fontSize: '10px', fontStyle: 'bold', color: '#bca17b' });
@@ -241,10 +272,11 @@ export class ForgeModal {
     const xp = prog.weaponMastery[wid] ?? 0;
     const mLv = getMasteryLevel(xp);
     const tier = getWeaponVisualTier(lv);
-    const dmgMult = getWeaponDamageMult(lv, xp);
+    const branch = prog.weaponBranches[wid];
+    const dmgMult = getWeaponDamageMult(lv, xp, branch);
 
     for (const mId of MATERIAL_LIST) {
-      const shortName = MATERIALS[mId].name.split(' ')[0];
+      const shortName = MATERIAL_LABELS[mId];
       this.matTxts[mId].setText(`${shortName}: ${prog.materials[mId]}`);
     }
 
@@ -259,11 +291,11 @@ export class ForgeModal {
     }
 
     const nextM = mLv < 3 ? MASTERY_THRESHOLDS[mLv + 1] : MASTERY_THRESHOLDS[3];
-    const tierLabel = tier === 2 ? 'Thần Binh' : tier === 1 ? 'Cường Hóa' : 'Cơ Bản';
+    const tierLabel = ['Cơ Bản', 'Vệt Kiếm', 'Tia Lửa', 'Chấn Quang'][tier];
     this.detailTitle.setText(`${w.name} +${lv} (${tierLabel})`).setColor(w.accentHex);
     this.detailStats.setText(
       `Combo: ${w.comboDmg.join('/')}  •  Phá thế: ${w.postureDmg.join('/')}  •  Tầm: ${w.range}px\n` +
-        `Hệ số lực: x${dmgMult.toFixed(2)}  •  Thông thạo: Lv.${mLv}/3 (${xp}/${nextM} XP)`
+        `Hệ số lực: x${dmgMult.toFixed(2)}  •  Thông thạo: Lv.${mLv}/3 (${xp}/${nextM} XP)\n+5% sát thương mỗi cấp · Hiệu ứng +3/+6/+10 · Đổi nhánh từ +5`
     );
     this.detailSkills.setText(
       `• Tụ lực (${w.chargeName}): ${w.chargeDmg} dmg / ${w.chargePosture} phá thế\n` +
@@ -274,6 +306,14 @@ export class ForgeModal {
     );
     this.detailProsCons.setText(`✓ ${w.strengths}\n✕ ${w.weaknesses}`);
 
+    for (const button of this.branches) {
+      const enabled = unlocked && lv >= WEAPON_BRANCH_LEVEL;
+      button.bg.setVisible(enabled);
+      button.label.setVisible(enabled).setColor(branch === button.id ? '#ffe066' : '#dce7f2');
+      button.bg.setFillStyle(branch === button.id ? 0x3b3020 : 0x132029)
+        .setStrokeStyle(branch === button.id ? 2 : 1, branch === button.id ? 0xffe066 : 0x4b626e);
+    }
+
     if (!unlocked) {
       const cost = getWeaponCraftCost(wid);
       const ok = cost ? canAfford(prog.materials, cost) : true;
@@ -281,9 +321,9 @@ export class ForgeModal {
       this.craftBtnBg.setFillStyle(ok ? 0x1b5e43 : 0x2c303a, 0.98).setStrokeStyle(2, ok ? 0x8ce99a : 0x5c6670, 1);
       this.craftBtnTxt.setText(ok ? 'CHẾ TẠO VŨ KHÍ' : 'THIẾU NGUYÊN LIỆU').setColor(ok ? '#ffffff' : '#9aa5b1');
     } else if (lv >= MAX_WEAPON_LEVEL) {
-      this.upgradeCostTxt.setText('Đã đạt cấp tối đa (+5)');
+      this.upgradeCostTxt.setText('Đã đạt cấp tối đa (+10)');
       this.craftBtnBg.setFillStyle(0x2c303a, 0.9).setStrokeStyle(1.5, 0xc29b65, 0.8);
-      this.craftBtnTxt.setText('TỐI ĐA +5').setColor('#ffe066');
+      this.craftBtnTxt.setText('TỐI ĐA +10').setColor('#ffe066');
     } else {
       const cost = getUpgradeCost(lv);
       const ok = cost ? canAfford(prog.materials, cost) : false;

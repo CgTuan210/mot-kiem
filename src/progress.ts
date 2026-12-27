@@ -1,17 +1,20 @@
+import { characterLevelForXp, clampCharacterXp } from './character-progress';
 import {
   DEFAULT_HUD_SETTINGS,
 } from './controls';
 import {
-  MAX_WEAPON_LEVEL,
   MATERIAL_LIST,
   RUNES,
   addMaterials,
   canAfford,
+  clampWeaponLevel,
   deductCost,
   emptyMaterials,
   getStageRewardMaterials,
   getUpgradeCost,
   getWeaponCraftCost,
+  weaponBranchAtLevel,
+  type WeaponBranch,
 } from './forge';
 import { MAX_SKILL_POINTS, SKILLS, canUnlockSkill } from './skills';
 import { SKINS } from './skins';
@@ -52,17 +55,19 @@ export interface ChallengeData {
 }
 
 export interface ProgressData {
-  version: 6;
-  unlockedStage: number; // 0..5 highest unlocked index
+  version: 7;
+  unlockedStage: number;
   records: Record<number, StageRecord>;
   ngPlusUnlocked: boolean;
   bossRushBest: number | null;
   challenges: ChallengeData;
+  characterXp: number;
   skillPointsEarned: number;
   unlockedSkills: SkillId[];
   materials: MaterialsBag;
   unlockedWeapons: WeaponId[];
   weaponLevels: Record<WeaponId, number>;
+  weaponBranches: Record<WeaponId, WeaponBranch | null>;
   weaponMastery: Record<WeaponId, number>;
   unlockedRunes: RuneId[];
   equippedRunes: Record<WeaponId, RuneId | null>;
@@ -71,6 +76,7 @@ export interface ProgressData {
   checkpoint: SavedCheckpoint | null;
 }
 
+const PROGRESS_KEY_V7 = 'motkiem_progress_v7';
 const PROGRESS_KEY_V6 = 'motkiem_progress_v6';
 const PROGRESS_KEY_V5 = 'motkiem_progress_v5';
 const PROGRESS_KEY_V4 = 'motkiem_progress_v4';
@@ -107,12 +113,12 @@ const defaultWeaponLevels = (): Record<WeaponId, number> => ({
   bloodblade: 0,
 });
 
-const defaultWeaponMastery = (): Record<WeaponId, number> => ({
-  sword: 0,
-  greatsword: 0,
-  dualblades: 0,
-  spear: 0,
-  bloodblade: 0,
+const defaultWeaponBranches = (): Record<WeaponId, WeaponBranch | null> => ({
+  sword: null,
+  greatsword: null,
+  dualblades: null,
+  spear: null,
+  bloodblade: null,
 });
 
 const defaultEquippedRunes = (): Record<WeaponId, RuneId | null> => ({
@@ -125,7 +131,7 @@ const defaultEquippedRunes = (): Record<WeaponId, RuneId | null> => ({
 
 export function defaultProgress(): ProgressData {
   return {
-    version: 6,
+    version: 7,
     unlockedStage: 0,
     records: {},
     ngPlusUnlocked: false,
@@ -136,12 +142,14 @@ export function defaultProgress(): ProgressData {
       bossesCleared: [],
       achievements: [],
     },
+    characterXp: 0,
     skillPointsEarned: 2, // starter points so players can explore Martial Arts immediately
     unlockedSkills: [],
     materials: { ...emptyMaterials(), ironShard: 4, emberCore: 1, voidEssence: 0, bloodJade: 0 },
     unlockedWeapons: STARTER_WEAPONS.slice(),
     weaponLevels: defaultWeaponLevels(),
-    weaponMastery: defaultWeaponMastery(),
+    weaponBranches: defaultWeaponBranches(),
+    weaponMastery: defaultWeaponLevels(),
     unlockedRunes: [],
     equippedRunes: defaultEquippedRunes(),
     hudSettings: { ...DEFAULT_HUD_SETTINGS },
@@ -214,7 +222,7 @@ function sanitizeMaterials(raw: unknown): MaterialsBag {
   return base;
 }
 
-function sanitizeProgress(raw: unknown): ProgressData {
+function sanitizeProgress(raw: unknown, legacyWeaponScale = false): ProgressData {
   const base = defaultProgress();
   if (!raw || typeof raw !== 'object') return base;
   const p = raw as Partial<ProgressData>;
@@ -237,12 +245,19 @@ function sanitizeProgress(raw: unknown): ProgressData {
     for (const w of ALL_WEAPONS) {
       const lv = (p.weaponLevels as Record<string, unknown>)[w];
       if (typeof lv === 'number' && Number.isFinite(lv)) {
-        weaponLevels[w] = Math.max(0, Math.min(MAX_WEAPON_LEVEL, Math.floor(lv)));
+        weaponLevels[w] = clampWeaponLevel(legacyWeaponScale ? Math.floor(lv) * 2 : lv);
       }
     }
   }
 
-  const weaponMastery = defaultWeaponMastery();
+  const weaponBranches = defaultWeaponBranches();
+  if (!legacyWeaponScale && p.weaponBranches && typeof p.weaponBranches === 'object') {
+    for (const w of ALL_WEAPONS) {
+      weaponBranches[w] = weaponBranchAtLevel(weaponLevels[w], p.weaponBranches[w]);
+    }
+  }
+
+  const weaponMastery = defaultWeaponLevels();
   if (p.weaponMastery && typeof p.weaponMastery === 'object') {
     for (const w of ALL_WEAPONS) {
       const xp = (p.weaponMastery as Record<string, unknown>)[w];
@@ -306,7 +321,7 @@ function sanitizeProgress(raw: unknown): ProgressData {
   };
 
   return {
-    version: 6,
+    version: 7,
     unlockedStage,
     records,
     ngPlusUnlocked: Boolean(p.ngPlusUnlocked || records[MAX_STAGE_INDEX]),
@@ -315,14 +330,16 @@ function sanitizeProgress(raw: unknown): ProgressData {
         ? Number(p.bossRushBest.toFixed(1))
         : null,
     challenges,
+    characterXp: legacyWeaponScale ? 0 : clampCharacterXp(p.characterXp),
     skillPointsEarned:
       typeof p.skillPointsEarned === 'number' && Number.isFinite(p.skillPointsEarned) && p.skillPointsEarned >= 0
-        ? Math.min(MAX_SKILL_POINTS, Math.floor(p.skillPointsEarned))
+        ? Math.floor(p.skillPointsEarned)
         : base.skillPointsEarned,
     unlockedSkills,
     materials: p.materials ? sanitizeMaterials(p.materials) : base.materials,
     unlockedWeapons: unlockedWeaponsSet,
     weaponLevels,
+    weaponBranches,
     weaponMastery,
     unlockedRunes,
     equippedRunes,
@@ -362,6 +379,7 @@ export function migrateV4Progress(v4Raw: unknown): ProgressData {
       achievements: clearedCount >= 1 ? ['first_clear'] : [],
     },
     skillPointsEarned: migratedPoints,
+    weaponLevels: sanitizeProgress(old, true).weaponLevels,
     materials: {
       ...emptyMaterials(),
       ironShard: 4 + clearedCount * 3,
@@ -445,17 +463,17 @@ function decodeStageReferences(raw: Record<string, unknown>, legacy: boolean): R
 export function loadProgress(): ProgressData {
   const store = getStorage();
   if (!store) return defaultProgress();
-  const versions = [PROGRESS_KEY_V6, PROGRESS_KEY_V5, PROGRESS_KEY_V4];
+  const versions = [PROGRESS_KEY_V7, PROGRESS_KEY_V6, PROGRESS_KEY_V5, PROGRESS_KEY_V4];
   for (const key of versions) {
     try {
       const raw = store.getItem(key);
       if (!raw) continue;
       const parsed = JSON.parse(raw);
       if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) continue;
-      if (key === PROGRESS_KEY_V6) return sanitizeProgress(decodeStageReferences(parsed, false));
-      const migrated = key === PROGRESS_KEY_V5
-        ? sanitizeProgress(decodeStageReferences(parsed, true))
-        : migrateV4Progress(parsed);
+      if (key === PROGRESS_KEY_V7) return sanitizeProgress(decodeStageReferences(parsed, false));
+      const migrated = key === PROGRESS_KEY_V4
+        ? migrateV4Progress(parsed)
+        : sanitizeProgress(decodeStageReferences(parsed, key === PROGRESS_KEY_V5), true);
       saveProgress(migrated);
       return migrated;
     } catch {
@@ -484,7 +502,7 @@ export function saveProgress(data: ProgressData): void {
     savedCheckpoint = { ...details, stageId: stageId(stageIndex), bossId: segment?.kind === 'boss' ? segment.bossId : undefined };
   }
   try {
-    store.setItem(PROGRESS_KEY_V6, JSON.stringify({
+    store.setItem(PROGRESS_KEY_V7, JSON.stringify({
       ...rest,
       unlockedStageId: stageId(unlockedStage) ?? STAGES[0].id,
       records: savedRecords,
@@ -560,12 +578,6 @@ export function recordStageClear(
   if (stageIndex >= MAX_STAGE_INDEX) pushAch('dark_lord_slayer');
   if (extra?.ngPlus && stageIndex >= MAX_STAGE_INDEX) pushAch('ng_plus_conqueror');
 
-  let gainedSp = 0;
-  if (isFirstClear && data.skillPointsEarned < MAX_SKILL_POINTS) {
-    gainedSp = Math.min(1, MAX_SKILL_POINTS - data.skillPointsEarned);
-    data.skillPointsEarned += gainedSp;
-  }
-
   const baseMat = getStageRewardMaterials(stageIndex, isFirstClear, Boolean(extra?.ngPlus));
   const totalMat = extra?.bonusMaterials ? addMaterials(baseMat, extra.bonusMaterials) : baseMat;
   data.materials = addMaterials(data.materials, totalMat);
@@ -582,7 +594,6 @@ export function recordStageClear(
     rewards: {
       materials: totalMat,
       masteryXp,
-      skillPoints: gainedSp,
       newAchievements,
       noHit,
       basicWeaponClear,
@@ -606,7 +617,6 @@ export function recordBossRushClear(time: number, weaponId: WeaponId): ProgressD
     bloodJade: 2,
   });
   data.weaponMastery[weaponId] = (data.weaponMastery[weaponId] ?? 0) + 4;
-  if (data.skillPointsEarned < MAX_SKILL_POINTS) data.skillPointsEarned += 1;
   saveProgress(data);
   return data;
 }
@@ -634,6 +644,25 @@ export function upgradeWeaponAction(data: ProgressData, id: WeaponId): ProgressD
     materials: deductCost(data.materials, cost),
     weaponLevels: { ...data.weaponLevels, [id]: curLv + 1 },
   };
+  saveProgress(next);
+  return next;
+}
+
+export function setWeaponBranchAction(data: ProgressData, id: WeaponId, branch: WeaponBranch): ProgressData | null {
+  if (!data.unlockedWeapons.includes(id) || !weaponBranchAtLevel(data.weaponLevels[id], branch)) return null;
+  if (data.weaponBranches[id] === branch) return data;
+  const next = { ...data, weaponBranches: { ...data.weaponBranches, [id]: branch } };
+  saveProgress(next);
+  return next;
+}
+
+export function awardCharacterXp(data: ProgressData, xp: number): ProgressData {
+  const characterXp = clampCharacterXp(data.characterXp + clampCharacterXp(xp));
+  if (characterXp === data.characterXp) return data;
+  const oldLevel = characterLevelForXp(data.characterXp);
+  const newLevel = characterLevelForXp(characterXp);
+  const newPoints = Math.floor(newLevel / 2) - Math.floor(oldLevel / 2);
+  const next = { ...data, characterXp, skillPointsEarned: data.skillPointsEarned + newPoints };
   saveProgress(next);
   return next;
 }
