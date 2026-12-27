@@ -15,6 +15,11 @@
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='6' fill='%2310172b'/%3E%3Cpath d='M7 25 L25 7' stroke='%23ffe066' stroke-width='4' stroke-linecap='round'/%3E%3Cpath d='M8 18 L14 24' stroke='%23e599f7' stroke-width='3' stroke-linecap='round'/%3E%3C/svg%3E" />
   <title>Một Kiếm</title>
   <style>
+    @font-face {
+      font-family: VT323;
+      src: url('/fonts/vt323.woff') format('woff');
+      font-display: swap;
+    }
     html, body {
       margin: 0;
       padding: 0;
@@ -48,46 +53,17 @@
       image-rendering: crisp-edges;
       touch-action: none;
     }
-    #rotate-overlay {
-      display: none;
+    #safe-area {
       position: fixed;
-      inset: 0;
-      z-index: 9999;
-      background: #0b0e1a;
-      color: #f3e9d2;
-      flex-direction: column;
-      align-items: center;
-      justify-content: center;
-      gap: 14px;
-      text-align: center;
-      padding: 24px;
-      box-sizing: border-box;
-    }
-    #rotate-overlay svg {
-      width: 56px;
-      height: 56px;
-      stroke: #ffe066;
-    }
-    @media (orientation: portrait) and (pointer: coarse) {
-      #rotate-overlay {
-        display: flex;
-      }
+      pointer-events: none;
+      padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
+      visibility: hidden;
     }
   </style>
 </head>
 <body>
   <div id="game-root"></div>
-  <div id="rotate-overlay" role="status" aria-live="polite">
-    <svg viewBox="0 0 64 64" fill="none" stroke-width="3" stroke-linecap="round" stroke-linejoin="round">
-      <rect x="20" y="10" width="24" height="44" rx="5" />
-      <path d="M10 34a22 22 0 0 1 10-20" />
-      <path d="M15 12l5 2-2 5" />
-      <path d="M54 30a22 22 0 0 1-10 20" />
-      <path d="M49 52l-5-2 2-5" />
-    </svg>
-    <div style="font-size:18px;font-weight:700;color:#ffe066;">Xoay ngang màn hình để chơi Một Kiếm</div>
-    <div style="font-size:13px;color:#b8c4db;">Game tối ưu cho chế độ ngang trên iPhone &amp; iPad</div>
-  </div>
+  <div id="safe-area" aria-hidden="true"></div>
   <script type="module" src="/src/main.ts"></script>
 </body>
 </html>

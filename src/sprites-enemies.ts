@@ -17,6 +17,8 @@ function drawEnemyGrunt(pose: EnemyPose): PixelBuf {
   b.gradRect(cx - 5, shY, 10, 11, '#3b4252', '#5e6b82', '#8191ab');
   b.rect(cx - 5, hipY - 2, 10, 2, '#5c3b28');
   b.px(cx, hipY - 2, '#e6c87a');
+  b.line(cx - 2.5, shY + 2.5, cx + 3.5, shY + 4.5, '#b7c5d8', 0.5);
+  b.line(cx - 2.5, shY + 5.5, cx + 3.5, shY + 7.5, '#9aabc1', 0.5);
   b.rect(cx - 8, shY, 4, 4, '#3b4252');
   b.rect(cx + 4, shY, 4, 4, '#707e99');
   b.gradRect(cx - 4, shY - 8, 8, 8, '#3b4252', '#68768f', '#97a6bf');
@@ -96,6 +98,8 @@ function drawEnemyShield(pose: EnemyPose): PixelBuf {
     b.rect(sx + 8, shY - 2, 2, 22, '#e6c87a');
     b.line(sx + 4, shY + 2, sx + 4, shY + 14, '#ffe066', 1);
     b.line(sx + 1, shY + 7, sx + 7, shY + 7, '#ffe066', 1);
+    b.line(sx + 1.5, shY + 1.5, sx + 6.5, shY + 3.5, '#c7d2ee', 0.5);
+    b.line(sx + 1.5, shY + 11.5, sx + 6.5, shY + 13.5, '#9eabca', 0.5);
   }
   b.rimLight('#99e9f2', 0.24);
   b.outline('#090912');
@@ -301,6 +305,10 @@ function drawFrostWolf(pose: EnemyPose): PixelBuf {
   b.line(36, y - 7, 34, y - 14, '#8fb8cb', 3);
   b.rect(43, y - 2, 8, 5, '#92a9bb');
   b.rect(44, y - 6, 2, 2, '#75f2ff');
+  for (const x of [17, 21, 25, 29, 33]) {
+    b.line(x, y - 3.5, x - 1.5, y + 0.5, '#b7d1e4', 0.5);
+  }
+  b.line(43, y + 1, 48, y + 0.5, '#d2e7f2', 0.5);
   b.outline('#182c40');
   return b;
 }

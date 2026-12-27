@@ -10,7 +10,7 @@ import {
 import { SKILLS, SKILL_LIST, canUnlockSkill } from '../skills';
 import type { SkillBranch, SkillId } from '../types';
 
-const FONT = 'system-ui, -apple-system, "Segoe UI", "DejaVu Sans", sans-serif';
+import { GAME_FONT as FONT } from './typeface';
 
 const BRANCH_META: { id: SkillBranch; name: string; color: string; hex: number; x: number }[] = [
   { id: 'kiem', name: 'KIẾM ĐẠO', color: '#ff8787', hex: 0xff8787, x: 158 },
@@ -35,7 +35,7 @@ export class SkillTreeModal {
   private selected: SkillId = 'kd_finisher';
 
   constructor(scene: Phaser.Scene, private cb: SkillTreeCallbacks) {
-    this.container = scene.add.container(0, 0).setDepth(86).setScrollFactor(0).setVisible(false);
+    this.container = scene.add.container(0, 0).setDepth(86).setVisible(false);
     const dim = scene.add.rectangle(W / 2, H / 2, W + 40, H + 40, 0x05080f, 0.82).setInteractive();
     const frame = scene.add.rectangle(W / 2, H / 2, 748, 404, 0x0d151d, 0.98).setStrokeStyle(2, 0xc29b65, 1);
 
@@ -43,7 +43,7 @@ export class SkillTreeModal {
       .text(44, 34, 'CÂY VÕ HỌC', { fontFamily: FONT, fontSize: '18px', fontStyle: 'bold', color: '#f5e3ba' })
       .setOrigin(0, 0.5);
     this.pointsTxt = scene.add
-      .text(210, 35, '', { fontFamily: FONT, fontSize: '10px', fontStyle: 'bold', color: '#ffe066' }).setLineSpacing(2)
+      .text(210, 35, '', { fontFamily: FONT, fontSize: '15px', fontStyle: 'bold', color: '#ffe066' }).setLineSpacing(2)
       .setOrigin(0, 0.5);
 
     const resetBg = scene.add
@@ -51,7 +51,7 @@ export class SkillTreeModal {
       .setStrokeStyle(1.5, 0xffd43b, 0.85)
       .setInteractive({ useHandCursor: true });
     const resetTxt = scene.add
-      .text(W - 168, 34, 'ĐẶT LẠI ĐIỂM', { fontFamily: FONT, fontSize: '10px', fontStyle: 'bold', color: '#ffe066' })
+      .text(W - 168, 34, 'ĐẶT LẠI ĐIỂM', { fontFamily: FONT, fontSize: '15px', fontStyle: 'bold', color: '#ffe066' })
       .setOrigin(0.5);
     resetBg.on('pointerdown', (p: Phaser.Input.Pointer) => {
       p.event.stopPropagation();
@@ -64,7 +64,7 @@ export class SkillTreeModal {
       .setStrokeStyle(1.5, 0xff8787, 0.9)
       .setInteractive({ useHandCursor: true });
     const closeTxt = scene.add
-      .text(W - 68, 34, 'ĐÓNG', { fontFamily: FONT, fontSize: '11px', fontStyle: 'bold', color: '#ffe3e3' })
+      .text(W - 68, 34, 'ĐÓNG', { fontFamily: FONT, fontSize: '16px', fontStyle: 'bold', color: '#ffe3e3' })
       .setOrigin(0.5);
     closeBg.on('pointerdown', (p: Phaser.Input.Pointer) => {
       p.event.stopPropagation();
@@ -78,7 +78,7 @@ export class SkillTreeModal {
     for (const br of BRANCH_META) {
       this.container.add(
         scene.add
-          .text(br.x, 66, br.name, { fontFamily: FONT, fontSize: '12px', fontStyle: 'bold', color: br.color })
+          .text(br.x, 66, br.name, { fontFamily: FONT, fontSize: '15px', fontStyle: 'bold', color: br.color })
           .setOrigin(0.5)
       );
       lineGfx.lineStyle(2, br.hex, 0.4).lineBetween(br.x, 102, br.x, 288);
@@ -92,7 +92,7 @@ export class SkillTreeModal {
         .setStrokeStyle(1.5, 0x445660, 0.9)
         .setInteractive({ useHandCursor: true });
       const title = scene.add
-        .text(br.x - 94, y - 6, node.name, { fontFamily: FONT, fontSize: '11px', fontStyle: 'bold', color: '#f4ead9' })
+        .text(br.x - 94, y - 6, node.name, { fontFamily: FONT, fontSize: '16px', fontStyle: 'bold', color: '#f4ead9' })
         .setOrigin(0, 0.5);
       const costTxt = scene.add
         .text(br.x - 94, y + 9, '', { fontFamily: FONT, fontSize: '9px', color: '#adb5bd' })
@@ -108,10 +108,10 @@ export class SkillTreeModal {
 
     // Bottom preview bar
     const prevBg = scene.add.rectangle(W / 2, 368, 704, 68, 0x091118, 0.94).setStrokeStyle(1, 0xc29b65, 0.8);
-    this.previewTitle = scene.add.text(62, 344, '', { fontFamily: FONT, fontSize: '13px', fontStyle: 'bold', color: '#ffe066' });
+    this.previewTitle = scene.add.text(62, 344, '', { fontFamily: FONT, fontSize: '16px', fontStyle: 'bold', color: '#ffe066' });
     this.previewDesc = scene.add.text(62, 366, '', {
       fontFamily: FONT,
-      fontSize: '11px',
+      fontSize: '16px',
       color: '#dce7f2',
       wordWrap: { width: 498 },
     });
@@ -120,7 +120,7 @@ export class SkillTreeModal {
       .setStrokeStyle(2, 0x8ce99a, 1)
       .setInteractive({ useHandCursor: true });
     this.unlockBtnTxt = scene.add
-      .text(662, 368, '', { fontFamily: FONT, fontSize: '11px', fontStyle: 'bold', color: '#ffffff' })
+      .text(662, 368, '', { fontFamily: FONT, fontSize: '16px', fontStyle: 'bold', color: '#ffffff' })
       .setOrigin(0.5);
     this.unlockBtnBg.on('pointerdown', (p: Phaser.Input.Pointer) => {
       p.event.stopPropagation();

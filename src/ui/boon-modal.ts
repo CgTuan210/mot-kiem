@@ -3,7 +3,7 @@ import type { BoonDef } from '../boons';
 import { H, W } from '../logic';
 import type { BoonId } from '../types';
 
-const FONT = 'system-ui, -apple-system, "Segoe UI", "DejaVu Sans", sans-serif';
+import { GAME_FONT as FONT } from './typeface';
 
 export class BoonModal {
   readonly container: Phaser.GameObjects.Container;
@@ -16,7 +16,7 @@ export class BoonModal {
   }[] = [];
 
   constructor(scene: Phaser.Scene, onPick: (id: BoonId) => void) {
-    this.container = scene.add.container(0, 0).setDepth(88).setScrollFactor(0).setVisible(false);
+    this.container = scene.add.container(0, 0).setDepth(88).setVisible(false);
     const dim = scene.add.rectangle(W / 2, H / 2, W + 40, H + 40, 0x05080f, 0.78).setInteractive();
     const heading = scene.add
       .text(W / 2, 92, 'CHỌN CƯỜNG HÓA TẠM THỜI', {
@@ -31,7 +31,7 @@ export class BoonModal {
     const sub = scene.add
       .text(W / 2, 118, 'Boon chỉ có hiệu lực trong lượt chơi này', {
         fontFamily: FONT,
-        fontSize: '11px',
+        fontSize: '16px',
         color: '#cfd6e6',
       })
       .setOrigin(0.5);
@@ -58,7 +58,7 @@ export class BoonModal {
       const desc = scene.add
         .text(cx, cy + 8, '', {
           fontFamily: FONT,
-          fontSize: '11px',
+          fontSize: '16px',
           color: '#dce7f2',
           align: 'center',
           wordWrap: { width: 170 },
@@ -68,7 +68,7 @@ export class BoonModal {
       const pickTag = scene.add
         .text(cx, cy + 74, 'CHỌN', {
           fontFamily: FONT,
-          fontSize: '12px',
+          fontSize: '15px',
           fontStyle: 'bold',
           color: '#1c1712',
           backgroundColor: '#d3aa71',

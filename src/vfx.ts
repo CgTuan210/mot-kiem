@@ -5,6 +5,8 @@ import { PIXEL_EFFECTS, type PixelEffectId } from './pixel-effects';
 import { RUNES, getWeaponVisualTier } from './forge';
 import { ATLAS_KEY } from './sprites';
 import type { BiomeId, RuneId, SlashKind, WeaponId } from './types';
+import { GAME_FONT } from './ui/typeface';
+import type { GameViewport, renderViewport } from './viewport';
 import { WEAPONS } from './weapons';
 
 interface Spark {
@@ -98,6 +100,7 @@ interface FloatingText {
 }
 
 const MAX_SPARKS = 100;
+const MAX_DYNAMIC_LIGHTS = 18;
 const MAX_RINGS = 28;
 const MAX_BURSTS = 16;
 const MAX_CUT_LINES = 24;
@@ -122,12 +125,18 @@ export class VfxManager {
   private portalLabel: Phaser.GameObjects.Text;
 
   private sparks: Spark[] = [];
+  private freeSparks: Spark[] = Array.from({ length: MAX_SPARKS }, () => ({
+    x: 0, y: 0, vx: 0, vy: 0, life: 0, maxLife: 0, size: 0, color: 0, gravity: 0, bounce: false, addGlow: false,
+  }));
   private rings: Ring[] = [];
   private pixelEffects: PixelEffect[] = [];
   private pixelEffectCursor = 0;
   private bursts: Starburst[] = [];
   private cutLines: CutLine[] = [];
-  private dynamicLights: LightPool[] = [];
+  private dynamicLights: LightPool[] = Array.from({ length: MAX_DYNAMIC_LIGHTS }, () => ({
+    x: 0, y: 0, rx: 0, ry: 0, color: 0, alpha: 0,
+  }));
+  private lightCount = 0;
   private motes: Mote[] = [];
 
   private ghostPool: Ghost[] = [];
@@ -149,6 +158,11 @@ export class VfxManager {
   private framingZoom = 1;
   private elapsed = 0;
   private lowFx = false;
+  private resolution = 1;
+  private cameraScrollX = 0;
+  private cameraScrollY = 0;
+  private viewportWidth = W;
+  private viewportLeft = 0;
 
   constructor(
     scene: Phaser.Scene,
@@ -163,17 +177,17 @@ export class VfxManager {
     this.flashRect = scene.add
       .rectangle(W / 2, H / 2, W + 2 * BACKDROP_MARGIN_X, H + 2 * BACKDROP_MARGIN_Y, 0xffffff, 0)
       .setDepth(28)
-      .setScrollFactor(0)
+
       .setVisible(false);
     this.wipeRect = scene.add
       .rectangle(-W, H / 2, W + 80, H + 40, 0x090b14, 1)
       .setDepth(85)
-      .setScrollFactor(0)
+
       .setVisible(false);
 
     this.portalLabel = scene.add
       .text(W - 64, FLOOR - 118, 'TIẾP ▶', {
-        fontFamily: 'system-ui, -apple-system, "Segoe UI", "DejaVu Sans", sans-serif',
+        fontFamily: GAME_FONT,
         fontSize: '14px',
         fontStyle: 'bold',
         color: '#ffe066',
@@ -195,7 +209,7 @@ export class VfxManager {
     for (let i = 0; i < TEXT_POOL_SIZE; i++) {
       const text = scene.add
         .text(0, 0, '', {
-          fontFamily: 'system-ui, -apple-system, "Segoe UI", "DejaVu Sans", sans-serif',
+          fontFamily: GAME_FONT,
           fontSize: '18px',
           fontStyle: 'bold',
           color: '#ffffff',
@@ -247,12 +261,13 @@ export class VfxManager {
   }
 
   clearTransient() {
+    this.freeSparks.push(...this.sparks);
     this.sparks.length = 0;
     this.rings.length = 0;
     for (const effect of this.pixelEffects) effect.sprite.setVisible(false);
     this.bursts.length = 0;
     this.cutLines.length = 0;
-    this.dynamicLights.length = 0;
+    this.lightCount = 0;
     for (const g of this.ghostPool) {
       g.active = false;
       g.sprite.setVisible(false).setActive(false);
@@ -272,15 +287,41 @@ export class VfxManager {
     this.portalLabel.setVisible(false);
   }
 
+  setViewport(cam: Phaser.Cameras.Scene2D.Camera, view: GameViewport, pixels: ReturnType<typeof renderViewport>) {
+    const pivotX = (W / 2 + view.x) * pixels.resolution;
+    const pivotY = (FLOOR + view.y) * pixels.resolution;
+    this.resolution = pixels.resolution;
+    this.cameraScrollX = W / 2 - pivotX;
+    this.cameraScrollY = FLOOR - pivotY;
+    this.viewportWidth = view.width;
+    this.viewportLeft = -view.x;
+    cam.setSize(pixels.width, pixels.height).setOrigin(pivotX / pixels.width, pivotY / pixels.height);
+    this.resetCamera(cam);
+    const centerX = view.width / 2 - view.x;
+    const centerY = view.height / 2 - view.y;
+    this.flashRect.setPosition(centerX, centerY).setSize(view.width * 1.4, view.height * 1.4);
+    this.wipeRect.setY(centerY).setSize(view.width + 80, view.height + 8);
+  }
+
+  resetCamera(cam: Phaser.Cameras.Scene2D.Camera) {
+    cam.setZoom(this.resolution).setScroll(this.cameraScrollX, this.cameraScrollY);
+  }
+
   setLowFx(v: boolean) {
     this.lowFx = v;
-    if (v) this.dynamicLights.length = 0;
+    if (v) this.lightCount = 0;
   }
 
   /** Queue an additive dynamic light pool for the current frame. */
   queueLightPool(x: number, y: number, rx: number, ry: number, color: number, alpha: number) {
-    if (this.lowFx) return;
-    this.dynamicLights.push({ x, y, rx, ry, color, alpha });
+    if (this.lowFx || this.lightCount >= MAX_DYNAMIC_LIGHTS) return;
+    const light = this.dynamicLights[this.lightCount++];
+    light.x = x;
+    light.y = y;
+    light.rx = rx;
+    light.ry = ry;
+    light.color = color;
+    light.alpha = alpha;
   }
 
   triggerTransition() {
@@ -412,8 +453,25 @@ export class VfxManager {
 
   spawnRuneProc(x: number, y: number, runeId: RuneId) {
     const color = RUNES[runeId]?.hex ?? 0xffe066;
-    this.spawnRing(x, y, 36, color, 3, 0.22);
-    this.spawnHitSparks(x, y, 0, this.lowFx ? 4 : 8, color, true);
+    switch (runeId) {
+      case 'fire':
+        this.spawnPixelEffect('rune-ember', x, y + 13, 1, 1.2, 0, color);
+        break;
+      case 'ice':
+        this.spawnPixelEffect('ice-spikes', x - 22, y + 27, 1, 0.42, 0, color);
+        break;
+      case 'lightning':
+        this.spawnPixelEffect('rune-zap', x, y, 1, 0.9);
+        break;
+      case 'blood':
+        this.spawnRing(x, y, 48, color, 2.5, 0.23);
+        this.spawnStarburst(x, y, 26, color, 0xffd1dc, 4);
+        break;
+      case 'wind':
+        this.spawnPixelEffect('spin-slash', x, y + 25, 1, 0.46, -15, color);
+        break;
+    }
+    this.spawnHitSparks(x, y, 0, this.lowFx ? 4 : 8, color, !this.lowFx);
   }
 
   spawnBossFx(x: number, y: number, dir: number, fxId: PixelEffectId | undefined, color: number) {
@@ -431,76 +489,76 @@ export class VfxManager {
     this.addCameraPunch(0, 4, 0.45, 0.015);
   }
 
+  private takeSpark(): Spark {
+    const spark = this.freeSparks.pop() ?? this.sparks.shift()!;
+    this.sparks.push(spark);
+    return spark;
+  }
+
   spawnSavepointBurst(x: number, y: number) {
     this.spawnRing(x, y, 96, 0x5ef2ff, 5, 0.45);
     this.spawnRing(x, y, 64, 0xffe066, 3.5, 0.35);
     this.spawnStarburst(x, y, 48, 0xffe066, 0xffffff, 8);
     const count = this.lowFx ? 10 : 20;
     for (let i = 0; i < count; i++) {
-      if (this.sparks.length >= MAX_SPARKS) this.sparks.shift();
       const angle = -Math.PI / 2 + (Math.random() - 0.5) * 1.4;
       const spd = 80 + Math.random() * 190;
       const life = 0.35 + Math.random() * 0.35;
-      this.sparks.push({
-        x: x + (Math.random() - 0.5) * 24,
-        y: y + (Math.random() - 0.5) * 10,
-        vx: Math.cos(angle) * spd,
-        vy: Math.sin(angle) * spd,
-        life,
-        maxLife: life,
-        size: i % 3 === 0 ? 4 : 3,
-        color: i % 2 === 0 ? 0xffe066 : 0x5ef2ff,
-        gravity: -40,
-        bounce: false,
-        addGlow: true,
-      });
+      const spark = this.takeSpark();
+      spark.x = x + (Math.random() - 0.5) * 24;
+      spark.y = y + (Math.random() - 0.5) * 10;
+      spark.vx = Math.cos(angle) * spd;
+      spark.vy = Math.sin(angle) * spd;
+      spark.life = life;
+      spark.maxLife = life;
+      spark.size = i % 3 === 0 ? 4 : 3;
+      spark.color = i % 2 === 0 ? 0xffe066 : 0x5ef2ff;
+      spark.gravity = -40;
+      spark.bounce = false;
+      spark.addGlow = true;
     }
   }
 
   spawnHitSparks(x: number, y: number, dir: number, count: number, color: number, addGlow = true) {
     const actual = this.lowFx ? Math.max(2, Math.ceil(count * 0.5)) : count;
     for (let i = 0; i < actual; i++) {
-      if (this.sparks.length >= MAX_SPARKS) this.sparks.shift();
       const spread = (Math.random() - 0.5) * 2.1;
       const angle = (dir >= 0 ? 0 : Math.PI) + spread;
       const spd = 140 + Math.random() * 300;
       const life = 0.18 + Math.random() * 0.24;
-      this.sparks.push({
-        x,
-        y,
-        vx: Math.cos(angle) * spd,
-        vy: Math.sin(angle) * spd - 65,
-        life,
-        maxLife: life,
-        size: Math.random() < 0.35 ? 4 : 2.5,
-        color: i % 4 === 0 ? 0xffffff : color,
-        gravity: 660,
-        bounce: true,
-        addGlow,
-      });
+      const spark = this.takeSpark();
+      spark.x = x;
+      spark.y = y;
+      spark.vx = Math.cos(angle) * spd;
+      spark.vy = Math.sin(angle) * spd - 65;
+      spark.life = life;
+      spark.maxLife = life;
+      spark.size = Math.random() < 0.35 ? 4 : 2.5;
+      spark.color = i % 4 === 0 ? 0xffffff : color;
+      spark.gravity = 660;
+      spark.bounce = true;
+      spark.addGlow = addGlow;
     }
   }
 
   spawnDust(x: number, y: number, count = 8, dir = 0) {
     const actual = this.lowFx ? Math.max(2, Math.ceil(count * 0.5)) : count;
     for (let i = 0; i < actual; i++) {
-      if (this.sparks.length >= MAX_SPARKS) this.sparks.shift();
       const vx = dir * (40 + Math.random() * 80) + (Math.random() - 0.5) * 140;
       const vy = -30 - Math.random() * 90;
       const life = 0.2 + Math.random() * 0.2;
-      this.sparks.push({
-        x: x + (Math.random() - 0.5) * 22,
-        y: y - 2,
-        vx,
-        vy,
-        life,
-        maxLife: life,
-        size: Math.random() < 0.5 ? 4.5 : 3,
-        color: 0xaab4cc,
-        gravity: 210,
-        bounce: false,
-        addGlow: false,
-      });
+      const spark = this.takeSpark();
+      spark.x = x + (Math.random() - 0.5) * 22;
+      spark.y = y - 2;
+      spark.vx = vx;
+      spark.vy = vy;
+      spark.life = life;
+      spark.maxLife = life;
+      spark.size = Math.random() < 0.5 ? 4.5 : 3;
+      spark.color = 0xaab4cc;
+      spark.gravity = 210;
+      spark.bounce = false;
+      spark.addGlow = false;
     }
   }
 
@@ -593,7 +651,9 @@ export class VfxManager {
       const s = this.sparks[i];
       s.life -= dt;
       if (s.life <= 0) {
-        this.sparks.splice(i, 1);
+        const last = this.sparks.pop()!;
+        if (i < this.sparks.length) this.sparks[i] = last;
+        this.freeSparks.push(s);
         continue;
       }
       s.vy += s.gravity * dt;
@@ -624,7 +684,11 @@ export class VfxManager {
       effect.elapsed += dt;
       const phase = effect.elapsed / def.duration;
       if (phase >= 1) effect.sprite.setVisible(false);
-      else effect.sprite.setFrame(Math.floor(phase * def.frames)).setAlpha(Math.min(1, (1 - phase) / 0.24));
+      else {
+        const frame = Math.floor(phase * def.frames);
+        if (Number(effect.sprite.frame.name) !== frame) effect.sprite.setFrame(frame);
+        effect.sprite.setAlpha(Math.min(1, (1 - phase) / 0.24));
+      }
     }
 
     for (let i = this.bursts.length - 1; i >= 0; i--) {
@@ -673,7 +737,7 @@ export class VfxManager {
     if (this.transitionT > 0) {
       this.transitionT = Math.max(0, this.transitionT - dt);
       const u = 1 - this.transitionT / 0.46;
-      this.wipeRect.setVisible(true).setX(-W / 2 + u * (W * 2 + 80));
+      this.wipeRect.setVisible(true).setX(this.viewportLeft - this.viewportWidth / 2 + u * (this.viewportWidth * 2 + 80));
     } else {
       this.wipeRect.setVisible(false);
     }
@@ -687,8 +751,6 @@ export class VfxManager {
     const shake = this.shakeTrauma * this.shakeTrauma;
     const sx = (Math.random() * 2 - 1) * 13 * shake;
     const sy = (Math.random() * 2 - 1) * 9 * shake;
-    const insetX = (cam.width - W) / 2;
-    const insetY = (cam.height - H) / 2;
     if (frame) {
       const speed = frame.zoom < this.framingZoom ? 13 : 4;
       this.framingZoom += (frame.zoom - this.framingZoom) * (1 - Math.exp(-speed * dt));
@@ -697,20 +759,20 @@ export class VfxManager {
       const edge = Math.max(0, W / 2 * (1 - 1 / zoom));
       const x = Phaser.Math.Clamp(this.framingX - W / 2 + this.punchX + sx, -edge, edge);
       const y = Phaser.Math.Clamp(this.punchY + sy, -MAX_VERTICAL_SHAKE, MAX_VERTICAL_SHAKE);
-      cam.setZoom(zoom).setScroll(x - insetX, y - insetY);
+      cam.setZoom(this.resolution * zoom).setScroll(x + this.cameraScrollX, y + this.cameraScrollY);
     } else {
-      cam.setZoom(1).setScroll(-insetX, -insetY);
+      this.resetCamera(cam);
     }
 
     if (biome !== this.backdropBiome) this.bakeBackdrop(biome);
     this.ambientT += dt;
-    if (this.ambientT >= AMBIENT_INTERVAL) {
+    if (this.ambientT >= AMBIENT_INTERVAL * (this.lowFx ? 2 : 1)) {
       this.drawAmbient(biome, playerX - W / 2, this.ambientT);
       this.ambientT = 0;
     }
     this.drawFloorEffects(gateOpen, portalText);
     this.drawDynamicVfx();
-    this.dynamicLights.length = 0;
+    this.lightCount = 0;
   }
 
   // Reuse one texture across biomes. Only the small ambient layer moves independently.
@@ -945,7 +1007,7 @@ export class VfxManager {
       ba.fillStyle(0xf3d9fa, this.lightningAlpha).fillRect(0, 0, W, FLOOR);
     }
     // Dynamic floor lights (Savepoints, player slashes, projectiles, boss aura)
-    for (let i = 0; i < this.dynamicLights.length; i++) {
+    for (let i = 0; i < this.lightCount; i++) {
       const lp = this.dynamicLights[i];
       ba.fillStyle(lp.color, lp.alpha).fillEllipse(lp.x, lp.y, lp.rx, lp.ry);
     }

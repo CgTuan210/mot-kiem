@@ -1,14 +1,20 @@
 import Phaser from 'phaser';
 import { LOBBY_SPAWN_X, LOBBY_STATIONS, lobbyDialogue, moveInLobby, nearbyLobbyStation, type LobbyStation } from '../lobby';
+import { PIXEL_EFFECTS } from '../pixel-effects';
+import { SPRITE_DENSITY } from '../pixel-buf';
 import { H, W } from '../logic';
 import { ATLAS_KEY, PLAYER_SCALE } from '../sprites';
+import type { GameViewport } from '../viewport';
 import type { BossId, SkinId, WeaponId } from '../types';
 
-const FONT = 'system-ui, -apple-system, "Segoe UI", "DejaVu Sans", sans-serif';
+import { GAME_FONT as FONT } from './typeface';
 const GROUND = 312;
 
 export class LobbyView {
   readonly container: Phaser.GameObjects.Container;
+  private sky: Phaser.GameObjects.Rectangle;
+  private ground: Phaser.GameObjects.Rectangle;
+  private portal: Phaser.GameObjects.Image;
   private hero: Phaser.GameObjects.Sprite;
   private shadow: Phaser.GameObjects.Ellipse;
   private story: Phaser.GameObjects.Text;
@@ -24,10 +30,22 @@ export class LobbyView {
   constructor(scene: Phaser.Scene, onStation: (station: LobbyStation) => void, onMenu: () => void) {
     this.container = scene.add.container(0, 0).setDepth(73).setVisible(false);
     const text = (x: number, y: number, words: string, fontSize: number, color = '#f4e6cb') =>
-      scene.add.text(x, y, words, { fontFamily: FONT, fontSize: `${fontSize}px`, fontStyle: 'bold', color, stroke: '#141921', strokeThickness: 2 });
+      scene.add.text(x, y, words, { fontFamily: FONT, fontSize: `${Math.round(fontSize * 1.34)}px`, fontStyle: 'bold', color, stroke: '#141921', strokeThickness: 2 });
+    this.sky = scene.add.rectangle(0, 0, W, GROUND, 0x222d39).setOrigin(0);
+    this.ground = scene.add.rectangle(0, GROUND, W, H - GROUND, 0x131b26).setOrigin(0);
+    this.container.add([this.sky, this.ground]);
     const backdrop = scene.add.graphics();
     backdrop.fillStyle(0x202936).fillRect(0, 0, W, GROUND);
     backdrop.fillGradientStyle(0x121824, 0x171c29, 0x293744, 0x333c46).fillRect(0, 0, W, GROUND);
+    backdrop.fillStyle(0x93b7bd, 0.08).fillCircle(490, 140, 60);
+    backdrop.fillStyle(0xb5d5cb, 0.17).fillCircle(490, 140, 39);
+    backdrop.fillStyle(0xbcd0bc, 0.8).fillCircle(490, 140, 25);
+    backdrop.fillStyle(0x233040).fillCircle(499, 135, 22);
+    for (let i = 0; i < 18; i++) {
+      const x = 12 + i * 44;
+      const y = 98 + (i * 29) % 58;
+      backdrop.fillStyle(0xe6d1a1, 0.46).fillRect(x, y, i % 5 ? 1 : 2, 1);
+    }
     backdrop.fillStyle(0x181d29).fillRect(0, GROUND, W, H - GROUND);
     backdrop.fillStyle(0x364853).fillRect(0, GROUND, W, 5);
     for (let x = 0; x < W; x += 96) {
@@ -58,9 +76,13 @@ export class LobbyView {
 
     button(713, 39, 116, 36, 'MENU', onMenu);
     for (const station of LOBBY_STATIONS) {
-      const prop = scene.add.image(station.x, GROUND + 2, ATLAS_KEY, `lobby_${station.id}`).setOrigin(0.5, 0.93);
+      const prop = scene.add.image(station.x, GROUND + 2, ATLAS_KEY, `lobby_${station.id}`).setOrigin(0.5, 0.93).setScale(1 / SPRITE_DENSITY);
       this.container.add([prop, text(station.x, 196, station.name, 14).setOrigin(0.5)]);
     }
+    const rift = PIXEL_EFFECTS['lobby-rift'];
+    this.portal = scene.add.image(690, GROUND - 7, 'lobby-rift', 0)
+      .setOrigin(rift.x / rift.width, rift.y / rift.height).setScale(0.78).setAlpha(0.88);
+    this.container.add(this.portal);
     this.shadow = scene.add.ellipse(LOBBY_SPAWN_X, GROUND + 1, 44, 8, 0x0a111c, 0.8);
     this.hero = scene.add.sprite(LOBBY_SPAWN_X, GROUND, ATLAS_KEY, 'p_knight_sword_idle0').setOrigin(0.5, 0.94).setScale(PLAYER_SCALE);
     this.container.add([this.shadow, this.hero]);
@@ -83,6 +105,11 @@ export class LobbyView {
       scene.input.off('pointerupoutside', this.release, this);
       scene.input.off('pointercancel', this.release, this);
     });
+  }
+
+  resize(view: GameViewport) {
+    this.sky.setPosition(-view.x, -view.y).setSize(view.width, GROUND + view.y);
+    this.ground.setPosition(-view.x, GROUND).setSize(view.width, view.height - view.y - GROUND);
   }
 
   open(fragments: number, total: number, keepPosition: boolean) {
@@ -124,6 +151,8 @@ export class LobbyView {
     this.hero.setX(this.x).setFlipX(this.face < 0);
     this.shadow.setX(this.x);
 
+    const frame = Math.floor(time * 8) % PIXEL_EFFECTS['lobby-rift'].frames;
+    if (Number(this.portal.frame.name) !== frame) this.portal.setFrame(frame);
     const station = nearbyLobbyStation(this.x);
     if (station !== this.lastStation || !this.prompt.text) {
       this.lastStation = station;

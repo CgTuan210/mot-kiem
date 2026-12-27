@@ -1,11 +1,12 @@
 import Phaser from 'phaser';
 import { BOSS_LIST, getBossMaxHp } from '../bosses';
+import { SPRITE_DENSITY } from '../pixel-buf';
 import { H, W } from '../logic';
 import { updateHudSettingsAction, type ProgressData } from '../progress';
 import { BOSS_ATLAS_KEY } from '../sprites';
 import type { GameMode } from '../types';
 
-const FONT = 'system-ui, -apple-system, "Segoe UI", "DejaVu Sans", sans-serif';
+import { GAME_FONT as FONT } from './typeface';
 
 const ACH_NAMES: Record<string, string> = {
   first_clear: 'Nhất Kiếm Khai Môn (Vượt 1 ải)',
@@ -57,7 +58,7 @@ export class CodexModal {
   private lowFxTxt: Phaser.GameObjects.Text;
 
   constructor(scene: Phaser.Scene, private cb: CodexModalCallbacks) {
-    this.container = scene.add.container(0, 0).setDepth(86).setScrollFactor(0).setVisible(false);
+    this.container = scene.add.container(0, 0).setDepth(86).setVisible(false);
     const dim = scene.add.rectangle(W / 2, H / 2, W + 40, H + 40, 0x05080f, 0.82).setInteractive();
     const frame = scene.add.rectangle(W / 2, H / 2, 748, 404, 0x0d151d, 0.98).setStrokeStyle(2, 0xc29b65, 1);
 
@@ -66,7 +67,7 @@ export class CodexModal {
       .setStrokeStyle(1.5, 0xff8787, 0.9)
       .setInteractive({ useHandCursor: true });
     const closeTxt = scene.add
-      .text(W - 68, 34, 'ĐÓNG', { fontFamily: FONT, fontSize: '11px', fontStyle: 'bold', color: '#ffe3e3' })
+      .text(W - 68, 34, 'ĐÓNG', { fontFamily: FONT, fontSize: '16px', fontStyle: 'bold', color: '#ffe3e3' })
       .setOrigin(0.5);
     closeBg.on('pointerdown', (p: Phaser.Input.Pointer) => {
       p.event.stopPropagation();
@@ -87,7 +88,7 @@ export class CodexModal {
         .setStrokeStyle(1.5, 0x445660, 0.9)
         .setInteractive({ useHandCursor: true });
       const txt = scene.add
-        .text(tab.x, 34, tab.label, { fontFamily: FONT, fontSize: '11px', fontStyle: 'bold', color: '#dce7f2' })
+        .text(tab.x, 34, tab.label, { fontFamily: FONT, fontSize: '16px', fontStyle: 'bold', color: '#dce7f2' })
         .setOrigin(0.5);
       bg.on('pointerdown', (p: Phaser.Input.Pointer) => {
         p.event.stopPropagation();
@@ -107,7 +108,7 @@ export class CodexModal {
         .setStrokeStyle(1.5, 0x445660, 0.85)
         .setInteractive({ useHandCursor: true });
       const name = scene.add
-        .text(56, y - 6, `${i + 1}. ${b.name}`, { fontFamily: FONT, fontSize: '11px', fontStyle: 'bold', color: '#f4ead9' })
+        .text(56, y - 6, `${i + 1}. ${b.name}`, { fontFamily: FONT, fontSize: '16px', fontStyle: 'bold', color: '#f4ead9' })
         .setOrigin(0, 0.5);
       const mark = scene.add
         .text(56, y + 9, '', { fontFamily: FONT, fontSize: '9px', color: '#adb5bd' })
@@ -125,14 +126,14 @@ export class CodexModal {
     this.bossPreview = scene.add
       .sprite(366, 206, BOSS_ATLAS_KEY, 'boss_rust_knight_idle0')
       .setOrigin(0.5, 0.94)
-      .setScale(1.85);
+      .setScale(1.85 / SPRITE_DENSITY);
     this.bossTitle = scene.add.text(448, 86, '', { fontFamily: FONT, fontSize: '18px', fontStyle: 'bold', color: '#ffe066' });
-    this.bossMeta = scene.add.text(448, 114, '', { fontFamily: FONT, fontSize: '11px', color: '#a5f3fc' }).setLineSpacing(3);
+    this.bossMeta = scene.add.text(448, 114, '', { fontFamily: FONT, fontSize: '16px', color: '#a5f3fc' }).setLineSpacing(3);
     this.bossDesc = scene.add
-      .text(294, 228, '', { fontFamily: FONT, fontSize: '11px', color: '#dce7f2', wordWrap: { width: 438 } })
+      .text(294, 228, '', { fontFamily: FONT, fontSize: '16px', color: '#dce7f2', wordWrap: { width: 438 } })
       .setLineSpacing(3);
     this.bossTip = scene.add
-      .text(294, 294, '', { fontFamily: FONT, fontSize: '11px', fontStyle: 'bold', color: '#8ce99a', wordWrap: { width: 438 } })
+      .text(294, 294, '', { fontFamily: FONT, fontSize: '16px', fontStyle: 'bold', color: '#8ce99a', wordWrap: { width: 438 } })
       .setLineSpacing(3);
     this.bossPane.add([cardBg, this.bossPreview, this.bossTitle, this.bossMeta, this.bossDesc, this.bossTip]);
 
@@ -143,9 +144,9 @@ export class CodexModal {
         .rectangle(x, y, 212, 128, 0x101c26, 0.96)
         .setStrokeStyle(2, color, 0.9)
         .setInteractive({ useHandCursor: true });
-      const t = scene.add.text(x, y - 34, title, { fontFamily: FONT, fontSize: '14px', fontStyle: 'bold', color: '#ffe066' }).setOrigin(0.5);
+      const t = scene.add.text(x, y - 34, title, { fontFamily: FONT, fontSize: '17px', fontStyle: 'bold', color: '#ffe066' }).setOrigin(0.5);
       const d = scene.add
-        .text(x, y + 6, desc, { fontFamily: FONT, fontSize: '10px', color: '#dce7f2', align: 'center', wordWrap: { width: 186 } })
+        .text(x, y + 6, desc, { fontFamily: FONT, fontSize: '15px', color: '#dce7f2', align: 'center', wordWrap: { width: 186 } })
         .setOrigin(0.5);
       bg.on('pointerdown', (p: Phaser.Input.Pointer) => {
         p.event.stopPropagation();
@@ -172,12 +173,12 @@ export class CodexModal {
     this.ngBtnTxt = ng.t;
 
     this.rushRecordTxt = scene.add
-      .text(400, 224, '', { fontFamily: FONT, fontSize: '12px', fontStyle: 'bold', color: '#a5f3fc' })
+      .text(400, 224, '', { fontFamily: FONT, fontSize: '15px', fontStyle: 'bold', color: '#a5f3fc' })
       .setOrigin(0.5);
 
     const achBox = scene.add.rectangle(400, 326, 704, 156, 0x091118, 0.92).setStrokeStyle(1, 0x3b4d56, 0.9);
-    const achTitle = scene.add.text(68, 258, 'THÀNH TÍCH & THỬ THÁCH', { fontFamily: FONT, fontSize: '12px', fontStyle: 'bold', color: '#ffe066' });
-    this.achTxt = scene.add.text(68, 280, '', { fontFamily: FONT, fontSize: '10px', color: '#dce7f2' }).setLineSpacing(2.5);
+    const achTitle = scene.add.text(68, 258, 'THÀNH TÍCH & THỬ THÁCH', { fontFamily: FONT, fontSize: '15px', fontStyle: 'bold', color: '#ffe066' });
+    this.achTxt = scene.add.text(68, 280, '', { fontFamily: FONT, fontSize: '15px', color: '#dce7f2' }).setLineSpacing(2.5);
     this.modesPane.add([this.rushRecordTxt, achBox, achTitle, this.achTxt]);
 
     // ---- SETTINGS PANE ----
@@ -186,7 +187,7 @@ export class CodexModal {
     this.settingsPane.add(setCard);
 
     this.settingsPane.add(
-      scene.add.text(136, 126, 'Kích thước nút cảm ứng', { fontFamily: FONT, fontSize: '13px', fontStyle: 'bold', color: '#f5e3ba' })
+      scene.add.text(136, 126, 'Kích thước nút cảm ứng', { fontFamily: FONT, fontSize: '16px', fontStyle: 'bold', color: '#f5e3ba' })
     );
     [
       { val: 0.85, lbl: 'Nhỏ (85%)' },
@@ -198,7 +199,7 @@ export class CodexModal {
         .rectangle(x, 134, 92, 34, 0x16242d)
         .setStrokeStyle(1.5, 0x445660)
         .setInteractive({ useHandCursor: true });
-      const txt = scene.add.text(x, 134, opt.lbl, { fontFamily: FONT, fontSize: '10px', fontStyle: 'bold', color: '#dce7f2' }).setOrigin(0.5);
+      const txt = scene.add.text(x, 134, opt.lbl, { fontFamily: FONT, fontSize: '15px', fontStyle: 'bold', color: '#dce7f2' }).setOrigin(0.5);
       bg.on('pointerdown', (p: Phaser.Input.Pointer) => {
         p.event.stopPropagation();
         const next = updateHudSettingsAction(this.cb.getProgress(), { btnScale: opt.val });
@@ -211,7 +212,7 @@ export class CodexModal {
     });
 
     this.settingsPane.add(
-      scene.add.text(136, 198, 'Độ mờ nút cảm ứng', { fontFamily: FONT, fontSize: '13px', fontStyle: 'bold', color: '#f5e3ba' })
+      scene.add.text(136, 198, 'Độ mờ nút cảm ứng', { fontFamily: FONT, fontSize: '16px', fontStyle: 'bold', color: '#f5e3ba' })
     );
     [
       { val: 0.5, lbl: 'Mờ (50%)' },
@@ -223,7 +224,7 @@ export class CodexModal {
         .rectangle(x, 206, 92, 34, 0x16242d)
         .setStrokeStyle(1.5, 0x445660)
         .setInteractive({ useHandCursor: true });
-      const txt = scene.add.text(x, 206, opt.lbl, { fontFamily: FONT, fontSize: '10px', fontStyle: 'bold', color: '#dce7f2' }).setOrigin(0.5);
+      const txt = scene.add.text(x, 206, opt.lbl, { fontFamily: FONT, fontSize: '15px', fontStyle: 'bold', color: '#dce7f2' }).setOrigin(0.5);
       bg.on('pointerdown', (p: Phaser.Input.Pointer) => {
         p.event.stopPropagation();
         const next = updateHudSettingsAction(this.cb.getProgress(), { btnAlpha: opt.val });
@@ -236,16 +237,16 @@ export class CodexModal {
     });
 
     this.settingsPane.add(
-      scene.add.text(136, 270, 'Chế độ giảm hiệu ứng (Low-FX)', { fontFamily: FONT, fontSize: '13px', fontStyle: 'bold', color: '#f5e3ba' })
+      scene.add.text(136, 270, 'Chế độ giảm hiệu ứng (Low-FX)', { fontFamily: FONT, fontSize: '16px', fontStyle: 'bold', color: '#f5e3ba' })
     );
     this.settingsPane.add(
-      scene.add.text(136, 294, 'Giảm hạt sáng & ánh sáng nền cho iPhone 11 / máy yếu.', { fontFamily: FONT, fontSize: '10px', color: '#adb5bd' })
+      scene.add.text(136, 294, 'Giảm hạt sáng & ánh sáng nền cho iPhone 11 / máy yếu.', { fontFamily: FONT, fontSize: '15px', color: '#adb5bd' })
     );
     this.lowFxBg = scene.add
       .rectangle(560, 282, 136, 36, 0x16242d)
       .setStrokeStyle(1.5, 0x445660)
       .setInteractive({ useHandCursor: true });
-    this.lowFxTxt = scene.add.text(560, 282, '', { fontFamily: FONT, fontSize: '11px', fontStyle: 'bold', color: '#dce7f2' }).setOrigin(0.5);
+    this.lowFxTxt = scene.add.text(560, 282, '', { fontFamily: FONT, fontSize: '16px', fontStyle: 'bold', color: '#dce7f2' }).setOrigin(0.5);
     this.lowFxBg.on('pointerdown', (p: Phaser.Input.Pointer) => {
       p.event.stopPropagation();
       const prog = this.cb.getProgress();

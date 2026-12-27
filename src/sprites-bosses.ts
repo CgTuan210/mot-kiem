@@ -1,5 +1,6 @@
 import Phaser from 'phaser';
 import { PixelBuf } from './pixel-buf';
+import { createSpriteAtlas, type SpriteFrame } from './sprite-atlas';
 import type { BossId, BossPoseId } from './types';
 
 export type BossPose = BossPoseId;
@@ -40,6 +41,9 @@ function drawRustKnight(pose: BossPose): PixelBuf {
   b.gradRect(cx - 15, shY, 30, 23, '#3b2e29', '#5c4942', '#82675a');
   b.rect(cx - 15, shY + 11, 30, 3, '#2b221e');
   b.rect(cx - 15, hipY - 3, 30, 4, '#241c1a');
+  b.line(cx - 13, shY + 10.5, cx + 14, shY + 10.5, '#a38569', 0.5);
+  b.line(cx - 5.5, shY + 2.5, cx - 9, shY + 9, '#362c28', 0.5);
+  b.line(cx - 9, shY + 9, cx - 7, shY + 15, '#bf8964', 0.5);
   b.rect(cx - 11, shY + 2, 7, 4, '#4b7a40');
   b.rect(cx + 5, shY + 14, 7, 3, '#5c8f4f');
   b.rect(cx - 22, shY - 3, 11, 13, '#423632');
@@ -327,6 +331,11 @@ function drawDarkLord(pose: BossPose): PixelBuf {
   b.rect(cx - 14, shY + 1, 28, 3, '#c92a2a');
   b.ellipse(cx, shY + 13, 5, 6, pose === 'special' || pose === 'windup_cast' ? '#ff4d6d' : '#ae3ec9');
   b.ellipse(cx, shY + 13, 2, 3, '#f3d9fa');
+  for (const side of [-1, 1]) {
+    b.line(cx + side * 6, shY + 8.5, cx + side * 14, shY + 3.5, '#b070d6', 0.5);
+    b.line(cx + side * 6, shY + 16, cx + side * 13, shY + 21.5, '#7244aa', 0.5);
+    b.line(cx + side * 10, shY + 7, cx + side * (wingSpread - 6), shY + wingLift + 6, '#8e304f', 0.5);
+  }
   b.rect(cx - 20, shY - 2, 9, 12, '#2e1d4d');
   b.rect(cx + 11, shY - 2, 9, 12, '#472a75');
   const hy = shY - 14;
@@ -405,46 +414,15 @@ const BOSS_DRAWERS: Record<BossId, (p: BossPose) => PixelBuf> = {
 
 export function generateBossSprites(scene: Phaser.Scene) {
   if (scene.textures.exists(BOSS_ATLAS_KEY)) return;
-  type Entry = { key: string; buf: PixelBuf; white: boolean };
-  const entries: Entry[] = [];
+  const entries: SpriteFrame[] = [];
   for (const id of Object.keys(BOSS_DRAWERS) as BossId[]) {
     const fn = BOSS_DRAWERS[id];
     for (const pose of BOSS_POSES) {
       const buf = fn(pose);
       const key = `boss_${id}_${pose}`;
-      entries.push({ key, buf, white: false });
-      entries.push({ key: `${key}_w`, buf, white: true });
+      entries.push({ key, buf });
     }
   }
 
-  const atlasW = 2048;
-  const pad = 1;
-  let cx = pad;
-  let cy = pad;
-  let rowH = 0;
-  const placed: { entry: Entry; x: number; y: number }[] = [];
-  for (const entry of entries) {
-    if (cx + entry.buf.w + pad > atlasW) {
-      cx = pad;
-      cy += rowH + pad;
-      rowH = 0;
-    }
-    placed.push({ entry, x: cx, y: cy });
-    cx += entry.buf.w + pad;
-    if (entry.buf.h > rowH) rowH = entry.buf.h;
-  }
-
-  const atlasH = Math.max(64, cy + rowH + pad);
-  const tex = scene.textures.createCanvas(BOSS_ATLAS_KEY, atlasW, atlasH);
-  if (!tex) throw new Error(`Không thể tạo boss atlas (${atlasW}x${atlasH})`);
-  const ctx = tex.getContext();
-  if (!ctx) throw new Error(`Không thể lấy context 2D cho boss atlas (${atlasW}x${atlasH})`);
-  ctx.imageSmoothingEnabled = false;
-  const img = ctx.createImageData(atlasW, atlasH);
-  for (const p of placed) {
-    p.entry.buf.blitToImageData(img.data, atlasW, p.x, p.y, p.entry.white);
-    tex.add(p.entry.key, 0, p.x, p.y, p.entry.buf.w, p.entry.buf.h);
-  }
-  ctx.putImageData(img, 0, 0);
-  tex.refresh();
+  createSpriteAtlas(scene, BOSS_ATLAS_KEY, entries);
 }

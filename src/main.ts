@@ -1,5 +1,6 @@
 import Phaser from 'phaser';
-import { gameViewport } from './viewport';
+import { gameViewport, renderViewport } from './viewport';
+import { GAME_FONT as FONT, loadGameFont } from './ui/typeface';
 import { characterLevelForXp, recommendedCharacterLevel } from './character-progress';
 import { getBossConfig, getBossMove } from './bosses';
 import { frameCombat } from './combat-camera';
@@ -30,6 +31,7 @@ import {
   swipeBox,
 } from './logic';
 import { BOSS_DIALOGUE, type LobbyStation } from './lobby';
+import { SPRITE_DENSITY } from './pixel-buf';
 import { loadPixelEffects } from './pixel-effects';
 import {
   awardCharacterXp,
@@ -117,11 +119,11 @@ if (typeof window !== 'undefined') {
   });
 }
 
-const FONT = 'system-ui, -apple-system, "Segoe UI", "DejaVu Sans", sans-serif';
 const fmtHp = (v: number) => (Number.isInteger(v) ? String(v) : v.toFixed(1));
 const MAP_REGION_WIDTH = 480;
 const MAP_WORLD_W = 4 * MAP_REGION_WIDTH;
 const FIGHT_SPRITE_SCALE = 1.13;
+const ATLAS_SPRITE_SCALE = FIGHT_SPRITE_SCALE / SPRITE_DENSITY;
 const MAP_NODE_POS = STAGES.map((_, i) => ({
   x: Math.floor(i / 3) * MAP_REGION_WIDTH + 88 + (i % 3) * 142,
   y: [222, 155, 201, 173, 222, 151, 205, 144, 187, 165, 218, 146][i],
@@ -141,6 +143,9 @@ class Fight extends Phaser.Scene {
   haptics = new HapticFeedback();
   vfx!: VfxManager;
   private uiCamera!: Phaser.Cameras.Scene2D.Camera;
+  private uiPointer = new Phaser.Math.Vector2();
+  private slowRenderSeconds = 0;
+  private reducedResolution = false;
 
   auraGfx!: Phaser.GameObjects.Graphics;
   teleGfx!: Phaser.GameObjects.Graphics;
@@ -196,11 +201,15 @@ class Fight extends Phaser.Scene {
   private lastRewards: RunRewards | null = null;
   private textCache = new Map<Phaser.GameObjects.Text, { text: string; color: string }>();
   private hudDrawKey = '';
+  private pressedActions = new Set<ActionBtnId>();
 
   // Main Menu elements
   menuContainer!: Phaser.GameObjects.Container;
+  private menuIntro!: Phaser.GameObjects.Container;
+  private menuEquipment!: Phaser.GameObjects.Container;
   private menuBackdrop!: Phaser.GameObjects.Image;
   private menuHero!: Phaser.GameObjects.Sprite;
+  private menuHeroStand!: Phaser.GameObjects.Graphics;
   private menuFx!: Phaser.GameObjects.Image;
   private menuFxTime = 0;
   private menuWeaponDetail!: Phaser.GameObjects.Text;
@@ -292,6 +301,7 @@ class Fight extends Phaser.Scene {
   bSquashX = 1;
   bSquashY = 1;
   wasGrounded = true;
+  private landingT = 0;
   ghostTimer = 0;
   bossGhostTimer = 0;
   crashed = false;
@@ -307,7 +317,7 @@ class Fight extends Phaser.Scene {
       initIosSystemUi();
       generateAllSprites(this);
       this.cameras.main.setOrigin(0.5, FLOOR / H);
-      this.uiCamera = this.cameras.add(0, 0, W, H, false, 'UI');
+      this.uiCamera = this.cameras.add(0, 0, W, H, false, 'UI').setOrigin(0, 0);
       this.vfx = new VfxManager(this, this.uiCamera);
       this.vfx.setLowFx(Boolean(this.progress.hudSettings.lowFx));
 
@@ -319,14 +329,14 @@ class Fight extends Phaser.Scene {
       this.savepointSprite = this.add
         .sprite(180, FLOOR + 2, ATLAS_KEY, 'savepoint_off')
         .setOrigin(0.5, 0.95)
-        .setScale(1.42)
+        .setScale(1.42 / SPRITE_DENSITY)
         .setDepth(10)
         .setVisible(false);
 
       this.bossSprite = this.add
         .sprite(this.g.b.x, this.g.b.y, BOSS_ATLAS_KEY, 'boss_rust_knight_idle0')
         .setOrigin(0.5, 0.94)
-        .setScale(STAGES[0].bossScale)
+        .setScale(STAGES[0].bossScale / SPRITE_DENSITY)
         .setDepth(12)
         .setVisible(false);
 
@@ -340,7 +350,7 @@ class Fight extends Phaser.Scene {
         const tag = this.add
           .text(0, 0, '', {
             fontFamily: FONT,
-            fontSize: '10px',
+            fontSize: '15px',
             fontStyle: 'bold',
             color: '#ffffff',
             stroke: '#090912',
@@ -355,7 +365,7 @@ class Fight extends Phaser.Scene {
       this.respawnVeil = this.add
         .rectangle(W / 2, H / 2, W + 80, H + 80, 0x060812, 0)
         .setDepth(80)
-        .setScrollFactor(0)
+
         .setVisible(false);
       this.respawnTxt = this.add
         .text(W / 2, H / 2, 'HỒI SINH TẠI ĐIỂM LƯU...', {
@@ -368,10 +378,10 @@ class Fight extends Phaser.Scene {
         })
         .setOrigin(0.5)
         .setDepth(81)
-        .setScrollFactor(0)
+
         .setVisible(false);
 
-      this.hudGfx = this.add.graphics().setDepth(50).setScrollFactor(0);
+      this.hudGfx = this.add.graphics().setDepth(50);
       this.buildHud();
       this.buildMenu();
       this.buildWorldMap();
@@ -386,6 +396,7 @@ class Fight extends Phaser.Scene {
         const { depth } = obj as Phaser.GameObjects.GameObject & Phaser.GameObjects.Components.Depth;
         this.ignoreRecursive(depth >= 50 ? this.cameras.main : this.uiCamera, obj);
       }
+      for (const obj of this.children.getChildren()) this.setTextDensity(obj);
       this.resizeViewport();
       this.scale.on(Phaser.Scale.Events.RESIZE, this.resizeViewport, this);
       this.events.once(Phaser.Scenes.Events.SHUTDOWN, () => {
@@ -460,6 +471,7 @@ class Fight extends Phaser.Scene {
       onSettingsChanged: (next) => {
         this.progress = next;
         this.vfx.setLowFx(Boolean(next.hudSettings.lowFx));
+        this.resizeViewport();
         for (const entry of this.touchBtnVisuals) entry.drawKey = '';
       },
       onClose: () => {
@@ -492,21 +504,61 @@ class Fight extends Phaser.Scene {
     );
   }
 
+  private setTextDensity(obj: Phaser.GameObjects.GameObject) {
+    if (obj instanceof Phaser.GameObjects.Text) obj.setResolution(2);
+    if (obj instanceof Phaser.GameObjects.Container) {
+      for (const child of obj.list) this.setTextDensity(child);
+    }
+  }
+
   private resizeViewport() {
     const { width: screenWidth, height: screenHeight } = this.scale.parentSize;
     if (!screenWidth || !screenHeight) return;
-    const { width, height, x, y } = gameViewport(screenWidth, screenHeight);
+    const safeArea = document.getElementById('safe-area');
+    const safe = safeArea ? window.getComputedStyle(safeArea) : null;
+    const view = gameViewport(screenWidth, screenHeight, {
+      left: parseFloat(safe?.paddingLeft ?? '') || 0,
+      right: parseFloat(safe?.paddingRight ?? '') || 0,
+      top: parseFloat(safe?.paddingTop ?? '') || 0,
+      bottom: parseFloat(safe?.paddingBottom ?? '') || 0,
+    });
+    const pixels = renderViewport(view, window.devicePixelRatio, this.progress.hudSettings.lowFx || this.reducedResolution);
     const gameSize = this.scale.gameSize;
-    if (gameSize.width !== width || gameSize.height !== height) {
-      this.scale.setGameSize(width, height);
+    if (gameSize.width !== pixels.width || gameSize.height !== pixels.height) {
+      this.scale.setGameSize(pixels.width, pixels.height);
     }
-    this.uiCamera.setViewport(x, y, W, H);
-    this.cameras.main.setSize(width, height).setOrigin(0.5, (FLOOR + y) / height).setScroll(-x, -y);
-    const artScale = Math.max(width / this.menuBackdrop.width, height / this.menuBackdrop.height);
-    this.menuBackdrop.setScale(artScale).setY(H + y);
-    const heroY = Math.min(398, H + y - this.menuBackdrop.displayHeight * 0.128);
+
+    this.uiCamera.setViewport(0, 0, pixels.width, pixels.height)
+      .setZoom(pixels.resolution).setScroll(-view.x, -view.y);
+    this.vfx.setViewport(this.cameras.main, view, pixels);
+    const centerX = view.width / 2 - view.x;
+    const centerY = view.height / 2 - view.y;
+    const artScale = Math.max(view.width / this.menuBackdrop.width, view.height / this.menuBackdrop.height);
+    this.menuBackdrop.setScale(artScale).setPosition(centerX, view.height - view.y);
+    const heroY = view.portrait ? 344 : Math.min(398, view.height - view.y - this.menuBackdrop.displayHeight * 0.128);
     this.menuHero.setY(heroY);
+    this.menuHeroStand.setY(heroY).setVisible(view.portrait);
     this.menuFx.setPosition(this.menuHero.x + 27, heroY - 68);
+    if (view.portrait) {
+      const uiScale = Math.min(1.75, Math.max(1, (view.height - 56) / 788));
+      const top = centerY - 377 * uiScale;
+      this.menuIntro.setScale(uiScale).setPosition(centerX - 206 * uiScale, top);
+      this.menuEquipment.setScale(uiScale).setPosition(centerX - 593 * uiScale, top + 352 * uiScale);
+    } else {
+      this.menuIntro.setScale(1).setPosition(0, 0);
+      this.menuEquipment.setScale(1).setPosition(0, 0);
+    }
+    this.lobby.resize(view);
+    for (const container of [this.forgeModal.container, this.skillModal.container, this.codexModal.container,
+      this.boonModal.container, this.storyDialogue.container, this.pickerContainer]) {
+      const dim = container.first as Phaser.GameObjects.Rectangle;
+      dim.setPosition(centerX, centerY).setSize(view.width, view.height);
+    }
+    this.respawnVeil.setPosition(centerX, centerY).setSize(view.width, view.height);
+  }
+
+  private inputPoint(pointer: Phaser.Input.Pointer) {
+    return this.uiCamera.getWorldPoint(pointer.x, pointer.y, this.uiPointer);
   }
 
   private setTextIfChanged(obj: Phaser.GameObjects.Text, text: string, color?: string) {
@@ -522,53 +574,53 @@ class Fight extends Phaser.Scene {
     const base = { fontFamily: FONT, stroke: '#090912' };
 
     this.pHpTxt = this.add
-      .text(24, 14, '', { ...base, fontSize: '11px', fontStyle: 'bold', color: '#f8f0dc', strokeThickness: 3 })
+      .text(24, 14, '', { ...base, fontSize: '16px', fontStyle: 'bold', color: '#f8f0dc', strokeThickness: 3 })
       .setDepth(52)
-      .setScrollFactor(0);
+      ;
 
     this.pGuardTxt = this.add
-      .text(24, 41, '', { ...base, fontSize: '10px', fontStyle: 'bold', color: '#a5f3fc', strokeThickness: 3 })
+      .text(24, 41, '', { ...base, fontSize: '15px', fontStyle: 'bold', color: '#a5f3fc', strokeThickness: 3 })
       .setDepth(52)
-      .setScrollFactor(0);
+      ;
 
     this.pChargeTxt = this.add
-      .text(76, 57, '', { ...base, fontSize: '10px', fontStyle: 'bold', color: '#ffe066', strokeThickness: 3 })
+      .text(76, 57, '', { ...base, fontSize: '15px', fontStyle: 'bold', color: '#ffe066', strokeThickness: 3 })
       .setDepth(52)
-      .setScrollFactor(0);
+      ;
 
     this.pMetaTxt = this.add
-      .text(24, 76, '', { ...base, fontSize: '9.5px', fontStyle: 'bold', color: '#d8dee9', strokeThickness: 3 })
+      .text(24, 76, '', { ...base, fontSize: '15px', fontStyle: 'bold', color: '#d8dee9', strokeThickness: 3 })
       .setDepth(52)
-      .setScrollFactor(0);
+      ;
 
     this.comboTxt = this.add
       .text(24, 102, '', { ...base, fontSize: '20px', fontStyle: 'bold', color: '#ffe066', strokeThickness: 4 })
       .setDepth(52)
-      .setScrollFactor(0);
+      ;
 
     this.bossNameTxt = this.add
-      .text(W / 2, 13, '', { ...base, fontSize: '13px', fontStyle: 'bold', color: '#f3dfbe', strokeThickness: 4 })
+      .text(W / 2, 13, '', { ...base, fontSize: '16px', fontStyle: 'bold', color: '#f3dfbe', strokeThickness: 4 })
       .setOrigin(0.5, 0)
       .setDepth(52)
-      .setScrollFactor(0);
+      ;
 
     this.bossSubTxt = this.add
-      .text(W / 2, 46, '', { ...base, fontSize: '10px', fontStyle: 'bold', color: '#ffd43b', strokeThickness: 3 })
+      .text(W / 2, 46, '', { ...base, fontSize: '15px', fontStyle: 'bold', color: '#ffd43b', strokeThickness: 3 })
       .setOrigin(0.5, 0)
       .setDepth(52)
-      .setScrollFactor(0);
+      ;
 
     this.statsTxt = this.add
       .text(W - 24, 15, '', { ...base, fontSize: '10.5px', fontStyle: 'bold', color: '#f3e9d2', align: 'right', strokeThickness: 3 })
       .setOrigin(1, 0)
       .setDepth(52)
-      .setScrollFactor(0);
+      ;
 
     const makePill = (x: number, y: number, label: string, color: string, onClick: () => void) => {
       const t = this.add
         .text(x, y, label, {
           fontFamily: FONT,
-          fontSize: '10px',
+          fontSize: '15px',
           fontStyle: 'bold',
           color,
           backgroundColor: '#142129',
@@ -576,7 +628,7 @@ class Fight extends Phaser.Scene {
         })
         .setOrigin(1, 0)
         .setDepth(54)
-        .setScrollFactor(0)
+
         .setInteractive({ useHandCursor: true });
       t.on('pointerdown', (_p: Phaser.Input.Pointer, _x: number, _y: number, event: Phaser.Types.Input.EventData) => {
         event.stopPropagation();
@@ -596,19 +648,19 @@ class Fight extends Phaser.Scene {
     this.hintTxt = this.add
       .text(W / 2, H - 18, '', {
         fontFamily: FONT,
-        fontSize: '10px',
+        fontSize: '15px',
         color: '#cfd6e6',
         stroke: '#090912',
         strokeThickness: 2,
       })
       .setOrigin(0.5)
       .setDepth(52)
-      .setScrollFactor(0);
+      ;
 
     this.tipTxt = this.add
       .text(W / 2, 124, '', {
         fontFamily: FONT,
-        fontSize: '11px',
+        fontSize: '16px',
         fontStyle: 'bold',
         color: '#ffe066',
         backgroundColor: '#0b1420ee',
@@ -618,16 +670,16 @@ class Fight extends Phaser.Scene {
       })
       .setOrigin(0.5)
       .setDepth(58)
-      .setScrollFactor(0)
+
       .setVisible(false);
 
     // Training Room compact strip
-    this.trainingStrip = this.add.container(0, 0).setDepth(57).setScrollFactor(0).setVisible(false);
+    this.trainingStrip = this.add.container(0, 0).setDepth(57).setVisible(false);
     const makeTrBtn = (x: number, y: number, label: string, color: string, onClick: () => void) => {
       const t = this.add
         .text(x, y, label, {
           fontFamily: FONT,
-          fontSize: '10px',
+          fontSize: '15px',
           fontStyle: 'bold',
           color,
           backgroundColor: '#13252f',
@@ -674,16 +726,16 @@ class Fight extends Phaser.Scene {
       );
     });
     this.trainingStatsTxt = this.add
-      .text(400, 102, '', { fontFamily: FONT, fontSize: '10px', fontStyle: 'bold', color: '#a5f3fc', stroke: '#090912', strokeThickness: 3 })
+      .text(400, 102, '', { fontFamily: FONT, fontSize: '15px', fontStyle: 'bold', color: '#a5f3fc', stroke: '#090912', strokeThickness: 3 })
       .setOrigin(0.5);
     this.trainingStrip.add([this.trainingDummyBtn, fillChargeBtn, cycleWepBtn, this.trainingStatsTxt]);
 
     this.bannerBg = this.add
       .rectangle(W / 2, 190, 496, 152, 0x0b0e1a, 0.92)
       .setDepth(60)
-      .setScrollFactor(0)
+
       .setVisible(false);
-    this.bannerBorder = this.add.graphics().setDepth(61).setScrollFactor(0).setVisible(false);
+    this.bannerBorder = this.add.graphics().setDepth(61).setVisible(false);
     this.bannerTitle = this.add
       .text(W / 2, 146, '', {
         ...base,
@@ -695,12 +747,12 @@ class Fight extends Phaser.Scene {
       })
       .setOrigin(0.5)
       .setDepth(62)
-      .setScrollFactor(0)
+
       .setVisible(false);
     this.bannerSub = this.add
       .text(W / 2, 206, '', {
         ...base,
-        fontSize: '12px',
+        fontSize: '15px',
         fontStyle: 'bold',
         color: '#f3e9d2',
         align: 'center',
@@ -708,16 +760,20 @@ class Fight extends Phaser.Scene {
       })
       .setOrigin(0.5)
       .setDepth(62)
-      .setScrollFactor(0)
+
       .setVisible(false);
   }
 
   private buildMenu() {
     this.menuBackdrop = this.add.image(W / 2, H, 'moon-shrine').setOrigin(0.5, 1).setDepth(45);
-    this.menuContainer = this.add.container(0, 0).setDepth(70).setScrollFactor(0);
-    const add = (...items: Phaser.GameObjects.GameObject[]) => this.menuContainer.add(items);
+    this.menuContainer = this.add.container(0, 0).setDepth(70);
+    this.menuIntro = this.add.container(0, 0);
+    this.menuEquipment = this.add.container(0, 0);
+    this.menuContainer.add([this.menuIntro, this.menuEquipment]);
+    let group = this.menuIntro;
+    const add = (...items: Phaser.GameObjects.GameObject[]) => group.add(items);
     const text = (x: number, y: number, value: string, size: number, color = '#eee2cc', bold = false) =>
-      this.add.text(x, y, value, { fontFamily: FONT, fontSize: size + 'px', color, fontStyle: bold ? 'bold' : '' });
+      this.add.text(x, y, value, { fontFamily: FONT, fontSize: Math.round(size * 1.36) + 'px', color, fontStyle: bold ? 'bold' : '' });
     const button = (x: number, y: number, w: number, h: number, fill: number, rim: number, click: () => void) => {
       const bg = this.add.rectangle(x, y, w, h, fill, 0.94).setStrokeStyle(1, rim).setInteractive({ useHandCursor: true });
       bg.on('pointerdown', (_p: Phaser.Input.Pointer, _x: number, _y: number, event: Phaser.Types.Input.EventData) => {
@@ -728,8 +784,8 @@ class Fight extends Phaser.Scene {
     };
 
     const title = this.add.text(43, 38, 'MỘT KIẾM', {
-      fontFamily: 'Georgia, Times New Roman, serif',
-      fontSize: '58px',
+      fontFamily: FONT,
+      fontSize: '76px',
       fontStyle: 'bold',
       color: '#f5e3ba',
     }).setShadow(0, 3, '#090e12', 0, false, true);
@@ -749,19 +805,23 @@ class Fight extends Phaser.Scene {
     mkSideBtn(308, 'BOSS RUSH', '#ffa94d', 0xb3743b, () => this.startMatch(0, false, 'bossRush'));
     mkSideBtn(348, 'CÀI ĐẶT', '#cbd5e1', 0x5d6e7a, () => this.codexModal.show('settings'));
 
+    this.menuHeroStand = this.add.graphics({ x: 284, y: 369 }).setVisible(false);
+    this.menuHeroStand.fillStyle(0x0e1721, 0.9).fillEllipse(0, 4, 104, 14);
+    this.menuHeroStand.fillStyle(0x22343d).fillRect(-36, 1, 72, 4);
+    this.menuHeroStand.fillStyle(0x9a896c).fillRect(-31, 1, 63, 1.5);
     this.menuHero = this.add.sprite(284, 369, ATLAS_KEY, 'p_knight_sword_idle0')
       .setOrigin(0.5, 0.94).setScale(PLAYER_SCALE * 2.28);
     this.menuFx = this.add.image(0, 0, 'parry', 0).setOrigin(0.5, 0.59).setVisible(false);
-    add(this.menuHero, this.menuFx);
+    add(this.menuHeroStand, this.menuHero, this.menuFx);
 
-    // Equipment panel above the painted title scene
+    group = this.menuEquipment;
     const panel = this.add.graphics();
     this.drawPanelFrame(panel, 419, 24, 349, 402, 0x5c5347, 0xc29b65);
     panel.fillStyle(0x303a3c).fillRect(441, 74, 305, 1).fillRect(441, 146, 305, 1);
     add(panel, text(441, 41, 'Trang bị', 22, '#f5e3ba', true));
     add(text(441, 82, 'NHÂN VẬT', 10, '#bca17b', true).setLetterSpacing(1));
     this.menuSkinName = text(441, 98, '', 17, '#f4ead9', true);
-    this.menuSkinDesc = text(441, 122, '', 9.5, '#9bb3af');
+    this.menuSkinDesc = text(441, 122, '', 11, '#c6d8d1');
     add(this.menuSkinName, this.menuSkinDesc);
 
     const skinPrev = button(676, 110, 40, 36, 0x17262b, 0x50605d, () => this.cycleSkin(-1));
@@ -806,7 +866,7 @@ class Fight extends Phaser.Scene {
       this.menuWeaponCards.push({ id: weapon.id, bg, title: label });
       add(bg, icons, label);
     });
-    this.menuWeaponDetail = text(441, 298, '', 10, '#bdc8bd').setLineSpacing(2);
+    this.menuWeaponDetail = text(441, 292, '', 12, '#d3dfd3').setLineSpacing(2);
     add(this.menuWeaponDetail);
 
     this.menuMapBg = button(593, 356, 305, 38, 0xd3aa71, 0xffda9e, () => this.enterLobby());
@@ -820,7 +880,7 @@ class Fight extends Phaser.Scene {
   }
 
   private buildWorldMap() {
-    this.mapContainer = this.add.container(0, 0).setDepth(72).setScrollFactor(0).setVisible(false);
+    this.mapContainer = this.add.container(0, 0).setDepth(72).setVisible(false);
     this.mapScrollContainer = this.add.container(0, 0);
     const mapTexture = 'world-map';
     if (!this.textures.exists(mapTexture)) {
@@ -842,7 +902,7 @@ class Fight extends Phaser.Scene {
       const numTxt = this.add
         .text(pos.x, pos.y, String(idx + 1), {
           fontFamily: FONT,
-          fontSize: '14px',
+          fontSize: '17px',
           fontStyle: 'bold',
           color: '#ffffff',
           stroke: '#090912',
@@ -852,7 +912,7 @@ class Fight extends Phaser.Scene {
       const labelTxt = this.add
         .text(pos.x, pos.y + 34, st.name, {
           fontFamily: FONT,
-          fontSize: '10px',
+          fontSize: '15px',
           fontStyle: 'bold',
           color: '#f3e9d2',
           stroke: '#090912',
@@ -862,7 +922,7 @@ class Fight extends Phaser.Scene {
       const metaTxt = this.add
         .text(pos.x, pos.y + 49, '', {
           fontFamily: FONT,
-          fontSize: '10px',
+          fontSize: '15px',
           fontStyle: 'bold',
           color: '#ffe066',
           stroke: '#090912',
@@ -894,7 +954,7 @@ class Fight extends Phaser.Scene {
     dragZone.on('pointerdown', (p: Phaser.Input.Pointer) => {
       this.mapDragActive = true;
       this.mapDragPointerId = p.id;
-      this.mapDragStartX = p.x;
+      this.mapDragStartX = this.inputPoint(p).x;
       this.mapDragScrollStart = this.mapScrollX;
       this.mapDragMoved = false;
     });
@@ -946,7 +1006,7 @@ class Fight extends Phaser.Scene {
       const t = this.add
         .text(x, 26, label, {
           fontFamily: FONT,
-          fontSize: '11px',
+          fontSize: '16px',
           fontStyle: 'bold',
           color,
           backgroundColor: '#1a233d',
@@ -982,7 +1042,7 @@ class Fight extends Phaser.Scene {
       .text(62, 366, '', { fontFamily: FONT, fontSize: '11.5px', color: '#dbe4f5' })
       .setOrigin(0, 0.5);
     this.mapCardRecord = this.add
-      .text(62, 396, '', { fontFamily: FONT, fontSize: '11px', fontStyle: 'bold', color: '#a5f3fc' })
+      .text(62, 396, '', { fontFamily: FONT, fontSize: '16px', fontStyle: 'bold', color: '#a5f3fc' })
       .setOrigin(0, 0.5);
 
     this.mapPlayBg = this.add
@@ -1011,7 +1071,7 @@ class Fight extends Phaser.Scene {
     this.mapContTxt = this.add
       .text(W - 294, 376, 'TIẾP TỤC', {
         fontFamily: FONT,
-        fontSize: '13px',
+        fontSize: '16px',
         fontStyle: 'bold',
         color: '#5ef2ff',
         stroke: '#090912',
@@ -1090,7 +1150,7 @@ class Fight extends Phaser.Scene {
   }
 
   private buildQuickPicker() {
-    this.pickerContainer = this.add.container(0, 0).setDepth(82).setScrollFactor(0).setVisible(false);
+    this.pickerContainer = this.add.container(0, 0).setDepth(82).setVisible(false);
     const dim = this.add.rectangle(W / 2, H / 2, W, H, 0x05060c, 0.74).setInteractive();
     const card = this.add
       .rectangle(W / 2, H / 2, 580, 342, 0x0c1020, 0.97)
@@ -1133,7 +1193,7 @@ class Fight extends Phaser.Scene {
       .text(W / 2 + 82, 124, '', { fontFamily: FONT, fontSize: '15px', fontStyle: 'bold', color: '#ffffff' })
       .setOrigin(0.5);
     this.pickerSkinDesc = this.add
-      .text(W / 2 + 82, 146, '', { fontFamily: FONT, fontSize: '10px', color: '#a5f3fc' })
+      .text(W / 2 + 82, 146, '', { fontFamily: FONT, fontSize: '15px', color: '#a5f3fc' })
       .setOrigin(0.5);
 
     prevBtn.on('pointerdown', (p: Phaser.Input.Pointer) => {
@@ -1161,10 +1221,10 @@ class Fight extends Phaser.Scene {
         .setStrokeStyle(2, 0x4b5b7e, 0.85)
         .setInteractive({ useHandCursor: true });
       const wt = this.add
-        .text(wx, wy - 10, w.name, { fontFamily: FONT, fontSize: '11px', fontStyle: 'bold', color: w.accentHex })
+        .text(wx, wy - 10, w.name, { fontFamily: FONT, fontSize: '16px', fontStyle: 'bold', color: w.accentHex })
         .setOrigin(0.5);
       const wd = this.add
-        .text(wx, wy + 10, `${w.comboDmg.join('/')} • ${w.skill1.name}`, { fontFamily: FONT, fontSize: '8.5px', color: '#dbe4f5' })
+        .text(wx, wy + 10, `${w.comboDmg.join('/')} • ${w.skill1.name}`, { fontFamily: FONT, fontSize: '15px', color: '#dbe4f5' })
         .setOrigin(0.5);
       bg.on('pointerdown', (p: Phaser.Input.Pointer) => {
         p.event.stopPropagation();
@@ -1187,7 +1247,7 @@ class Fight extends Phaser.Scene {
       .setStrokeStyle(2, 0x8ce99a, 1)
       .setInteractive({ useHandCursor: true });
     const closeTxt = this.add
-      .text(W / 2, 344, 'XONG', { fontFamily: FONT, fontSize: '14px', fontStyle: 'bold', color: '#ffffff' })
+      .text(W / 2, 344, 'XONG', { fontFamily: FONT, fontSize: '17px', fontStyle: 'bold', color: '#ffffff' })
       .setOrigin(0.5);
     closeBg.on('pointerdown', (p: Phaser.Input.Pointer) => {
       p.event.stopPropagation();
@@ -1322,7 +1382,7 @@ class Fight extends Phaser.Scene {
 
   private enterNavigation(mode: 'menu' | 'lobby' | 'map') {
     this.uiMode = mode;
-    this.cameras.main.setZoom(1).setScroll(-this.uiCamera.x, -this.uiCamera.y);
+    this.vfx.resetCamera(this.cameras.main);
     this.progress = loadProgress();
     this.clearActiveTouches();
     this.hideBanner();
@@ -1592,8 +1652,7 @@ class Fight extends Phaser.Scene {
       }
       if (!this.touchUiVisible) return;
 
-      const x = p.x - this.uiCamera.x;
-      const y = p.y - this.uiCamera.y;
+      const { x, y } = this.inputPoint(p);
       const dir = resolveDpadDirection(x, y);
       if (dir !== 0 && this.movePointerId === null) {
         this.movePointerId = p.id;
@@ -1611,14 +1670,13 @@ class Fight extends Phaser.Scene {
 
     this.input.on('pointermove', (p: Phaser.Input.Pointer) => {
       if (this.uiMode === 'map' && this.mapDragActive && p.id === this.mapDragPointerId && !this.isAnyModalOpen()) {
-        const dx = p.x - this.mapDragStartX;
+        const dx = this.inputPoint(p).x - this.mapDragStartX;
         if (Math.abs(dx) > 8) this.mapDragMoved = true;
         this.mapScrollX = Math.max(0, Math.min(MAP_WORLD_W - W, this.mapDragScrollStart - dx));
         return;
       }
       if (this.uiMode !== 'play' || this.isAnyModalOpen()) return;
-      const x = p.x - this.uiCamera.x;
-      const y = p.y - this.uiCamera.y;
+      const { x, y } = this.inputPoint(p);
       if (p.id === this.movePointerId) {
         const dir = resolveDpadDirection(x, y);
         if (dir !== 0) this.touchMove = dir;
@@ -1663,7 +1721,7 @@ class Fight extends Phaser.Scene {
 
   private buildTouchControls() {
     for (const def of ACTION_BUTTON_LIST) {
-      const gfx = this.add.graphics().setDepth(55).setScrollFactor(0);
+      const gfx = this.add.graphics().setDepth(55);
       const label = this.add
         .text(def.cx, def.cy + def.r * 0.44, def.label, {
           fontFamily: FONT,
@@ -1675,7 +1733,7 @@ class Fight extends Phaser.Scene {
         })
         .setOrigin(0.5)
         .setDepth(56)
-        .setScrollFactor(0);
+        ;
       this.touchBtnVisuals.push({ def, gfx, label, pressed: false, scale: 1 });
     }
 
@@ -1725,6 +1783,8 @@ class Fight extends Phaser.Scene {
   }
 
   private syncTrailsToCurrent() {
+    this.landingT = 0;
+    this.wasGrounded = this.g.p.y >= FLOOR || Boolean(this.g.p.onPlatform);
     this.bossHpTrail = this.g.b.hp;
     this.bossTrailHold = 0;
     this.playerHpTrail = this.g.p.hp;
@@ -2398,11 +2458,13 @@ class Fight extends Phaser.Scene {
       if (p.slashKind === 'charge' || p.slashKind === 'execute') return 'slash2';
       if (p.slashKind === 'air' || p.slashKind === 'air2' || p.slashKind === 'airPlunge') return 'air';
       if (p.slashKind === 'combo2') return 'slash1';
+      if (p.slashKind === 'combo3' && p.slashT < 0.075) return 'slashFollow';
       if (p.slashKind === 'combo3' || p.slashKind === 'ulti') return 'slash2';
       return 'slash0';
     }
     if (p.dashT > 0) return 'dash';
     if (p.blocking) return 'block';
+    if (this.landingT > 0) return 'landing';
     if (p.y < FLOOR - 2) return p.vy < 0 ? 'jump' : 'fall';
     if (this.lastMove !== 0) {
       const idx = Math.floor(this.animTime * 11) % 4;
@@ -2479,6 +2541,15 @@ class Fight extends Phaser.Scene {
       }
 
       const dialogueOpen = this.storyDialogue.visible;
+      if (!this.reducedResolution && !this.progress.hudSettings.lowFx && !dialogueOpen &&
+          this.g.state === 'play' && document.visibilityState === 'visible') {
+        // Allow 60 Hz timing variance and ignore one-off frame spikes.
+        this.slowRenderSeconds = Math.max(0, this.slowRenderSeconds + (ms > 24 ? rawDt : -rawDt * 2));
+        if (this.slowRenderSeconds >= 2.5) {
+          this.reducedResolution = true;
+          this.resizeViewport();
+        }
+      }
       const frozen = dialogueOpen || this.g.freeze > 0 || this.g.state === 'boonPick';
       const input = this.readInput(rawDt, frozen);
       const prevDashT = this.g.p.dashT;
@@ -2499,6 +2570,7 @@ class Fight extends Phaser.Scene {
         if (this.g.p.slashT > 0 && this.g.p.slashKind === 'charge') this.chargeReleaseBufT = 0;
       }
 
+      this.landingT = Math.max(0, this.landingT - rawDt);
       if (!frozen && (this.g.state === 'play' || this.g.state === 'gate' || this.g.state === 'stageClear')) {
         if (prevDashT <= 0 && this.g.p.dashT > 0) {
           this.pSquashX = 1.3;
@@ -2511,6 +2583,7 @@ class Fight extends Phaser.Scene {
           this.pSquashY = 1.24;
           this.vfx.spawnDust(this.g.p.x, this.g.p.y, 5, 0);
         } else if (!this.wasGrounded && grounded && prevVy > 150) {
+          this.landingT = 0.09;
           this.pSquashX = 1.24;
           this.pSquashY = 0.78;
           this.vfx.spawnDust(this.g.p.x, this.g.p.y, 7, 0);
@@ -2543,7 +2616,8 @@ class Fight extends Phaser.Scene {
         this.playerHpTrail = Math.max(this.g.p.hp, this.playerHpTrail - this.g.p.maxHp * 0.75 * rawDt);
       } else this.playerHpTrail = this.g.p.hp;
 
-      const pressedSet = new Set<ActionBtnId>();
+      const pressedSet = this.pressedActions;
+      pressedSet.clear();
       for (const id of this.actionPointers.values()) if (id) pressedSet.add(id);
       const btnLerp = 1 - Math.exp(-18 * rawDt);
       for (const entry of this.touchBtnVisuals) {
@@ -2628,7 +2702,7 @@ class Fight extends Phaser.Scene {
 
     // Chest sprites
     while (this.chestSprites.length < this.g.chests.length) {
-      const sp = this.add.sprite(0, FLOOR, ATLAS_KEY, 'chest_closed').setOrigin(0.5, 0.94).setScale(1.45).setDepth(10);
+      const sp = this.add.sprite(0, FLOOR, ATLAS_KEY, 'chest_closed').setOrigin(0.5, 0.94).setScale(1.45 / SPRITE_DENSITY).setDepth(10);
       this.attachWorld(sp);
       this.chestSprites.push(sp);
     }
@@ -2647,7 +2721,7 @@ class Fight extends Phaser.Scene {
 
     // Summoning totem sprites
     while (this.totemSprites.length < this.g.totems.length) {
-      const sp = this.add.sprite(0, FLOOR, ATLAS_KEY, 'totem_active').setOrigin(0.5, 0.96).setScale(1.12).setDepth(11);
+      const sp = this.add.sprite(0, FLOOR, ATLAS_KEY, 'totem_active').setOrigin(0.5, 0.96).setScale(1.12 / SPRITE_DENSITY).setDepth(11);
       this.attachWorld(sp);
       this.totemSprites.push(sp);
     }
@@ -2655,8 +2729,8 @@ class Fight extends Phaser.Scene {
       const sp = this.totemSprites[i];
       if (this.g.state !== 'stageClear' && i < this.g.totems.length) {
         const tm = this.g.totems[i];
-        const frame = tm.hitFlash > 0 ? 'totem_active_w' : 'totem_active';
-        if (sp.frame.name !== frame) sp.setFrame(frame);
+        if (tm.hitFlash > 0) sp.setTintFill(0xfff9ec);
+        else sp.clearTint();
         sp.setVisible(true).setPosition(tm.x, tm.y + 2);
         this.vfx.queueLightPool(tm.x, tm.y - 42, 54, 60, 0xda77f2, 0.2 + 0.08 * Math.sin(this.animTime * 9 + tm.id));
         this.vfx.queueLightPool(tm.x, FLOOR + 2, 72, 16, 0xae3ec9, 0.24);
@@ -2666,8 +2740,9 @@ class Fight extends Phaser.Scene {
     }
 
     // Player sprite
-    const pBaseKey = `p_${this.g.skinId}_${this.g.weaponId}_${this.getPlayerPose()}`;
-    const pFrame = p.hitFlash > 0 ? `${pBaseKey}_w` : pBaseKey;
+    const pFrame = `p_${this.g.skinId}_${this.g.weaponId}_${this.getPlayerPose()}`;
+    if (p.hitFlash > 0) this.playerSprite.setTintFill(0xfff9ec);
+    else this.playerSprite.clearTint();
     if (this.playerSprite.frame.name !== pFrame) this.playerSprite.setFrame(pFrame);
     this.playerSprite
       .setPosition(p.x, p.y + 2)
@@ -2691,8 +2766,7 @@ class Fight extends Phaser.Scene {
       if (this.g.state !== 'stageClear' && i < this.g.enemies.length) {
         const e = this.g.enemies[i];
         const cfg = ENEMIES[e.kind];
-        const baseKey = `enemy_${e.kind}_${this.getEnemyPose(e)}`;
-        const frame = e.hitFlash > 0 ? `${baseKey}_w` : baseKey;
+        const frame = `enemy_${e.kind}_${this.getEnemyPose(e)}`;
         if (sp.frame.name !== frame) sp.setFrame(frame);
         const miniScale = e.isMiniBoss ? 1.18 : 1;
         const eliteScale = e.eliteAffix ? 1.12 : 1;
@@ -2709,10 +2783,11 @@ class Fight extends Phaser.Scene {
         sp.setVisible(true)
           .setPosition(e.x, e.y + 2)
           .setFlipX(e.dir < 0)
-          .setScale(cfg.scale * miniScale * eliteScale * FIGHT_SPRITE_SCALE)
+          .setScale(cfg.scale * miniScale * eliteScale * ATLAS_SPRITE_SCALE)
           .setAlpha(e.stealthT > 0 ? 0.35 : 1)
-          .setTint(e.chillT > 0 ? 0x99e9f2 : e.burnStacks > 0 ? 0xffc078 : affixTint)
           .setAngle(e.phase === 'stagger' ? -e.dir * 8 : e.phase === 'attack' && e.kind === 'dasher' ? e.dir * 8 : 0);
+        if (e.hitFlash > 0) sp.setTintFill(0xfff9ec);
+        else sp.setTint(e.chillT > 0 ? 0x99e9f2 : e.burnStacks > 0 ? 0xffc078 : affixTint);
       } else {
         sp.setVisible(false);
       }
@@ -2722,17 +2797,17 @@ class Fight extends Phaser.Scene {
     if (!this.g.bossActive || this.g.state === 'stageClear') {
       this.bossSprite.setVisible(false);
     } else {
-      const bBaseKey = `boss_${b.id}_${this.getBossPose()}`;
-      const bFrame = b.hitFlash > 0 ? `${bBaseKey}_w` : bBaseKey;
+      const bFrame = `boss_${b.id}_${this.getBossPose()}`;
       if (this.bossSprite.frame.name !== bFrame) this.bossSprite.setFrame(bFrame);
       this.bossSprite
         .setVisible(true)
         .setPosition(b.x, b.y + 2)
         .setFlipX(b.dir < 0)
-        .setScale(bCfg.scale * FIGHT_SPRITE_SCALE * this.bSquashX, bCfg.scale * FIGHT_SPRITE_SCALE * this.bSquashY)
+        .setScale(bCfg.scale * ATLAS_SPRITE_SCALE * this.bSquashX, bCfg.scale * ATLAS_SPRITE_SCALE * this.bSquashY)
         .setAlpha(b.phase === 'feint' ? 0.78 + 0.22 * Math.sin(this.animTime * 42) : 1)
-        .setTint(b.chillT > 0 ? 0x99e9f2 : b.burnStacks > 0 ? 0xffc078 : 0xffffff)
         .setAngle(b.phase === 'stagger' ? -b.dir * 8 : b.phase === 'attack' && b.attack === 'charge' ? b.dir * 6 : 0);
+      if (b.hitFlash > 0) this.bossSprite.setTintFill(0xfff9ec);
+      else this.bossSprite.setTint(b.chillT > 0 ? 0x99e9f2 : b.burnStacks > 0 ? 0xffc078 : 0xffffff);
     }
 
     // Boss clones / decoys
@@ -2755,14 +2830,15 @@ class Fight extends Phaser.Scene {
                 ? 'attack_cast'
                 : 'attack_slash'
               : 'idle0';
-        const frame = cl.hitFlash > 0 ? `boss_${b.id}_${pose}_w` : `boss_${b.id}_${pose}`;
+        const frame = `boss_${b.id}_${pose}`;
         if (sp.frame.name !== frame) sp.setFrame(frame);
         sp.setVisible(true)
           .setPosition(cl.x, cl.y + 2)
           .setFlipX(cl.dir < 0)
-          .setScale(bCfg.scale * FIGHT_SPRITE_SCALE)
-          .setTint(0xb197fc)
+          .setScale(bCfg.scale * ATLAS_SPRITE_SCALE)
           .setAlpha(0.42 + 0.14 * Math.sin(this.animTime * 18 + cl.id));
+        if (cl.hitFlash > 0) sp.setTintFill(0xfff9ec);
+        else sp.setTint(0xb197fc);
       } else {
         sp.setVisible(false);
       }
@@ -2797,7 +2873,7 @@ class Fight extends Phaser.Scene {
         sp.setVisible(true)
           .setPosition(pr.x, pr.y + 2)
           .setFlipX(pr.vx < 0)
-          .setScale(scale)
+          .setScale(scale / SPRITE_DENSITY)
           .setTint(pr.reflected ? 0x5ef2ff : pr.unblockable ? 0xff4d4f : 0xffffff);
 
         const glowCol = pr.reflected
@@ -3612,19 +3688,22 @@ class Fight extends Phaser.Scene {
   }
 }
 
-try {
-  new Phaser.Game({
-    type: Phaser.AUTO,
-    parent: 'game-root',
-    width: W,
-    height: H,
-    backgroundColor: '#0b0e1a',
-    audio: { noAudio: true },
-    fps: { limit: 62 },
-    render: { pixelArt: true, antialias: false, roundPixels: false },
-    scene: Fight,
-    scale: { mode: Phaser.Scale.FIT, autoCenter: Phaser.Scale.CENTER_BOTH },
-  });
-} catch (err) {
-  showFatalError(err);
-}
+void loadGameFont().then(() => {
+  try {
+    new Phaser.Game({
+      type: Phaser.AUTO,
+      parent: 'game-root',
+      width: W,
+      height: H,
+      backgroundColor: '#0b0e1a',
+      audio: { noAudio: true },
+      // Allow a small RAF timing margin so 60 Hz displays keep rendering each frame.
+      fps: { limit: 62 },
+      render: { pixelArt: true, antialias: false, roundPixels: false },
+      scene: Fight,
+      scale: { mode: Phaser.Scale.FIT, autoCenter: Phaser.Scale.CENTER_BOTH },
+    });
+  } catch (err) {
+    showFatalError(err);
+  }
+});

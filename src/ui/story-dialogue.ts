@@ -3,7 +3,7 @@ import { H, W } from '../logic';
 import { BOSS_ATLAS_KEY } from '../sprites';
 import type { BossId } from '../types';
 
-const FONT = 'system-ui, -apple-system, "Segoe UI", "DejaVu Sans", sans-serif';
+import { GAME_FONT as FONT } from './typeface';
 
 export class StoryDialogue {
   readonly container: Phaser.GameObjects.Container;
@@ -22,11 +22,11 @@ export class StoryDialogue {
       fontFamily: FONT, fontSize: '19px', fontStyle: 'bold', color: '#ffe1a8',
     });
     this.line = scene.add.text(181, 324, '', {
-      fontFamily: FONT, fontSize: '16px', color: '#edf2f3', wordWrap: { width: 525 },
+      fontFamily: FONT, fontSize: '21px', color: '#edf2f3', wordWrap: { width: 525 },
     });
     const buttonBg = scene.add.rectangle(642, 385, 171, 32, 0x314d60).setStrokeStyle(1, 0x85b3c0).setInteractive({ useHandCursor: true });
     this.button = scene.add.text(642, 385, '', {
-      fontFamily: FONT, fontSize: '12px', fontStyle: 'bold', color: '#e2f2fa',
+      fontFamily: FONT, fontSize: '15px', fontStyle: 'bold', color: '#e2f2fa',
     }).setOrigin(0.5);
     buttonBg.on('pointerdown', (p: Phaser.Input.Pointer) => {
       p.event.stopPropagation();

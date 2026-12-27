@@ -2,7 +2,8 @@ import Phaser from 'phaser';
 import { ENEMY_KINDS } from './enemies';
 import { LOBBY_STATIONS } from './lobby';
 import { drawLobbyStation } from './sprites-lobby';
-import { PixelBuf, mix, shade } from './pixel-buf';
+import { PixelBuf, SPRITE_DENSITY, mix, shade } from './pixel-buf';
+import { createSpriteAtlas, type SpriteFrame } from './sprite-atlas';
 import { SKIN_LIST, type SkinConfig } from './skins';
 import { ENEMY_DRAWERS, ENEMY_POSES, type EnemyPose } from './sprites-enemies';
 import type { WeaponId } from './types';
@@ -27,6 +28,8 @@ export type PlayerPose =
   | 'slash0'
   | 'slash1'
   | 'slash2'
+  | 'slashFollow'
+  | 'landing'
   | 'charge'
   | 'skill'
   | 'air'
@@ -48,6 +51,8 @@ export const PLAYER_POSES: PlayerPose[] = [
   'slash0',
   'slash1',
   'slash2',
+  'slashFollow',
+  'landing',
   'charge',
   'skill',
   'air',
@@ -58,7 +63,7 @@ export const PLAYER_POSES: PlayerPose[] = [
 ];
 
 export const ATLAS_KEY = 'sprites';
-export const PLAYER_SCALE = 1.52;
+export const PLAYER_SCALE = 1.52 / SPRITE_DENSITY;
 
 function drawWeapon(
   b: PixelBuf,
@@ -136,13 +141,13 @@ function drawWeapon(
 function drawPlayerPose(skin: SkinConfig, weapon: WeaponId, pose: PlayerPose): PixelBuf {
   const b = new PixelBuf(52, 52);
   const bob =
-    pose === 'idle1' ? 1 : pose === 'run1' || pose === 'run3' ? -1 : pose === 'hurt' ? 1 : pose === 'charge' ? 2 : 0;
+    pose === 'idle1' ? 1 : pose === 'run1' || pose === 'run3' ? -1 : pose === 'hurt' ? 1 : pose === 'charge' ? 2 : pose === 'landing' ? 3 : pose === 'slashFollow' ? 1 : 0;
   const lean =
     pose === 'dash' || pose === 'dashThrust' || pose === 'skill'
       ? 5
       : pose === 'run0' || pose === 'run2'
         ? 2
-        : pose === 'slash0' || pose === 'slash2' || pose === 'parry'
+        : pose === 'slash0' || pose === 'slash2' || pose === 'slashFollow' || pose === 'parry'
           ? 3
           : pose === 'slash1'
             ? 2
@@ -264,6 +269,18 @@ function drawPlayerPose(skin: SkinConfig, weapon: WeaponId, pose: PlayerPose): P
     b.line(cx + 3, headY, cx + 7, headY - 6, '#ffe066', 2);
   }
 
+  // Metal bevels, cloth stitching and rivets are drawn on the half-pixel grid.
+  b.line(cx - 8, shY - 0.5, cx - 4, shY - 0.5, armorSpec, 0.5);
+  b.line(cx + 4.5, shY + 4, cx + 8, shY + 3, armorDeep, 0.5);
+  b.line(cx - 5, shY + 3.5, cx - 3.5, shY + 8.5, armorSpec, 0.5);
+  b.line(cx - 1, hipY - 0.5, cx + 2, hipY - 0.5, '#faf2aa', 0.5);
+  for (const offset of [-3.5, 3.5]) {
+    b.rect(cx + offset, shY + 3.5, 0.5, 0.5, armorSpec);
+    b.rect(cx + offset, hipY + 3.5, 0.5, 1, skin.armorLight);
+  }
+  b.line(cx - 1, headY + 1.5, cx + 4, headY + 1.5, armorSpec, 0.5);
+  b.line(cx - 2 - capeLen * 0.4, shY + capeDrop + 3, cx - capeLen * 0.62, shY + capeDrop + 1, capeHi, 0.5);
+
   if (pose === 'idle0' || pose === 'idle1') {
     drawWeapon(b, weapon, cx + 4, shY + 7, weapon === 'greatsword' ? 2.48 : weapon === 'spear' ? -0.18 : 2.32, skin);
   } else if (pose === 'run0' || pose === 'run1' || pose === 'run2' || pose === 'run3') {
@@ -284,6 +301,10 @@ function drawPlayerPose(skin: SkinConfig, weapon: WeaponId, pose: PlayerPose): P
     drawWeapon(b, weapon, cx + 7, shY + 1, -0.82, skin);
   } else if (pose === 'slash2') {
     drawWeapon(b, weapon, cx + 7, shY + 5, 0.58, skin);
+  } else if (pose === 'slashFollow') {
+    drawWeapon(b, weapon, cx + 7, shY + 8, 1.16, skin);
+  } else if (pose === 'landing') {
+    drawWeapon(b, weapon, cx + 5, shY + 6, 2.6, skin);
   } else if (pose === 'air') {
     drawWeapon(b, weapon, cx + 5, shY + 2, 0.92, skin);
   } else if (pose === 'block') {
@@ -295,7 +316,7 @@ function drawPlayerPose(skin: SkinConfig, weapon: WeaponId, pose: PlayerPose): P
     drawWeapon(b, weapon, cx + 3, shY + 7, 1.15, skin);
   }
 
-  b.rimLight(skin.visorGlow, 0.22);
+  b.rimLight(skin.visorGlow, 0.32);
   b.outline('#07070f');
   return b;
 }
@@ -453,16 +474,14 @@ function drawProj(kind: string): PixelBuf {
 
 export function generateAllSprites(scene: Phaser.Scene) {
   if (!scene.textures.exists(ATLAS_KEY)) {
-    type Entry = { key: string; buf: PixelBuf; white: boolean };
-    const entries: Entry[] = [];
+    const entries: SpriteFrame[] = [];
 
     for (const skin of SKIN_LIST) {
       for (const weapon of WEAPON_LIST) {
         for (const pose of PLAYER_POSES) {
           const buf = drawPlayerPose(skin, weapon.id, pose);
           const key = `p_${skin.id}_${weapon.id}_${pose}`;
-          entries.push({ key, buf, white: false });
-          entries.push({ key: `${key}_w`, buf, white: true });
+          entries.push({ key, buf });
         }
       }
     }
@@ -472,22 +491,20 @@ export function generateAllSprites(scene: Phaser.Scene) {
       for (const pose of ENEMY_POSES) {
         const buf = fn(pose);
         const key = `enemy_${kind}_${pose}`;
-        entries.push({ key, buf, white: false });
-        entries.push({ key: `${key}_w`, buf, white: true });
+        entries.push({ key, buf });
       }
     }
 
     for (const { id } of LOBBY_STATIONS) {
-      entries.push({ key: `lobby_${id}`, buf: drawLobbyStation(id), white: false });
+      entries.push({ key: `lobby_${id}`, buf: drawLobbyStation(id) });
     }
 
-    entries.push({ key: 'savepoint_off', buf: drawSavepoint(false), white: false });
-    entries.push({ key: 'savepoint_on', buf: drawSavepoint(true), white: false });
-    entries.push({ key: 'chest_closed', buf: drawChest(false), white: false });
-    entries.push({ key: 'chest_open', buf: drawChest(true), white: false });
+    entries.push({ key: 'savepoint_off', buf: drawSavepoint(false) });
+    entries.push({ key: 'savepoint_on', buf: drawSavepoint(true) });
+    entries.push({ key: 'chest_closed', buf: drawChest(false) });
+    entries.push({ key: 'chest_open', buf: drawChest(true) });
     const totemBuf = drawSummonTotem();
-    entries.push({ key: 'totem_active', buf: totemBuf, white: false });
-    entries.push({ key: 'totem_active_w', buf: totemBuf, white: true });
+    entries.push({ key: 'totem_active', buf: totemBuf });
 
     for (const k of [
       'moonwave',
@@ -502,40 +519,10 @@ export function generateAllSprites(scene: Phaser.Scene) {
       'darkorb',
       'bolt',
     ]) {
-      entries.push({ key: `proj_${k}`, buf: drawProj(k), white: false });
+      entries.push({ key: `proj_${k}`, buf: drawProj(k) });
     }
 
-    const atlasW = 2048;
-    const pad = 1;
-    let cx = pad;
-    let cy = pad;
-    let rowH = 0;
-
-    const placed: { entry: Entry; x: number; y: number }[] = [];
-    for (const entry of entries) {
-      if (cx + entry.buf.w + pad > atlasW) {
-        cx = pad;
-        cy += rowH + pad;
-        rowH = 0;
-      }
-      placed.push({ entry, x: cx, y: cy });
-      cx += entry.buf.w + pad;
-      if (entry.buf.h > rowH) rowH = entry.buf.h;
-    }
-
-    const atlasH = Math.max(64, cy + rowH + pad);
-    const tex = scene.textures.createCanvas(ATLAS_KEY, atlasW, atlasH);
-    if (!tex) throw new Error(`Không thể tạo texture atlas (${atlasW}x${atlasH})`);
-    const ctx = tex.getContext();
-    if (!ctx) throw new Error(`Không thể lấy context 2D cho texture atlas (${atlasW}x${atlasH})`);
-    ctx.imageSmoothingEnabled = false;
-    const img = ctx.createImageData(atlasW, atlasH);
-    for (const p of placed) {
-      p.entry.buf.blitToImageData(img.data, atlasW, p.x, p.y, p.entry.white);
-      tex.add(p.entry.key, 0, p.x, p.y, p.entry.buf.w, p.entry.buf.h);
-    }
-    ctx.putImageData(img, 0, 0);
-    tex.refresh();
+    createSpriteAtlas(scene, ATLAS_KEY, entries);
   }
 
   // Generate separate boss atlas so both stay comfortably under GPU limits

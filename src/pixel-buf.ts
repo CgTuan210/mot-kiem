@@ -29,66 +29,73 @@ export function mix(a: string, b: string, t: number): string {
 }
 
 /** High-density integer pixel buffer with ImageData blitting for crisp HD-2D sprites. */
+export const SPRITE_DENSITY = 2;
+
 export class PixelBuf {
   readonly w: number;
   readonly h: number;
   readonly data: (string | null)[];
 
-  constructor(w: number, h: number) {
-    this.w = w;
-    this.h = h;
-    this.data = new Array(w * h).fill(null);
+  constructor(w: number, h: number, private density = SPRITE_DENSITY) {
+    this.w = w * density;
+    this.h = h * density;
+    this.data = new Array(this.w * this.h).fill(null);
   }
 
   px(x: number, y: number, color: string) {
+    this.rect(x, y, 1, 1, color);
+  }
+
+  private setPixel(x: number, y: number, color: string) {
     const xi = Math.round(x);
     const yi = Math.round(y);
     if (xi < 0 || yi < 0 || xi >= this.w || yi >= this.h) return;
     this.data[yi * this.w + xi] = color;
   }
 
-  get(x: number, y: number): string | null {
-    const xi = Math.round(x);
-    const yi = Math.round(y);
-    if (xi < 0 || yi < 0 || xi >= this.w || yi >= this.h) return null;
-    return this.data[yi * this.w + xi];
-  }
-
   rect(x: number, y: number, w: number, h: number, color: string) {
-    const x0 = Math.round(x);
-    const y0 = Math.round(y);
-    const x1 = x0 + Math.round(w);
-    const y1 = y0 + Math.round(h);
+    const x0 = Math.round(x * this.density);
+    const y0 = Math.round(y * this.density);
+    const x1 = x0 + Math.max(1, Math.round(w * this.density));
+    const y1 = y0 + Math.max(1, Math.round(h * this.density));
     for (let py = y0; py < y1; py++) {
-      for (let px = x0; px < x1; px++) this.px(px, py, color);
+      for (let px = x0; px < x1; px++) this.setPixel(px, py, color);
     }
   }
 
   gradRect(x: number, y: number, w: number, h: number, cLeft: string, cMid: string, cRight: string) {
-    const x0 = Math.round(x);
-    const y0 = Math.round(y);
-    const iw = Math.max(1, Math.round(w));
-    const ih = Math.max(1, Math.round(h));
-    for (let py = 0; py < ih; py++) {
-      for (let px = 0; px < iw; px++) {
-        const u = iw === 1 ? 0.5 : px / (iw - 1);
-        const c = u < 0.45 ? mix(cLeft, cMid, u / 0.45) : mix(cMid, cRight, (u - 0.45) / 0.55);
-        this.px(x0 + px, y0 + py, c);
-      }
+    const x0 = Math.round(x * this.density);
+    const y0 = Math.round(y * this.density);
+    const iw = Math.max(1, Math.round(w * this.density));
+    const ih = Math.max(1, Math.round(h * this.density));
+    for (let px = 0; px < iw; px++) {
+      const u = iw === 1 ? 0.5 : px / (iw - 1);
+      const color = u < 0.45 ? mix(cLeft, cMid, u / 0.45) : mix(cMid, cRight, (u - 0.45) / 0.55);
+      for (let py = 0; py < ih; py++) this.setPixel(x0 + px, y0 + py, color);
     }
   }
 
   ellipse(cx: number, cy: number, rx: number, ry: number, color: string) {
+    cx *= this.density;
+    cy *= this.density;
+    rx *= this.density;
+    ry *= this.density;
     for (let py = Math.floor(cy - ry); py <= Math.ceil(cy + ry); py++) {
       for (let px = Math.floor(cx - rx); px <= Math.ceil(cx + rx); px++) {
         const dx = (px - cx) / Math.max(0.5, rx);
         const dy = (py - cy) / Math.max(0.5, ry);
-        if (dx * dx + dy * dy <= 1) this.px(px, py, color);
+        if (dx * dx + dy * dy <= 1) this.setPixel(px, py, color);
       }
     }
   }
 
   tri(x0: number, y0: number, x1: number, y1: number, x2: number, y2: number, color: string) {
+    x0 *= this.density;
+    x1 *= this.density;
+    x2 *= this.density;
+    y0 *= this.density;
+    y1 *= this.density;
+    y2 *= this.density;
     const minX = Math.floor(Math.min(x0, x1, x2));
     const maxX = Math.ceil(Math.max(x0, x1, x2));
     const minY = Math.floor(Math.min(y0, y1, y2));
@@ -101,24 +108,26 @@ export class PixelBuf {
         const w0 = ((x1 - x0) * (y - y0) - (x - x0) * (y1 - y0)) * s;
         const w1 = ((x2 - x1) * (y - y1) - (x - x1) * (y2 - y1)) * s;
         const w2 = ((x0 - x2) * (y - y2) - (x - x2) * (y0 - y2)) * s;
-        if (w0 >= 0 && w1 >= 0 && w2 >= 0) this.px(x, y, color);
+        if (w0 >= 0 && w1 >= 0 && w2 >= 0) this.setPixel(x, y, color);
       }
     }
   }
 
   line(x0: number, y0: number, x1: number, y1: number, color: string, thickness = 1) {
+    x0 *= this.density;
+    x1 *= this.density;
+    y0 *= this.density;
+    y1 *= this.density;
+    thickness *= this.density;
     const steps = Math.max(1, Math.ceil(Math.hypot(x1 - x0, y1 - y0)));
-    const r = Math.floor(thickness / 2);
+    const r = Math.floor((thickness - 1) / 2);
     for (let s = 0; s <= steps; s++) {
       const t = s / steps;
       const x = Math.round(x0 + (x1 - x0) * t);
       const y = Math.round(y0 + (y1 - y0) * t);
-      if (thickness <= 1) this.px(x, y, color);
-      else {
-        for (let oy = -r; oy <= r; oy++) {
-          for (let ox = -r; ox <= r; ox++) {
-            if (ox * ox + oy * oy <= r * r + 1) this.px(x + ox, y + oy, color);
-          }
+      for (let oy = -r; oy <= r; oy++) {
+        for (let ox = -r; ox <= r; ox++) {
+          if (ox * ox + oy * oy <= r * r + 1) this.setPixel(x + ox, y + oy, color);
         }
       }
     }
@@ -154,25 +163,18 @@ export class PixelBuf {
     }
   }
 
-  blitToImageData(imgData: Uint8ClampedArray, atlasW: number, ox: number, oy: number, whiteMask = false) {
+  blitToImageData(imgData: Uint8ClampedArray, atlasW: number, ox: number, oy: number) {
     for (let y = 0; y < this.h; y++) {
       const rowOffset = ((oy + y) * atlasW + ox) * 4;
       for (let x = 0; x < this.w; x++) {
         const c = this.data[y * this.w + x];
         if (!c) continue;
         const idx = rowOffset + x * 4;
-        if (whiteMask) {
-          imgData[idx] = 255;
-          imgData[idx + 1] = 249;
-          imgData[idx + 2] = 236;
-          imgData[idx + 3] = 255;
-        } else {
-          const [r, g, b, a] = parseHex(c);
-          imgData[idx] = r;
-          imgData[idx + 1] = g;
-          imgData[idx + 2] = b;
-          imgData[idx + 3] = a;
-        }
+        const [r, g, b, a] = parseHex(c);
+        imgData[idx] = r;
+        imgData[idx + 1] = g;
+        imgData[idx + 2] = b;
+        imgData[idx + 3] = a;
       }
     }
   }

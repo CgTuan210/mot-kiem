@@ -39,3 +39,5 @@ npm run ios:open   # Mở Xcode (trên macOS)
 Push repo lên GitHub → vào tab **Actions** → chạy workflow **Build iOS IPA (unsigned)** → tải artifact **`MotKiem-unsigned-ipa`**.
 
 Từ menu chọn **Vào sảnh kiếm**. Đi bằng A/D, phím mũi tên hoặc nút cảm ứng. Đến gần thợ rèn, sư phụ, bia đá hay cổng rồi nhấn E hoặc nút tương tác. Cổng mở bản đồ thế giới. Mục **Tiếp tục** trong menu mở lại điểm lưu.
+
+Canvas phủ hết khung hình và giữ vùng điều khiển trong safe-area. Tọa độ chiến đấu vẫn là 800×450. Render dùng DPR với ngân sách điểm ảnh 1080p. Chế độ hiệu ứng nhẹ dùng ngân sách 720p. Game cũng giảm độ phân giải trong phiên hiện tại nếu khung hình liên tục trễ trong lúc đánh. Có thể kiểm tra FPS và nhiệt bằng Instruments trên iPhone thật.

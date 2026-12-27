@@ -32,7 +32,7 @@ const MATERIAL_LABELS = {
   voidEssence: 'U Ảnh', bloodJade: 'Huyết Ngọc',
 };
 
-const FONT = 'system-ui, -apple-system, "Segoe UI", "DejaVu Sans", sans-serif';
+import { GAME_FONT as FONT } from './typeface';
 
 function fmtCost(cost: Partial<MaterialsBag> | null): string {
   if (!cost) return '—';
@@ -71,7 +71,7 @@ export class ForgeModal {
   private selectedRune: RuneId = 'fire';
 
   constructor(private scene: Phaser.Scene, private cb: ForgeModalCallbacks) {
-    this.container = scene.add.container(0, 0).setDepth(86).setScrollFactor(0).setVisible(false);
+    this.container = scene.add.container(0, 0).setDepth(86).setVisible(false);
     const dim = scene.add.rectangle(W / 2, H / 2, W + 40, H + 40, 0x05080f, 0.82).setInteractive();
     const frame = scene.add.rectangle(W / 2, H / 2, 748, 404, 0x0d151d, 0.98).setStrokeStyle(2, 0xc29b65, 1);
 
@@ -84,7 +84,7 @@ export class ForgeModal {
       .setStrokeStyle(1.5, 0xff8787, 0.9)
       .setInteractive({ useHandCursor: true });
     const closeTxt = scene.add
-      .text(W - 68, 34, 'ĐÓNG', { fontFamily: FONT, fontSize: '11px', fontStyle: 'bold', color: '#ffe3e3' })
+      .text(W - 68, 34, 'ĐÓNG', { fontFamily: FONT, fontSize: '16px', fontStyle: 'bold', color: '#ffe3e3' })
       .setOrigin(0.5);
     closeBg.on('pointerdown', (p: Phaser.Input.Pointer) => {
       p.event.stopPropagation();
@@ -100,14 +100,14 @@ export class ForgeModal {
       const mx = 198 + i * 101;
       const dot = scene.add.rectangle(mx, 34, 8, 8, m.hex);
       const t = scene.add
-        .text(mx + 8, 34, '', { fontFamily: FONT, fontSize: '10px', fontStyle: 'bold', color: m.color })
+        .text(mx + 8, 34, '', { fontFamily: FONT, fontSize: '15px', fontStyle: 'bold', color: m.color })
         .setOrigin(0, 0.5);
       this.matTxts[mId] = t;
       this.container.add([dot, t]);
     });
 
     // Left column: 5 weapons
-    const wHeader = scene.add.text(44, 64, 'CHỌN VŨ KHÍ', { fontFamily: FONT, fontSize: '10px', fontStyle: 'bold', color: '#bca17b' });
+    const wHeader = scene.add.text(44, 64, 'CHỌN VŨ KHÍ', { fontFamily: FONT, fontSize: '15px', fontStyle: 'bold', color: '#bca17b' });
     this.container.add(wHeader);
     WEAPON_LIST.forEach((w, i) => {
       const y = 104 + i * 58;
@@ -116,7 +116,7 @@ export class ForgeModal {
         .setStrokeStyle(1.5, 0x445660, 0.85)
         .setInteractive({ useHandCursor: true });
       const title = scene.add
-        .text(52, y - 10, w.name, { fontFamily: FONT, fontSize: '12px', fontStyle: 'bold', color: w.accentHex })
+        .text(52, y - 10, w.name, { fontFamily: FONT, fontSize: '15px', fontStyle: 'bold', color: w.accentHex })
         .setOrigin(0, 0.5);
       const sub = scene.add
         .text(52, y + 10, '', { fontFamily: FONT, fontSize: '9px', color: '#cbd5e1' })
@@ -133,22 +133,22 @@ export class ForgeModal {
     // Center panel: weapon details + craft / upgrade
     const midBg = scene.add.rectangle(410, 224, 396, 318, 0x091118, 0.9).setStrokeStyle(1, 0x3b4d56, 0.85);
     this.detailTitle = scene.add.text(224, 74, '', { fontFamily: FONT, fontSize: '16px', fontStyle: 'bold', color: '#ffe066' });
-    this.detailStats = scene.add.text(224, 98, '', { fontFamily: FONT, fontSize: '9.5px', color: '#dce7f2' }).setLineSpacing(2);
+    this.detailStats = scene.add.text(224, 98, '', { fontFamily: FONT, fontSize: '15px', color: '#dce7f2' }).setLineSpacing(2);
     this.detailSkills = scene.add
-      .text(224, 138, '', { fontFamily: FONT, fontSize: '9.5px', color: '#b9c8c0', wordWrap: { width: 372 } })
+      .text(224, 138, '', { fontFamily: FONT, fontSize: '15px', color: '#b9c8c0', wordWrap: { width: 372 } })
       .setLineSpacing(2);
     this.detailProsCons = scene.add
-      .text(224, 237, '', { fontFamily: FONT, fontSize: '9.5px', color: '#a5d8ff', wordWrap: { width: 372 } })
+      .text(224, 237, '', { fontFamily: FONT, fontSize: '15px', color: '#a5d8ff', wordWrap: { width: 372 } })
       .setLineSpacing(2);
 
     this.upgradeCostTxt = scene.add
-      .text(224, 310, '', { fontFamily: FONT, fontSize: '10px', fontStyle: 'bold', color: '#ffd43b' });
+      .text(224, 310, '', { fontFamily: FONT, fontSize: '15px', fontStyle: 'bold', color: '#ffd43b' });
     this.craftBtnBg = scene.add
       .rectangle(518, 348, 168, 36, 0x8a4f1c, 0.98)
       .setStrokeStyle(2, 0xffe066, 1)
       .setInteractive({ useHandCursor: true });
     this.craftBtnTxt = scene.add
-      .text(518, 348, '', { fontFamily: FONT, fontSize: '11px', fontStyle: 'bold', color: '#fff9db' })
+      .text(518, 348, '', { fontFamily: FONT, fontSize: '16px', fontStyle: 'bold', color: '#fff9db' })
       .setOrigin(0.5);
     this.craftBtnBg.on('pointerdown', (p: Phaser.Input.Pointer) => {
       p.event.stopPropagation();
@@ -181,7 +181,7 @@ export class ForgeModal {
       const bg = scene.add.rectangle(item.x, 282, 177, 26, 0x132029)
         .setStrokeStyle(1, 0x4b626e).setInteractive({ useHandCursor: true });
       const label = scene.add.text(item.x, 282, item.label, {
-        fontFamily: FONT, fontSize: '10px', fontStyle: 'bold', color: '#dce7f2',
+        fontFamily: FONT, fontSize: '15px', fontStyle: 'bold', color: '#dce7f2',
       }).setOrigin(0.5);
       bg.on('pointerdown', (p: Phaser.Input.Pointer) => {
         p.event.stopPropagation();
@@ -196,7 +196,7 @@ export class ForgeModal {
     }
 
     // Right column: 5 Runes
-    const rHeader = scene.add.text(622, 64, 'PHÙ VĂN', { fontFamily: FONT, fontSize: '10px', fontStyle: 'bold', color: '#bca17b' });
+    const rHeader = scene.add.text(622, 64, 'PHÙ VĂN', { fontFamily: FONT, fontSize: '15px', fontStyle: 'bold', color: '#bca17b' });
     this.container.add(rHeader);
     RUNE_LIST.forEach((r, i) => {
       const y = 98 + i * 44;
@@ -205,7 +205,7 @@ export class ForgeModal {
         .setStrokeStyle(1.5, 0x445660, 0.85)
         .setInteractive({ useHandCursor: true });
       const title = scene.add
-        .text(628, y - 7, r.name.replace('Phù Văn ', ''), { fontFamily: FONT, fontSize: '11px', fontStyle: 'bold', color: r.color })
+        .text(628, y - 7, r.name.replace('Phù Văn ', ''), { fontFamily: FONT, fontSize: '16px', fontStyle: 'bold', color: r.color })
         .setOrigin(0, 0.5);
       const state = scene.add
         .text(628, y + 8, '', { fontFamily: FONT, fontSize: '9px', color: '#cbd5e1' })
@@ -227,7 +227,7 @@ export class ForgeModal {
       .setStrokeStyle(1.5, 0x8ce99a, 1)
       .setInteractive({ useHandCursor: true });
     this.runeActionTxt = scene.add
-      .text(686, 376, '', { fontFamily: FONT, fontSize: '10px', fontStyle: 'bold', color: '#ffffff' })
+      .text(686, 376, '', { fontFamily: FONT, fontSize: '15px', fontStyle: 'bold', color: '#ffffff' })
       .setOrigin(0.5);
     this.runeActionBg.on('pointerdown', (p: Phaser.Input.Pointer) => {
       p.event.stopPropagation();
