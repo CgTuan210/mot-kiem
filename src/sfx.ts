@@ -7,22 +7,20 @@ export class Sfx {
   private noiseBuffer: AudioBuffer | null = null;
   private unlockedSilent = false;
   private listenersBound = false;
+  private resumeAttempt: object | null = null;
   public muted = false;
 
   private bindUnlockListeners() {
     if (this.listenersBound || typeof window === 'undefined') return;
     this.listenersBound = true;
     const onGesture = () => this.unlock();
-    window.addEventListener('touchstart', onGesture, { capture: true, passive: true });
     window.addEventListener('touchend', onGesture, { capture: true, passive: true });
     window.addEventListener('pointerdown', onGesture, { capture: true, passive: true });
     window.addEventListener('keydown', onGesture, { capture: true, passive: true });
     document.addEventListener('visibilitychange', () => {
-      if (document.visibilityState === 'visible') this.unlock();
-      else this.suspend();
+      if (document.hidden) void this.suspend();
     });
-    window.addEventListener('pageshow', () => this.unlock());
-    window.addEventListener('pagehide', () => this.suspend());
+    window.addEventListener('pagehide', () => void this.suspend());
   }
 
   init() {
@@ -30,13 +28,17 @@ export class Sfx {
   }
 
   unlock() {
-    if (typeof window === 'undefined') return;
+    if (typeof window === 'undefined' || document.hidden) return;
     this.bindUnlockListeners();
     const AudioCtx =
       window.AudioContext ||
       (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
     if (!AudioCtx) return;
-    if (!this.ctx) {
+    if (!this.ctx || this.ctx.state === 'closed') {
+      this.inputNode = null;
+      this.noiseBuffer = null;
+      this.unlockedSilent = false;
+      this.resumeAttempt = null;
       try {
         this.ctx = new AudioCtx();
         const comp = this.ctx.createDynamicsCompressor();
@@ -52,14 +54,16 @@ export class Sfx {
         this.inputNode = comp;
         this.createNoiseBuffer();
       } catch {
+        const incomplete = this.ctx;
         this.ctx = null;
         this.inputNode = null;
+        if (incomplete && incomplete.state !== 'closed') void this.close(incomplete);
         return;
       }
     }
 
-    if ((this.ctx.state as string) !== 'running') {
-      this.ctx.resume().catch(() => {});
+    if (this.ctx.state !== 'running' && !this.resumeAttempt) {
+      void this.resume(this.ctx);
     }
 
     if (!this.unlockedSilent && this.ctx) {
@@ -83,9 +87,35 @@ export class Sfx {
     }
   }
 
-  suspend() {
-    if (this.ctx && (this.ctx.state as string) === 'running') {
-      this.ctx.suspend().catch(() => {});
+  private async resume(ctx: AudioContext) {
+    const attempt = {};
+    this.resumeAttempt = attempt;
+    try {
+      await ctx.resume();
+    } catch {
+      // WebKit may reject while the device is interrupted. Retry on the next gesture.
+    } finally {
+      if (this.resumeAttempt === attempt) this.resumeAttempt = null;
+    }
+  }
+
+  private async close(ctx: AudioContext) {
+    try {
+      await ctx.close();
+    } catch {
+      // The system may already have released the audio device.
+    }
+  }
+
+  private async suspend() {
+    const ctx = this.ctx;
+    const pending = this.resumeAttempt;
+    this.resumeAttempt = null;
+    if (!ctx || ctx.state === 'closed' || (!pending && ctx.state !== 'running')) return;
+    try {
+      await ctx.suspend();
+    } catch {
+      // The system may suspend first when moving the app to the background.
     }
   }
 
@@ -95,7 +125,7 @@ export class Sfx {
   }
 
   private getDest(): { ctx: AudioContext; out: AudioNode } | null {
-    if (this.muted || !this.ctx || !this.inputNode || this.ctx.state !== 'running') return null;
+    if (this.muted || !this.ctx || !this.inputNode || this.ctx.state !== 'running' || document.hidden) return null;
     return { ctx: this.ctx, out: this.inputNode };
   }
 

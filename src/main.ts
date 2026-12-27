@@ -146,6 +146,7 @@ class Fight extends Phaser.Scene {
   bannerTitle!: Phaser.GameObjects.Text;
   bannerSub!: Phaser.GameObjects.Text;
   private textCache = new Map<Phaser.GameObjects.Text, { text: string; color: string }>();
+  private hudDrawKey = '';
 
   // Main Menu elements
   menuContainer!: Phaser.GameObjects.Container;
@@ -163,7 +164,6 @@ class Fight extends Phaser.Scene {
   // World Map elements
   mapContainer!: Phaser.GameObjects.Container;
   mapScrollContainer!: Phaser.GameObjects.Container;
-  mapBgGfx!: Phaser.GameObjects.Graphics;
   mapHeroSprite!: Phaser.GameObjects.Sprite;
   mapNodes: {
     idx: number;
@@ -384,7 +384,6 @@ class Fight extends Phaser.Scene {
         .setInteractive({ useHandCursor: true });
       t.on('pointerdown', (_p: Phaser.Input.Pointer, _x: number, _y: number, event: Phaser.Types.Input.EventData) => {
         event.stopPropagation();
-        this.sfx.unlock();
         onClick();
       });
       return t;
@@ -507,12 +506,10 @@ class Fight extends Phaser.Scene {
 
     skinPrev.on('pointerdown', (p: Phaser.Input.Pointer) => {
       p.event.stopPropagation();
-      this.sfx.unlock();
       this.cycleSkin(-1);
     });
     skinNext.on('pointerdown', (p: Phaser.Input.Pointer) => {
       p.event.stopPropagation();
-      this.sfx.unlock();
       this.cycleSkin(1);
     });
 
@@ -543,7 +540,6 @@ class Fight extends Phaser.Scene {
         .setOrigin(0.5);
       bg.on('pointerdown', (p: Phaser.Input.Pointer) => {
         p.event.stopPropagation();
-        this.sfx.unlock();
         this.selectedWeapon = w.id;
         this.refreshMenu();
       });
@@ -568,7 +564,6 @@ class Fight extends Phaser.Scene {
       .setOrigin(0.5);
     mapBg.on('pointerdown', (p: Phaser.Input.Pointer) => {
       p.event.stopPropagation();
-      this.sfx.unlock();
       this.enterWorldMap();
     });
 
@@ -589,7 +584,6 @@ class Fight extends Phaser.Scene {
       .setOrigin(0.5);
     this.menuContinueBg.on('pointerdown', (p: Phaser.Input.Pointer) => {
       p.event.stopPropagation();
-      this.sfx.unlock();
       if (this.progress.checkpoint) this.startMatch(this.progress.checkpoint.stageIndex, true);
     });
 
@@ -599,9 +593,14 @@ class Fight extends Phaser.Scene {
   private buildWorldMap() {
     this.mapContainer = this.add.container(0, 0).setDepth(72).setScrollFactor(0).setVisible(false);
     this.mapScrollContainer = this.add.container(0, 0);
-    this.mapBgGfx = this.add.graphics();
-    this.mapScrollContainer.add(this.mapBgGfx);
-    this.drawWorldMapArt();
+    const mapTexture = 'world-map';
+    if (!this.textures.exists(mapTexture)) {
+      const art = new Phaser.GameObjects.Graphics(this);
+      this.drawWorldMapArt(art);
+      art.generateTexture(mapTexture, MAP_WORLD_W, H);
+      art.destroy();
+    }
+    this.mapScrollContainer.add(this.add.image(0, 0, mapTexture).setOrigin(0));
 
     // Create 6 interactive stage nodes along the golden route
     STAGES.forEach((st, idx) => {
@@ -644,7 +643,6 @@ class Fight extends Phaser.Scene {
 
       core.on('pointerup', () => {
         if (this.mapDragMoved) return;
-        this.sfx.unlock();
         this.selectedStage = idx;
         this.refreshWorldMap();
       });
@@ -729,7 +727,6 @@ class Fight extends Phaser.Scene {
         .setInteractive({ useHandCursor: true });
       t.on('pointerdown', (p: Phaser.Input.Pointer) => {
         p.event.stopPropagation();
-        this.sfx.unlock();
         onClick();
       });
       return t;
@@ -772,7 +769,6 @@ class Fight extends Phaser.Scene {
       .setOrigin(0.5);
     this.mapPlayBg.on('pointerdown', (p: Phaser.Input.Pointer) => {
       p.event.stopPropagation();
-      this.sfx.unlock();
       if (this.selectedStage <= this.progress.unlockedStage) this.startMatch(this.selectedStage, false);
     });
 
@@ -792,7 +788,6 @@ class Fight extends Phaser.Scene {
       .setOrigin(0.5);
     this.mapContBg.on('pointerdown', (p: Phaser.Input.Pointer) => {
       p.event.stopPropagation();
-      this.sfx.unlock();
       if (this.progress.checkpoint) this.startMatch(this.progress.checkpoint.stageIndex, true);
     });
 
@@ -815,10 +810,7 @@ class Fight extends Phaser.Scene {
     ]);
   }
 
-  private drawWorldMapArt() {
-    const g = this.mapBgGfx;
-    g.clear();
-
+  private drawWorldMapArt(g: Phaser.GameObjects.Graphics) {
     // 3 seamless illustrated biome territories across MAP_WORLD_W (1120px)
     // Region 1: Forest (0..390)
     g.fillStyle(0x0f1a2d).fillRect(0, 0, 390, H);
@@ -927,14 +919,12 @@ class Fight extends Phaser.Scene {
 
     prevBtn.on('pointerdown', (p: Phaser.Input.Pointer) => {
       p.event.stopPropagation();
-      this.sfx.unlock();
       this.cycleSkin(-1);
       this.refreshQuickPicker();
       this.refreshWorldMap();
     });
     nextBtn.on('pointerdown', (p: Phaser.Input.Pointer) => {
       p.event.stopPropagation();
-      this.sfx.unlock();
       this.cycleSkin(1);
       this.refreshQuickPicker();
       this.refreshWorldMap();
@@ -957,7 +947,6 @@ class Fight extends Phaser.Scene {
         .setOrigin(0.5);
       bg.on('pointerdown', (p: Phaser.Input.Pointer) => {
         p.event.stopPropagation();
-        this.sfx.unlock();
         this.selectedWeapon = w.id;
         this.refreshQuickPicker();
         this.refreshWorldMap();
@@ -975,7 +964,6 @@ class Fight extends Phaser.Scene {
       .setOrigin(0.5);
     closeBg.on('pointerdown', (p: Phaser.Input.Pointer) => {
       p.event.stopPropagation();
-      this.sfx.unlock();
       this.pickerContainer.setVisible(false);
     });
     this.pickerContainer.add([closeBg, closeTxt]);
@@ -1097,7 +1085,9 @@ class Fight extends Phaser.Scene {
     this.respawnTxt.setVisible(false);
     this.forAllEnemySprites((sp) => sp.setVisible(false));
     this.forAllProjSprites((sp) => sp.setVisible(false));
-    this.playerSprite.setVisible(true).setPosition(185, FLOOR + 2).setFlipX(false).setAlpha(1);
+    this.playerSprite.setVisible(true).setPosition(185, FLOOR + 2).setScale(PLAYER_SCALE * 1.25).setFlipX(false).setAlpha(1);
+    this.auraGfx.clear().fillStyle(0x05060c, 0.48).fillEllipse(185, FLOOR + 2, 46, 10);
+    this.teleGfx.clear();
     this.refreshMenu();
   }
 
@@ -1228,9 +1218,7 @@ class Fight extends Phaser.Scene {
     }
     this.input.addPointer(4);
 
-    const unlock = () => this.sfx.unlock();
     this.input.keyboard?.on('keydown', (e: KeyboardEvent) => {
-      unlock();
       if (e.code === 'KeyM') this.toggleMute();
       if (e.code === 'KeyR' && this.uiMode === 'play') this.restartCurrentStage();
       if (this.uiMode === 'menu' && (e.code === 'Enter' || e.code === 'Space')) {
@@ -1241,7 +1229,6 @@ class Fight extends Phaser.Scene {
     });
 
     this.input.on('pointerdown', (p: Phaser.Input.Pointer) => {
-      unlock();
       if (this.uiMode !== 'play') return;
       if (this.g.state === 'won' || this.g.state === 'lost') {
         this.tryAdvanceEndState();
@@ -1776,10 +1763,6 @@ class Fight extends Phaser.Scene {
         const pose = Math.floor(this.animTime * 2.4) % 2 === 0 ? 'idle0' : 'idle1';
         const frame = `p_${this.selectedSkin}_${this.selectedWeapon}_${pose}`;
         if (this.playerSprite.frame.name !== frame) this.playerSprite.setFrame(frame);
-        this.playerSprite.setPosition(185, FLOOR + 2).setScale(PLAYER_SCALE * 1.25).setFlipX(false).setAlpha(1);
-        this.auraGfx.clear();
-        this.auraGfx.fillStyle(0x05060c, 0.48).fillEllipse(185, FLOOR + 2, 46, 10);
-        this.teleGfx.clear();
         this.vfx.update(rawDt, 'forest', this.cameras.main, W / 2, false);
         return;
       }
@@ -2283,6 +2266,26 @@ class Fight extends Phaser.Scene {
 
   private drawHud() {
     const { p, b, stageIndex } = this.g;
+    this.drawTouchActionButtons();
+    this.setTextIfChanged(
+      this.statsTxt,
+      `${this.g.stageTime.toFixed(1)}s • Chết: ${this.g.deaths}\nParry: ${this.g.parries} • Max x${this.g.maxCombo}`
+    );
+    this.setTextIfChanged(
+      this.comboTxt,
+      this.g.comboHits >= 2 ? `x${this.g.comboHits} HIT` : '',
+      this.g.comboHits >= 8 ? '#ff8787' : '#ffe066'
+    );
+
+    const key = [
+      stageIndex, this.g.segmentIndex, this.g.bossActive, this.g.state, this.g.enemies.length,
+      this.g.skinId, this.g.weaponId, p.hp, p.maxHp, this.playerHpTrail, p.guard, p.maxGuard,
+      p.stunT > 0, p.blocking && p.parryT > 0, p.charge, p.riposteT > 0,
+      b.hp, b.maxHp, b.phase, this.bossHpTrail, this.touchUiVisible, this.touchMove,
+    ].join('/');
+    if (key === this.hudDrawKey) return;
+    this.hudDrawKey = key;
+
     const st = getStageConfig(stageIndex);
     const skin = SKINS[this.g.skinId];
     const weapon = WEAPONS[this.g.weaponId];
@@ -2339,12 +2342,6 @@ class Fight extends Phaser.Scene {
     );
     this.setTextIfChanged(this.pMetaTxt, `${skin.name} • ${weapon.name}`, weapon.accentHex);
 
-    this.setTextIfChanged(
-      this.comboTxt,
-      this.g.comboHits >= 2 ? `x${this.g.comboHits} HIT` : '',
-      this.g.comboHits >= 8 ? '#ff8787' : '#ffe066'
-    );
-
     // Top-center Card: Wave Status vs Boss HP Bar
     const bx = 238;
     const bw = 324;
@@ -2391,10 +2388,6 @@ class Fight extends Phaser.Scene {
 
     // Top-right Stats Card
     this.drawPanelFrame(h, W - 202, 8, 192, 44, 0x4b5b7e, 0xe6c87a);
-    this.setTextIfChanged(
-      this.statsTxt,
-      `${this.g.stageTime.toFixed(1)}s • Chết: ${this.g.deaths}\nParry: ${this.g.parries} • Max x${this.g.maxCombo}`
-    );
 
     if (this.touchUiVisible) {
       const capX = DPAD_LEFT.x - 4;
@@ -2418,8 +2411,6 @@ class Fight extends Phaser.Scene {
         h.strokePath();
       }
     }
-
-    this.drawTouchActionButtons();
   }
 }
 
@@ -2430,6 +2421,8 @@ try {
     width: W,
     height: H,
     backgroundColor: '#0b0e1a',
+    audio: { noAudio: true },
+    fps: { limit: 62 },
     render: { pixelArt: true, antialias: false, roundPixels: false },
     scene: Fight,
     scale: { mode: Phaser.Scale.FIT, autoCenter: Phaser.Scale.CENTER_BOTH },

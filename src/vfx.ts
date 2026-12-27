@@ -76,7 +76,7 @@ interface Mote {
   size: number;
   alpha: number;
   phase: number;
-  fg: boolean;
+  large: boolean;
 }
 
 interface Ghost {
@@ -101,13 +101,17 @@ const GHOST_POOL_SIZE = 18;
 const TEXT_POOL_SIZE = 16;
 const PIXEL_EFFECT_POOL_SIZE = 12;
 const BACKDROP_MARGIN = 320;
+const BACKDROP_TEXTURE = 'arena-backdrop';
+const AMBIENT_INTERVAL = 1 / 20;
 
 export class VfxManager {
+  private backdrop: Phaser.GameObjects.Image;
+  private backdropBiome: BiomeId | null = null;
+  private ambientT = 0;
   private bgGfx: Phaser.GameObjects.Graphics;
   private bgAddGfx: Phaser.GameObjects.Graphics;
   private vfxGfx: Phaser.GameObjects.Graphics;
   private addGfx: Phaser.GameObjects.Graphics;
-  private fgGfx: Phaser.GameObjects.Graphics;
   private flashRect: Phaser.GameObjects.Rectangle;
   private wipeRect: Phaser.GameObjects.Rectangle;
   private portalLabel: Phaser.GameObjects.Text;
@@ -144,16 +148,17 @@ export class VfxManager {
     scene: Phaser.Scene,
     private readonly uiCamera: Phaser.Cameras.Scene2D.Camera
   ) {
-    this.bgGfx = scene.add.graphics().setDepth(0);
+    this.backdrop = scene.add.image(-BACKDROP_MARGIN, -BACKDROP_MARGIN, '__DEFAULT').setOrigin(0).setDepth(0);
+    this.bgGfx = scene.add.graphics().setDepth(2);
     this.bgAddGfx = scene.add.graphics().setDepth(4).setBlendMode(Phaser.BlendModes.ADD);
     this.vfxGfx = scene.add.graphics().setDepth(30);
     this.addGfx = scene.add.graphics().setDepth(32).setBlendMode(Phaser.BlendModes.ADD);
-    this.fgGfx = scene.add.graphics().setDepth(36);
 
     this.flashRect = scene.add
       .rectangle(W / 2, H / 2, W + 2 * BACKDROP_MARGIN, H + 2 * BACKDROP_MARGIN, 0xffffff, 0)
       .setDepth(28)
-      .setScrollFactor(0);
+      .setScrollFactor(0)
+      .setVisible(false);
     this.wipeRect = scene.add
       .rectangle(-W, H / 2, W + 80, H + 40, 0x090b14, 1)
       .setDepth(85)
@@ -208,23 +213,23 @@ export class VfxManager {
 
   private initMotes(biome: BiomeId) {
     this.motes.length = 0;
-    const count = biome === 'temple' ? 42 : biome === 'forest' ? 36 : 30;
+    const count = biome === 'temple' ? 16 : 12;
     for (let i = 0; i < count; i++) {
-      const fg = i % 4 === 0;
+      const large = i % 4 === 0;
       this.motes.push({
         x: Math.random() * W,
-        y: Math.random() * (fg ? H : FLOOR),
-        vx: biome === 'temple' ? (Math.random() - 0.5) * (fg ? 46 : 26) : (fg ? -28 : -14) - Math.random() * 18,
+        y: Math.random() * (large ? H : FLOOR),
+        vx: biome === 'temple' ? (Math.random() - 0.5) * (large ? 46 : 26) : (large ? -28 : -14) - Math.random() * 18,
         vy:
           biome === 'temple'
-            ? (-34 - Math.random() * 44) * (fg ? 1.25 : 1)
+            ? (-34 - Math.random() * 44) * (large ? 1.25 : 1)
             : biome === 'forest'
               ? Math.sin(i) * 8
               : 10 + Math.random() * 20,
-        size: fg ? 5 + (i % 3) * 2 : Math.random() < 0.35 ? 3 : 2,
-        alpha: fg ? 0.14 + Math.random() * 0.14 : biome === 'forest' ? 0.4 + Math.random() * 0.5 : 0.28 + Math.random() * 0.5,
+        size: large ? 3 + (i % 3) : Math.random() < 0.35 ? 3 : 2,
+        alpha: large ? 0.14 + Math.random() * 0.14 : biome === 'forest' ? 0.4 + Math.random() * 0.5 : 0.28 + Math.random() * 0.5,
         phase: Math.random() * Math.PI * 2,
-        fg,
+        large,
       });
     }
   }
@@ -232,6 +237,7 @@ export class VfxManager {
   resetStage(biome: BiomeId) {
     this.currentBiome = biome;
     this.initMotes(biome);
+    this.ambientT = AMBIENT_INTERVAL;
   }
 
   clearTransient() {
@@ -250,6 +256,7 @@ export class VfxManager {
       t.text.setVisible(false).setActive(false);
     }
     this.flashAlpha = 0;
+    this.flashRect.setVisible(false);
     this.shakeTrauma = 0;
     this.punchX = 0;
     this.punchY = 0;
@@ -460,28 +467,6 @@ export class VfxManager {
     }
     this.lightningAlpha = Math.max(0, this.lightningAlpha - dt * 1.9);
 
-    for (let i = 0; i < this.motes.length; i++) {
-      const m = this.motes[i];
-      if (biome === 'forest') {
-        m.x += Math.sin(this.elapsed * 0.9 + m.phase) * (m.fg ? 20 : 14) * dt;
-        m.y += Math.cos(this.elapsed * 1.3 + m.phase) * (m.fg ? 14 : 10) * dt;
-        if (!m.fg) m.alpha = 0.25 + 0.6 * (0.5 + 0.5 * Math.sin(this.elapsed * 3.4 + m.phase));
-      } else {
-        m.x += (m.vx + Math.sin(this.elapsed * 1.5 + m.phase) * 10) * dt;
-        m.y += m.vy * dt;
-      }
-      if (m.x < -16) m.x = W + 16;
-      if (m.x > W + 16) m.x = -16;
-      if (m.y > (m.fg ? H + 12 : FLOOR)) {
-        m.y = -8;
-        m.x = Math.random() * W;
-      }
-      if (m.y < -12) {
-        m.y = m.fg ? H + 4 : FLOOR - 4;
-        m.x = Math.random() * W;
-      }
-    }
-
     const drag = Math.pow(0.18, dt);
     for (let i = this.sparks.length - 1; i >= 0; i--) {
       const s = this.sparks[i];
@@ -561,7 +546,8 @@ export class VfxManager {
     }
 
     this.flashAlpha = Math.max(0, this.flashAlpha - dt * 2.8);
-    this.flashRect.setFillStyle(this.flashColor, this.flashAlpha);
+    this.flashRect.setVisible(this.flashAlpha > 0);
+    if (this.flashAlpha > 0) this.flashRect.setFillStyle(this.flashColor, this.flashAlpha);
 
     if (this.transitionT > 0) {
       this.transitionT = Math.max(0, this.transitionT - dt);
@@ -592,20 +578,24 @@ export class VfxManager {
       cam.setZoom(1).setScroll(0, 0);
     }
 
-    this.drawParallaxBackdrop(biome, playerX - W / 2, gateOpen, portalText);
-    this.drawDynamicVfx(biome);
+    if (biome !== this.backdropBiome) this.bakeBackdrop(biome);
+    this.ambientT += dt;
+    if (this.ambientT >= AMBIENT_INTERVAL) {
+      this.drawAmbient(biome, playerX - W / 2, this.ambientT);
+      this.ambientT = 0;
+    }
+    this.drawFloorEffects(gateOpen, portalText);
+    this.drawDynamicVfx();
     this.dynamicLights.length = 0;
   }
 
-  private drawParallaxBackdrop(biome: BiomeId, shift: number, gateOpen: boolean, portalText: string) {
-    const g = this.bgGfx;
-    const ba = this.bgAddGfx;
-    g.clear();
-    ba.clear();
-    const farShift = -shift * 0.04;
-    const midShift = -shift * 0.1;
-    const nearShift = -shift * 0.18;
-    const t = this.elapsed;
+  // Reuse one texture across biomes. Only the small ambient layer moves independently.
+  private bakeBackdrop(biome: BiomeId) {
+    const scene = this.backdrop.scene;
+    const g = new Phaser.GameObjects.Graphics(scene);
+    const ba = new Phaser.GameObjects.Graphics(scene).setBlendMode(Phaser.BlendModes.ADD);
+    g.translateCanvas(BACKDROP_MARGIN, BACKDROP_MARGIN);
+    ba.translateCanvas(BACKDROP_MARGIN, BACKDROP_MARGIN);
     const margin = BACKDROP_MARGIN;
     const span = W + 2 * margin;
     const sky = (bands: number[]) => {
@@ -626,7 +616,7 @@ export class VfxManager {
       // HD-2D Rừng Trăng Xám: layered sky, moon halo, volumetric god rays, mist bands, pines, tombstones
       const bands = [0x09101d, 0x10192e, 0x172540, 0x1f3252, 0x263c5e];
       sky(bands);
-      const mx = 610 + farShift;
+      const mx = 610;
       ba.fillStyle(0x74c0fc, 0.09).fillCircle(mx, 102, 118);
       ba.fillStyle(0xdde7f5, 0.14).fillCircle(mx, 102, 72);
       g.fillStyle(0xeef5fc, 0.96).fillCircle(mx, 102, 42);
@@ -634,25 +624,15 @@ export class VfxManager {
 
       // Slanted volumetric moonlight god rays
       for (let i = 0; i < 4; i++) {
-        const rx = mx - 180 + i * 115 + Math.sin(t * 0.4 + i) * 14;
-        const ra = 0.032 + 0.015 * Math.sin(t * 0.7 + i * 1.3);
+        const rx = mx - 180 + i * 115 + Math.sin(i) * 14;
+        const ra = 0.032 + 0.015 * Math.sin(i * 1.3);
         ba.fillStyle(0xa5f3fc, ra).fillTriangle(rx + 60, 0, rx - 140, FLOOR, rx - 70, FLOOR);
-      }
-
-      // Drifting layered clouds
-      g.fillStyle(0x2a3c5e, 0.42);
-      for (let i = 0; i < 4; i++) {
-        const cx = ((i * 240 + t * (8 + i * 2.5)) % (W + 180)) - 90;
-        const cy = 62 + (i % 2) * 44;
-        g.fillRoundedRect(cx, cy, 94 + (i % 2) * 32, 14, 7);
-        g.fillRoundedRect(cx + 18, cy - 8, 52, 12, 6);
       }
 
       // Far pine ridge + soft horizon fog gradient
       g.fillStyle(0x121d30);
       for (let x = -margin; x < W + margin; x += 48) {
-        const px = x + midShift;
-        g.fillTriangle(px, FLOOR, px + 26, FLOOR - 153 + (Math.abs(x) % 3) * 18, px + 52, FLOOR);
+        g.fillTriangle(x, FLOOR, x + 26, FLOOR - 153 + (Math.abs(x) % 3) * 18, x + 52, FLOOR);
       }
       g.fillStyle(0x3a5478, 0.14).fillRect(0, FLOOR - 110, W, 110);
       g.fillStyle(0x527599, 0.12).fillRect(0, FLOOR - 54, W, 54);
@@ -660,12 +640,10 @@ export class VfxManager {
       // Near pine ridge
       g.fillStyle(0x0c1522);
       for (let x = -margin; x < W + margin; x += 62) {
-        const px = x + nearShift;
-        g.fillTriangle(px, FLOOR, px + 34, FLOOR - 123 + (Math.abs(x) % 4) * 14, px + 68, FLOOR);
+        g.fillTriangle(x, FLOOR, x + 34, FLOOR - 123 + (Math.abs(x) % 4) * 14, x + 68, FLOOR);
       }
       // Mossy tombstones w/ moonlight top highlight
-      for (const tx of [140, 320, 520, 680]) {
-        const x = tx + nearShift;
+      for (const x of [140, 320, 520, 680]) {
         g.fillStyle(0x384559).fillRect(x, FLOOR - 36, 24, 36);
         g.fillRect(x + 4, FLOOR - 44, 16, 8);
         g.fillStyle(0x748ca8, 0.55).fillRect(x + 4, FLOOR - 44, 16, 2);
@@ -678,7 +656,7 @@ export class VfxManager {
       ba.fillStyle(0x74c0fc, 0.08).fillRect(0, FLOOR - 4, W, 8);
       g.lineStyle(2, 0x67a86f, 0.85);
       for (let gx = 16; gx < W; gx += 34) {
-        const sway = Math.sin(t * 2.4 + gx * 0.1) * 4;
+        const sway = Math.sin(gx * 0.1) * 4;
         g.lineBetween(gx, FLOOR + 1, gx + sway, FLOOR - 10);
         g.lineBetween(gx + 6, FLOOR + 1, gx + 6 + sway * 0.8, FLOOR - 6);
       }
@@ -686,25 +664,24 @@ export class VfxManager {
       // HD-2D Đền Lửa Cổ: ember sun, drifting volumetric fire glow, rune arches, braziers w/ floor lights
       const bands = [0x120605, 0x220a08, 0x36110c, 0x521a10, 0x6b2214];
       sky(bands);
-      const mx = 400 + farShift;
+      const mx = 400;
       ba.fillStyle(0xff6b35, 0.18).fillCircle(mx, 128, 148);
       ba.fillStyle(0xff922b, 0.25).fillCircle(mx, 128, 86);
 
       // Slanted warm ash/light rays
       for (let i = 0; i < 4; i++) {
         const rx = 140 + i * 190;
-        const ra = 0.04 + 0.02 * Math.sin(t * 2.2 + i);
+        const ra = 0.04 + 0.02 * Math.sin(i);
         ba.fillStyle(0xff922b, ra).fillTriangle(rx - 40, 0, rx - 100, FLOOR, rx + 70, FLOOR);
       }
 
       // Ruined temple archways w/ glowing carved runes
       g.fillStyle(0x260f0c);
-      for (const ax of [120, 400, 680]) {
-        const x = ax + midShift;
+      for (const x of [120, 400, 680]) {
         g.fillRect(x - 64, 150, 24, FLOOR - 150);
         g.fillRect(x + 40, 150, 24, FLOOR - 150);
         g.fillRect(x - 74, 138, 148, 18);
-        const rp = 0.5 + 0.35 * Math.sin(t * 3 + ax);
+        const rp = 0.5 + 0.35 * Math.sin(x);
         ba.fillStyle(0xff6b35, rp).fillRect(x - 54, 206, 5, 22);
         ba.fillStyle(0xffe066, rp * 0.7).fillRect(x - 53, 210, 3, 14);
         ba.fillStyle(0xff6b35, rp).fillRect(x + 49, 246, 5, 22);
@@ -713,32 +690,24 @@ export class VfxManager {
       }
       g.fillStyle(0xff6b35, 0.08).fillRect(0, FLOOR - 74, W, 74);
 
-      // Flickering braziers casting dynamic orange floor pools!
-      for (const bx of [190, 610]) {
-        const x = bx + nearShift;
-        const flick = 0.85 + 0.15 * Math.sin(t * 16 + bx);
+      // Brazier stands and warm floor pools
+      for (const x of [190, 610]) {
         g.fillStyle(0x3a201b).fillRect(x - 10, FLOOR - 54, 20, 54);
         g.fillStyle(0x633224).fillRect(x - 16, FLOOR - 60, 32, 10);
-        const fh = 20 + Math.sin(t * 14 + bx) * 6;
-        ba.fillStyle(0xff6b35, 0.24 * flick).fillCircle(x, FLOOR - 62, 72);
-        ba.fillStyle(0xff922b, 0.2 * flick).fillEllipse(x, FLOOR + 2, 128, 22);
-        g.fillStyle(0xff6b35, 0.9).fillTriangle(x - 12, FLOOR - 60, x, FLOOR - 60 - fh, x + 12, FLOOR - 60);
-        g.fillStyle(0xffe066, 0.95).fillTriangle(x - 6, FLOOR - 60, x, FLOOR - 60 - fh * 0.65, x + 6, FLOOR - 60);
+        ba.fillStyle(0xff6b35, 0.19).fillCircle(x, FLOOR - 62, 72);
+        ba.fillStyle(0xff922b, 0.16).fillEllipse(x, FLOOR + 2, 128, 22);
       }
       ground(0x160907, 0x4d1d14);
-      ba.fillStyle(0xff6b35, 0.5 + 0.2 * Math.sin(t * 4)).fillRect(-margin, FLOOR, span, 4);
+      ba.fillStyle(0xff6b35, 0.5).fillRect(-margin, FLOOR, span, 4);
       for (let x = 24; x < W; x += 96) {
         g.fillStyle(0xff6b35, 0.72).fillRect(x, FLOOR + 15, 42, 4);
         ba.fillStyle(0xffe066, 0.65).fillRect(x + 8, FLOOR + 15, 24, 3);
       }
     } else {
-      // HD-2D Thành Hắc Ám: blood moon, lightning god rays, gothic spires, swinging chains
+      // Thành Hắc Ám: blood moon, crimson rays, gothic spires and chains
       const bands = [0x080410, 0x130721, 0x210b33, 0x301040, 0x3d144a];
       sky(bands);
-      if (this.lightningAlpha > 0.02) {
-        ba.fillStyle(0xf3d9fa, this.lightningAlpha).fillRect(0, 0, W, FLOOR);
-      }
-      const mx = 400 + farShift;
+      const mx = 400;
       ba.fillStyle(0xc92a2a, 0.22).fillCircle(mx, 108, 134);
       g.fillStyle(0xe03131, 0.92).fillCircle(mx, 108, 52);
       // Crimson volumetric beams
@@ -747,21 +716,20 @@ export class VfxManager {
         ba.fillStyle(0xe03131, 0.036).fillTriangle(rx + 40, 0, rx - 120, FLOOR, rx + 20, FLOOR);
       }
       g.fillStyle(0x11061c);
-      for (const sx of [60, 175, 310, 490, 625, 740]) {
-        const x = sx + midShift;
-        const top = sx === 310 || sx === 490 ? 112 : 168;
+      for (const x of [60, 175, 310, 490, 625, 740]) {
+        const top = x === 310 || x === 490 ? 112 : 168;
         g.fillRect(x - 24, top + 40, 48, FLOOR - top - 40);
         g.fillTriangle(x - 28, top + 40, x, top, x + 28, top + 40);
         ba.fillStyle(0xd6336c, 0.45).fillRect(x - 5, top + 72, 10, 28);
         g.fillStyle(0x11061c);
       }
       g.fillStyle(0x5c2b82, 0.12).fillRect(0, FLOOR - 80, W, 80);
-      for (const cx of [140, 320, 500, 670]) {
-        const x = cx + nearShift;
-        const sway = Math.sin(t * 1.4 + cx * 0.02) * 14;
+      for (const x of [140, 320, 500, 670]) {
+        const sway = Math.sin(x * 0.02) * 14;
         g.lineStyle(3, 0x524f69, 0.78);
-        g.lineBetween(x, 0, x + sway, 190 + (cx % 3) * 32);
-        g.fillStyle(0x787499).fillCircle(x + sway, 190 + (cx % 3) * 32, 4);
+        const endY = 190 + (x % 3) * 32;
+        g.lineBetween(x, 0, x + sway, endY);
+        g.fillStyle(0x787499).fillCircle(x + sway, endY, 4);
       }
       ground(0x0b0512, 0x3a1d54);
       ba.fillStyle(0xda77f2, 0.42).fillRect(-margin, FLOOR, span, 3);
@@ -770,6 +738,77 @@ export class VfxManager {
       }
     }
 
+    const height = H + 2 * margin;
+    const texture = scene.textures.exists(BACKDROP_TEXTURE)
+      ? scene.textures.get(BACKDROP_TEXTURE) as Phaser.Textures.CanvasTexture
+      : scene.textures.createCanvas(BACKDROP_TEXTURE, span, height);
+    if (texture) {
+      const canvas = texture.getSourceImage() as HTMLCanvasElement;
+      g.generateTexture(canvas, span, height);
+      ba.generateTexture(canvas, span, height);
+      texture.refresh();
+      this.backdrop.setTexture(BACKDROP_TEXTURE);
+      this.backdropBiome = biome;
+    }
+    g.destroy();
+    ba.destroy();
+  }
+
+  private drawAmbient(biome: BiomeId, shift: number, ambientDt: number) {
+    const g = this.bgGfx;
+    const t = this.elapsed;
+    g.clear();
+    if (biome === 'forest') {
+      // Drifting layered clouds
+      g.fillStyle(0x2a3c5e, 0.42);
+      for (let i = 0; i < 4; i++) {
+        const cx = ((i * 240 + t * (8 + i * 2.5)) % (W + 180)) - 90 - shift * 0.04;
+        const cy = 62 + (i % 2) * 44;
+        g.fillRoundedRect(cx, cy, 94 + (i % 2) * 32, 14, 7);
+        g.fillRoundedRect(cx + 18, cy - 8, 52, 12, 6);
+      }
+    } else if (biome === 'temple') {
+      for (const x of [190, 610]) {
+        const fh = 20 + Math.sin(t * 14 + x) * 6;
+        g.fillStyle(0xff6b35, 0.9).fillTriangle(x - 12, FLOOR - 60, x, FLOOR - 60 - fh, x + 12, FLOOR - 60);
+        g.fillStyle(0xffe066, 0.95).fillTriangle(x - 6, FLOOR - 60, x, FLOOR - 60 - fh * 0.65, x + 6, FLOOR - 60);
+      }
+    }
+
+    for (let i = 0; i < this.motes.length; i++) {
+      const m = this.motes[i];
+      if (biome === 'forest') {
+        m.x += Math.sin(this.elapsed * 0.9 + m.phase) * (m.large ? 20 : 14) * ambientDt;
+        m.y += Math.cos(this.elapsed * 1.3 + m.phase) * (m.large ? 14 : 10) * ambientDt;
+        if (!m.large) m.alpha = 0.25 + 0.6 * (0.5 + 0.5 * Math.sin(this.elapsed * 3.4 + m.phase));
+      } else {
+        m.x += (m.vx + Math.sin(this.elapsed * 1.5 + m.phase) * 10) * ambientDt;
+        m.y += m.vy * ambientDt;
+      }
+      if (m.x < -16) m.x = W + 16;
+      if (m.x > W + 16) m.x = -16;
+      if (m.y > (m.large ? H + 12 : FLOOR)) {
+        m.y = -8;
+        m.x = Math.random() * W;
+      }
+      if (m.y < -12) {
+        m.y = m.large ? H + 4 : FLOOR - 4;
+        m.x = Math.random() * W;
+      }
+    }
+
+    const color = biome === 'forest' ? 0xbef574 : biome === 'temple' ? 0xff922b : 0xda77f2;
+    for (const mote of this.motes) {
+      g.fillStyle(color, mote.alpha).fillRect(Math.round(mote.x), Math.round(mote.y), mote.size, mote.size);
+    }
+  }
+
+  private drawFloorEffects(gateOpen: boolean, portalText: string) {
+    const ba = this.bgAddGfx;
+    if (ba.commandBuffer.length) ba.clear();
+    if (this.lightningAlpha > 0.02) {
+      ba.fillStyle(0xf3d9fa, this.lightningAlpha).fillRect(0, 0, W, FLOOR);
+    }
     // Dynamic floor lights (Savepoints, player slashes, projectiles, boss aura)
     for (let i = 0; i < this.dynamicLights.length; i++) {
       const lp = this.dynamicLights[i];
@@ -778,39 +817,25 @@ export class VfxManager {
 
     // Walk-through glowing portal on right edge when wave cleared or boss defeated
     if (gateOpen) {
-      const pulse = 0.65 + 0.35 * Math.sin(t * 8);
+      const pulse = 0.65 + 0.35 * Math.sin(this.elapsed * 8);
       ba.fillStyle(0xffe066, 0.22 * pulse).fillEllipse(W - 22, FLOOR - 56, 74, 148);
       ba.fillStyle(0x5ef2ff, 0.32 * pulse).fillEllipse(W - 20, FLOOR - 56, 38, 112);
       ba.fillStyle(0x5ef2ff, 0.24 * pulse).fillEllipse(W - 24, FLOOR + 2, 92, 18);
-      g.lineStyle(3, 0xffe066, 0.92 * pulse).strokeEllipse(W - 22, FLOOR - 56, 34, 104);
+      ba.lineStyle(3, 0xffe066, 0.92 * pulse).strokeEllipse(W - 22, FLOOR - 56, 34, 104);
       this.portalLabel
         .setText(portalText)
         .setVisible(true)
-        .setY(FLOOR - 120 + Math.sin(t * 6) * 5);
+        .setY(FLOOR - 120 + Math.sin(this.elapsed * 6) * 5);
     } else {
       this.portalLabel.setVisible(false);
     }
   }
 
-  private drawDynamicVfx(biome: BiomeId) {
+  private drawDynamicVfx() {
     const g = this.vfxGfx;
     const ag = this.addGfx;
-    const fg = this.fgGfx;
-    g.clear();
-    ag.clear();
-    fg.clear();
-
-    // Background motes + soft foreground bokeh motes for HD-2D parallax depth
-    const moteColor = biome === 'forest' ? 0xbef574 : biome === 'temple' ? 0xff922b : 0xda77f2;
-    for (let i = 0; i < this.motes.length; i++) {
-      const m = this.motes[i];
-      if (m.fg) {
-        fg.fillStyle(moteColor, m.alpha * 0.7).fillCircle(m.x, m.y, m.size);
-        fg.fillStyle(0xffffff, m.alpha * 0.35).fillCircle(m.x - 1, m.y - 1, m.size * 0.45);
-      } else {
-        ag.fillStyle(moteColor, m.alpha).fillRect(Math.round(m.x), Math.round(m.y), m.size, m.size);
-      }
-    }
+    if (g.commandBuffer.length) g.clear();
+    if (ag.commandBuffer.length) ag.clear();
 
     // Impact Cut Lines
     for (let i = 0; i < this.cutLines.length; i++) {
