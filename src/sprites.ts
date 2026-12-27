@@ -1,4 +1,6 @@
 import Phaser from 'phaser';
+import { COMBO_ART, COMBO_MOTIONS } from './combo-visuals';
+import type { ComboMotion } from './combos';
 import { ENEMY_KINDS } from './enemies';
 import { LOBBY_STATIONS } from './lobby';
 import { drawLobbyStation } from './sprites-lobby';
@@ -36,7 +38,8 @@ export type PlayerPose =
   | 'dashThrust'
   | 'block'
   | 'parry'
-  | 'hurt';
+  | 'hurt'
+  | `strike_${ComboMotion}`;
 
 export const PLAYER_POSES: PlayerPose[] = [
   'idle0',
@@ -60,6 +63,7 @@ export const PLAYER_POSES: PlayerPose[] = [
   'block',
   'parry',
   'hurt',
+  ...COMBO_MOTIONS.map((motion) => `strike_${motion}` as const),
 ];
 
 export const ATLAS_KEY = 'sprites';
@@ -87,6 +91,7 @@ function drawWeapon(
     b.line(x0 + dx * 3 + nx * 0.6, y0 + dy * 3 + ny * 0.6, x1, y1, '#f4f9ff', 1);
     b.line(x0 + dx * 3 - nx * 0.6, y0 + dy * 3 - ny * 0.6, x1 - dx * 2, y1 - dy * 2, '#99e9f2', 1);
     b.px(x1 + dx * 1.2, y1 + dy * 1.2, '#ffffff');
+    b.line(x0 - dx * 3, y0 - dy * 3, x0 - dx * 4 - nx * 5, y0 - dy * 4 - ny * 5, '#e75949', 1);
     b.line(x0 + dx * 2.5 - nx * 3.8, y0 + dy * 2.5 - ny * 3.8, x0 + dx * 2.5 + nx * 3.8, y0 + dy * 2.5 + ny * 3.8, '#e6c87a', 2);
     b.line(x0 - dx * 3, y0 - dy * 3, x0 + dx * 2, y0 + dy * 2, '#5c3c28', 2);
     b.px(x0 - dx * 3.5, y0 - dy * 3.5, '#ffd43b');
@@ -97,7 +102,9 @@ function drawWeapon(
     b.line(x0 + dx * 3.5, y0 + dy * 3.5, x1 - dx * 1.5, y1 - dy * 1.5, '#41495c', 6);
     b.line(x0 + dx * 4, y0 + dy * 4, x1 - dx * 2, y1 - dy * 2, '#919eb5', 4);
     b.line(x0 + dx * 5, y0 + dy * 5, x1 - dx * 4.5, y1 - dy * 4.5, '#ff922b', 1);
-    b.line(x0 + dx * 4 + nx * 1.5, y0 + dy * 4 + ny * 1.5, x1, y1, '#fff3bf', 1);
+    b.tri(x0 + dx * 10, y0 + dy * 10, x1 + nx * 4, y1 + ny * 4, x1 + dx * 1.5, y1 + dy * 1.5, '#bba988');
+    b.line(x0 + dx * 4 + nx * 1.5, y0 + dy * 4 + ny * 1.5, x1 + nx * 4, y1 + ny * 4, '#fff3bf', 1);
+    b.line(x0 + dx * 10, y0 + dy * 10, x1, y1, '#977040', 0.5);
     b.line(x0 + dx * 3.2 - nx * 5, y0 + dy * 3.2 - ny * 5, x0 + dx * 3.2 + nx * 5, y0 + dy * 3.2 + ny * 5, '#b87d2e', 2);
     b.line(x0 - dx * 4, y0 - dy * 4, x0 + dx * 2.5, y0 + dy * 2.5, '#3b2016', 2);
   } else if (weapon === 'spear') {
@@ -110,7 +117,9 @@ function drawWeapon(
     // Crimson tassel
     b.line(tx - dx * 6, ty - dy * 6, tx - dx * 7 - nx * 4, ty - dy * 7 - ny * 4, '#e03131', 2);
     // Broad jade-steel spearhead
-    b.line(tx - dx * 5, ty - dy * 5, tx + dx * 3, ty + dy * 3, '#63e6be', 3);
+    const baseX = tx - dx * 5, baseY = ty - dy * 5;
+    b.tri(baseX + nx * 2.5, baseY + ny * 2.5, baseX - nx * 2.5, baseY - ny * 2.5, tx + dx * 4, ty + dy * 4, '#52b696');
+    b.line(baseX, baseY, tx + dx * 3, ty + dy * 3, '#63e6be', 1.5);
     b.line(tx - dx * 3, ty - dy * 3, tx + dx * 4, ty + dy * 4, '#f8fffc', 1);
   } else if (weapon === 'bloodblade') {
     // Jagged crimson-obsidian cursed blade
@@ -118,6 +127,9 @@ function drawWeapon(
     const x1 = x0 + dx * len;
     const y1 = y0 + dy * len;
     b.line(x0 + dx * 2, y0 + dy * 2, x1, y1, '#4a0e19', 4);
+    for (const k of [6, 11, 15]) {
+      b.tri(x0 + dx * k, y0 + dy * k, x0 + dx * (k + 4), y0 + dy * (k + 4), x0 + dx * (k + 4) - nx * 3.5, y0 + dy * (k + 4) - ny * 3.5, '#731628');
+    }
     b.line(x0 + dx * 3, y0 + dy * 3, x1, y1, '#ff4d6d', 2);
     b.line(x0 + dx * 3 + nx * 0.9, y0 + dy * 3 + ny * 0.9, x1 + dx * 1.4, y1 + dy * 1.4, '#ffc9c9', 1);
     b.line(x0 + dx * 2.5 - nx * 4, y0 + dy * 2.5 - ny * 4, x0 + dx * 2.5 + nx * 4, y0 + dy * 2.5 + ny * 4, '#8a1c24', 2);
@@ -131,6 +143,7 @@ function drawWeapon(
     const x1 = x0 + ox + dx * len;
     const y1 = y0 + oy + dy * len;
     const midCol = skin.id === 'ironclad' ? '#ffd43b' : '#b197fc';
+    b.tri(x0 + ox + dx, y0 + oy + dy, x1, y1, x0 + ox + dx * 8 - nx * 2.8, y0 + oy + dy * 8 - ny * 2.8, '#777196');
     b.line(x0 + ox + dx, y0 + oy + dy, x1, y1, '#6f7c99', 2);
     b.line(x0 + ox + dx * 1.5 + nx * 0.7, y0 + oy + dy * 1.5 + ny * 0.7, x1 + nx * 0.8, y1 + ny * 0.8, midCol, 1);
     b.line(x0 + ox + dx * 2 + nx * 1.1, y0 + oy + dy * 2 + ny * 1.1, x1 + dx, y1 + dy, '#f8f9ff', 1);
@@ -139,10 +152,11 @@ function drawWeapon(
 }
 
 function drawPlayerPose(skin: SkinConfig, weapon: WeaponId, pose: PlayerPose): PixelBuf {
-  const b = new PixelBuf(52, 52);
-  const bob =
-    pose === 'idle1' ? 1 : pose === 'run1' || pose === 'run3' ? -1 : pose === 'hurt' ? 1 : pose === 'charge' ? 2 : pose === 'landing' ? 3 : pose === 'slashFollow' ? 1 : 0;
-  const lean =
+  const b = new PixelBuf(80, 52);
+  const strike = pose.startsWith('strike_') ? COMBO_ART[pose.slice(7) as ComboMotion] : undefined;
+  const bob = strike?.crouch ?? (
+    pose === 'idle1' ? 1 : pose === 'run1' || pose === 'run3' ? -1 : pose === 'hurt' ? 1 : pose === 'charge' ? 2 : pose === 'landing' ? 3 : pose === 'slashFollow' ? 1 : 0);
+  const lean = strike?.lean ?? (
     pose === 'dash' || pose === 'dashThrust' || pose === 'skill'
       ? 5
       : pose === 'run0' || pose === 'run2'
@@ -155,9 +169,9 @@ function drawPlayerPose(skin: SkinConfig, weapon: WeaponId, pose: PlayerPose): P
               ? -2
               : pose === 'block'
                 ? -1
-                : 0;
+                : 0);
 
-  const cx = 24 + lean;
+  const cx = 38 + lean;
   const footY = 48;
   const hipY = 34 + bob;
   const shY = 23 + bob;
@@ -169,7 +183,7 @@ function drawPlayerPose(skin: SkinConfig, weapon: WeaponId, pose: PlayerPose): P
   const capeHi = mix(skin.capeLight, '#ffffff', 0.25);
 
   const capeLen =
-    pose === 'dash' || pose === 'dashThrust' || pose === 'skill'
+    strike ? 15 : pose === 'dash' || pose === 'dashThrust' || pose === 'skill'
       ? 18
       : pose === 'run0' || pose === 'run2' || pose === 'slash2'
         ? 15
@@ -183,7 +197,7 @@ function drawPlayerPose(skin: SkinConfig, weapon: WeaponId, pose: PlayerPose): P
   b.line(cx - 2, shY, cx - 1 - capeLen * 0.75, shY + capeDrop - 2, capeHi, 1);
 
   if (weapon === 'dualblades' && pose !== 'block') {
-    const offAng =
+    const offAng = strike?.offHandAngle ?? (
       pose === 'dashThrust' || pose === 'skill'
         ? 0.05
         : pose === 'slash0' || pose === 'charge'
@@ -192,7 +206,7 @@ function drawPlayerPose(skin: SkinConfig, weapon: WeaponId, pose: PlayerPose): P
             ? 0.35
             : pose === 'slash2' || pose === 'parry'
               ? -0.25
-              : 2.55;
+              : 2.55);
     drawWeapon(b, weapon, cx - 3, shY + 5, offAng, skin, true);
   }
 
@@ -203,7 +217,10 @@ function drawPlayerPose(skin: SkinConfig, weapon: WeaponId, pose: PlayerPose): P
     b.rect(x2 - 2, y2 - 2, 5, 2, hi);
   };
 
-  if (pose === 'run0') {
+  if (strike) {
+    drawLeg(cx - 2, hipY, cx - strike.stride, footY - 1, skin.armorDark, skin.armorMid);
+    drawLeg(cx + 2, hipY, cx + strike.stride, footY, skin.armorMid, skin.armorLight);
+  } else if (pose === 'run0') {
     drawLeg(cx - 1, hipY, cx - 8, footY - 1, skin.armorDark, skin.armorMid);
     drawLeg(cx + 1, hipY, cx + 9, footY, skin.armorMid, skin.armorLight);
   } else if (pose === 'run1') {
@@ -281,7 +298,14 @@ function drawPlayerPose(skin: SkinConfig, weapon: WeaponId, pose: PlayerPose): P
   b.line(cx - 1, headY + 1.5, cx + 4, headY + 1.5, armorSpec, 0.5);
   b.line(cx - 2 - capeLen * 0.4, shY + capeDrop + 3, cx - capeLen * 0.62, shY + capeDrop + 1, capeHi, 0.5);
 
-  if (pose === 'idle0' || pose === 'idle1') {
+  if (strike) {
+    const handX = cx + strike.handX;
+    const handY = shY + strike.handY;
+    b.line(cx + 5, shY + 3, handX, handY, armorDeep, 3);
+    b.line(cx + 5, shY + 2.5, handX, handY, skin.armorLight, 1.5);
+    drawWeapon(b, weapon, handX, handY, strike.bladeAngle, skin);
+    b.rect(handX - 1.5, handY - 1, 2, 2, skin.armorLight);
+  } else if (pose === 'idle0' || pose === 'idle1') {
     drawWeapon(b, weapon, cx + 4, shY + 7, weapon === 'greatsword' ? 2.48 : weapon === 'spear' ? -0.18 : 2.32, skin);
   } else if (pose === 'run0' || pose === 'run1' || pose === 'run2' || pose === 'run3') {
     drawWeapon(b, weapon, cx + 3, shY + 6, weapon === 'spear' ? -0.05 : -2.85, skin);
@@ -499,6 +523,7 @@ export function generateAllSprites(scene: Phaser.Scene) {
       entries.push({ key: `lobby_${id}`, buf: drawLobbyStation(id) });
     }
 
+    entries.push({ key: 'lobby_forge_strike', buf: drawLobbyStation('forge', true) });
     entries.push({ key: 'savepoint_off', buf: drawSavepoint(false) });
     entries.push({ key: 'savepoint_on', buf: drawSavepoint(true) });
     entries.push({ key: 'chest_closed', buf: drawChest(false) });

@@ -14,7 +14,16 @@ export class LobbyView {
   readonly container: Phaser.GameObjects.Container;
   private sky: Phaser.GameObjects.Rectangle;
   private ground: Phaser.GameObjects.Rectangle;
+  private courtyard: Phaser.GameObjects.Image;
+  private headerVeil: Phaser.GameObjects.Rectangle;
+  private footerVeil: Phaser.GameObjects.Rectangle;
   private portal: Phaser.GameObjects.Image;
+  private torch: Phaser.GameObjects.Image;
+  private forgeSparks: Phaser.GameObjects.Image;
+  private smith?: Phaser.GameObjects.Image;
+  private dust: Phaser.GameObjects.Graphics;
+  private ambientFrame = -1;
+  private stationLabels: Phaser.GameObjects.Text[] = [];
   private hero: Phaser.GameObjects.Sprite;
   private shadow: Phaser.GameObjects.Ellipse;
   private story: Phaser.GameObjects.Text;
@@ -34,34 +43,25 @@ export class LobbyView {
     this.sky = scene.add.rectangle(0, 0, W, GROUND, 0x222d39).setOrigin(0);
     this.ground = scene.add.rectangle(0, GROUND, W, H - GROUND, 0x131b26).setOrigin(0);
     this.container.add([this.sky, this.ground]);
-    const backdrop = scene.add.graphics();
-    backdrop.fillStyle(0x202936).fillRect(0, 0, W, GROUND);
-    backdrop.fillGradientStyle(0x121824, 0x171c29, 0x293744, 0x333c46).fillRect(0, 0, W, GROUND);
-    backdrop.fillStyle(0x93b7bd, 0.08).fillCircle(490, 140, 60);
-    backdrop.fillStyle(0xb5d5cb, 0.17).fillCircle(490, 140, 39);
-    backdrop.fillStyle(0xbcd0bc, 0.8).fillCircle(490, 140, 25);
-    backdrop.fillStyle(0x233040).fillCircle(499, 135, 22);
-    for (let i = 0; i < 18; i++) {
-      const x = 12 + i * 44;
-      const y = 98 + (i * 29) % 58;
-      backdrop.fillStyle(0xe6d1a1, 0.46).fillRect(x, y, i % 5 ? 1 : 2, 1);
-    }
-    backdrop.fillStyle(0x181d29).fillRect(0, GROUND, W, H - GROUND);
-    backdrop.fillStyle(0x364853).fillRect(0, GROUND, W, 5);
-    for (let x = 0; x < W; x += 96) {
-      const height = x % 5 * 5 + 80;
-      backdrop.fillStyle(0x1a2736).fillRect(x, GROUND - height, 90, height);
-      backdrop.fillTriangle(x - 12, GROUND - height, x + 42, GROUND - height - 40, x + 104, GROUND - height);
-      backdrop.fillStyle(0x705c4a, 0.65).fillRect(x + 18, GROUND - height + 25, 11, 24);
-      backdrop.fillStyle(0x587184, 0.35).fillRect(x + 5, GROUND + 13 + x % 19, 73, 3);
-    }
-    const frame = scene.add.graphics();
-    frame.fillStyle(0x101923, 0.9).fillRect(0, 0, W, 81);
-    frame.fillStyle(0xa99672).fillRect(26, 77, 748, 2);
-    frame.fillStyle(0x101923, 0.95).fillRect(0, 362, W, H - 362);
-    this.story = text(36, 50, '', 12, '#ccd9d4');
-    this.prompt = text(W / 2, 340, '', 13, '#e4e5d6').setOrigin(0.5).setWordWrapWidth(725).setAlign('center');
-    this.container.add([backdrop, frame, text(36, 18, 'SẢNH KIẾM', 24), this.story, this.prompt]);
+    this.courtyard = scene.add.image(W / 2, GROUND, 'sword-courtyard').setOrigin(0.5, 0.676);
+    this.headerVeil = scene.add.rectangle(0, 0, W, 76, 0x0b111a, 0.8).setOrigin(0);
+    this.footerVeil = scene.add.rectangle(0, 358, W, H - 358, 0x101720, 0.9).setOrigin(0);
+    const rules = scene.add.graphics()
+      .fillStyle(0xb89863).fillRect(36, 74, 728, 1)
+      .fillStyle(0x718d83, 0.8).fillRect(36, 359, 728, 1);
+    const flare = PIXEL_EFFECTS['courtyard-torch'];
+    this.torch = scene.add.image(618, GROUND - 7, 'courtyard-torch', 0)
+      .setOrigin(flare.x / flare.width, flare.y / flare.height).setScale(0.83);
+    const ember = PIXEL_EFFECTS['rune-ember'];
+    this.forgeSparks = scene.add.image(213, GROUND - 46, 'rune-ember', 0)
+      .setOrigin(ember.x / ember.width, ember.y / ember.height).setScale(0.4).setVisible(false);
+    this.dust = scene.add.graphics();
+    this.story = text(36, 52, '', 12, '#d2d9ce');
+    this.prompt = text(W / 2, 335, '', 13, '#f4e5cd')
+      .setOrigin(0.5).setWordWrapWidth(704).setAlign('center')
+      .setBackgroundColor('#111a23e8').setPadding(10, 3);
+    this.container.add([this.courtyard, this.torch, this.dust, this.headerVeil, this.footerVeil,
+      rules, text(36, 16, 'SẢNH KIẾM', 25), this.story, this.prompt]);
 
     const button = (x: number, y: number, width: number, height: number, label: string, onDown: (p: Phaser.Input.Pointer) => void) => {
       const bg = scene.add.rectangle(x, y, width, height, 0x22303c).setStrokeStyle(2, 0x698592).setInteractive({ useHandCursor: true });
@@ -77,12 +77,16 @@ export class LobbyView {
     button(713, 39, 116, 36, 'MENU', onMenu);
     for (const station of LOBBY_STATIONS) {
       const prop = scene.add.image(station.x, GROUND + 2, ATLAS_KEY, `lobby_${station.id}`).setOrigin(0.5, 0.93).setScale(1 / SPRITE_DENSITY);
-      this.container.add([prop, text(station.x, 196, station.name, 14).setOrigin(0.5)]);
+      const label = text(station.x, 198, station.name, 14)
+        .setOrigin(0.5).setBackgroundColor('#131c25cf').setPadding(9, 2);
+      if (station.id === 'forge') this.smith = prop;
+      this.stationLabels.push(label);
+      this.container.add([prop, label]);
     }
     const rift = PIXEL_EFFECTS['lobby-rift'];
     this.portal = scene.add.image(690, GROUND - 7, 'lobby-rift', 0)
       .setOrigin(rift.x / rift.width, rift.y / rift.height).setScale(0.78).setAlpha(0.88);
-    this.container.add(this.portal);
+    this.container.add([this.portal, this.forgeSparks]);
     this.shadow = scene.add.ellipse(LOBBY_SPAWN_X, GROUND + 1, 44, 8, 0x0a111c, 0.8);
     this.hero = scene.add.sprite(LOBBY_SPAWN_X, GROUND, ATLAS_KEY, 'p_knight_sword_idle0').setOrigin(0.5, 0.94).setScale(PLAYER_SCALE);
     this.container.add([this.shadow, this.hero]);
@@ -110,6 +114,9 @@ export class LobbyView {
   resize(view: GameViewport) {
     this.sky.setPosition(-view.x, -view.y).setSize(view.width, GROUND + view.y);
     this.ground.setPosition(-view.x, GROUND).setSize(view.width, view.height - view.y - GROUND);
+    this.courtyard.setX(view.width / 2 - view.x).setScale(view.width / this.courtyard.width);
+    this.headerVeil.setPosition(-view.x, -view.y).setSize(view.width, 76 + view.y);
+    this.footerVeil.setPosition(-view.x, 358).setSize(view.width, view.height - view.y - 358);
   }
 
   open(fragments: number, total: number, keepPosition: boolean) {
@@ -153,9 +160,30 @@ export class LobbyView {
 
     const frame = Math.floor(time * 8) % PIXEL_EFFECTS['lobby-rift'].frames;
     if (Number(this.portal.frame.name) !== frame) this.portal.setFrame(frame);
+    const tick = Math.floor(time * 12);
+    if (tick !== this.ambientFrame) {
+      this.ambientFrame = tick;
+      this.torch.setFrame(Math.floor(time * 8) % PIXEL_EFFECTS['courtyard-torch'].frames);
+      const spark = Math.floor((time % 3.2) * 26);
+      const smithPose = spark < 5 ? 'lobby_forge_strike' : 'lobby_forge';
+      if (this.smith && this.smith.frame.name !== smithPose) this.smith.setFrame(smithPose);
+      this.forgeSparks.setVisible(spark < PIXEL_EFFECTS['rune-ember'].frames);
+      if (this.forgeSparks.visible) this.forgeSparks.setFrame(spark);
+      this.dust.clear();
+      for (let index = 0; index < 14; index++) {
+        const drift = (index * 113 + time * (6 + index % 4)) % (W + 30) - 15;
+        const y = 227 + (index * 31) % 92 + Math.sin(time * 0.7 + index) * 13;
+        const a = 0.24 + (1 + Math.sin(time * 1.1 + index)) * 0.18;
+        this.dust.fillStyle(index < 6 ? 0xf4bc75 : 0xb8c8ad, a).fillRect(Math.round(drift), Math.round(y), index % 4 ? 1 : 2, 1);
+      }
+    }
     const station = nearbyLobbyStation(this.x);
     if (station !== this.lastStation || !this.prompt.text) {
       this.lastStation = station;
+      for (const [index, label] of this.stationLabels.entries()) {
+        const active = station?.id === LOBBY_STATIONS[index].id;
+        label.setColor(active ? '#ffdc91' : '#eee1c8').setBackgroundColor(active ? '#323329f5' : '#131c25cf');
+      }
       this.interactButton.setFillStyle(station ? 0x28495a : 0x22303c);
       this.interactButton.setStrokeStyle(2, station?.accent ?? 0x52606b);
       this.action.setText(station?.action ?? 'TƯƠNG TÁC · E');

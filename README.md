@@ -6,6 +6,7 @@ Game hành động 2D đối kháng Boss kiểu pixel-art (Phaser 3 + TypeScript
 - **12 ải thuộc 4 vùng**: Rừng Trăng Xám, Đền Lửa Cổ, Tuyết Sơn và Thành Hắc Ám. Mỗi vùng có nguyên liệu riêng. Phần thưởng rơi trong trận được cộng khi qua ải.
 - **Cấp nhân vật 1–30**. Hạ địch để nhận XP và tăng sinh lực. Mỗi 2 cấp có 1 điểm học kỹ năng. Bản đồ ghi cấp đề nghị cho từng ải.
 - **Lò rèn +10**. Mỗi cấp thêm 5% sát thương. Mốc +3, +6 và +10 mở hiệu ứng. Từ +5 có thể đổi giữa nhánh Công và Thủ. Boon chỉ hiệu lực trong lượt chơi hiện tại.
+- **Combo ba nhịp**. Mỗi vũ khí có hai chuỗi riêng. Nhấn Chém tại chỗ để dùng chuỗi cơ bản. Giữ hướng về phía địch khi nhấn Chém nhịp đầu để dùng chuỗi tiến đòn. Nhấn tiếp hai lần trong cửa sổ nối đòn. Hai tab trong menu Trang bị diễn thử từng chuỗi.
 - **Hệ thống Đỡ / Perfect Block / Parry**:
   - **Đỡ (Block)**: giảm 75% sát thương, trừ thanh **Thế Thủ**.
   - **Perfect Block (`0.22s`)**: nhận **0 sát thương**, **phản 100% sát thương** vào boss (hoặc đảo chiều toàn bộ sóng năng lượng), làm boss choáng.
@@ -41,3 +42,5 @@ Push repo lên GitHub → vào tab **Actions** → chạy workflow **Build iOS I
 Từ menu chọn **Vào sảnh kiếm**. Đi bằng A/D, phím mũi tên hoặc nút cảm ứng. Đến gần thợ rèn, sư phụ, bia đá hay cổng rồi nhấn E hoặc nút tương tác. Cổng mở bản đồ thế giới. Mục **Tiếp tục** trong menu mở lại điểm lưu.
 
 Canvas phủ hết khung hình và giữ vùng điều khiển trong safe-area. Tọa độ chiến đấu vẫn là 800×450. Render dùng DPR với ngân sách điểm ảnh 1080p. Chế độ hiệu ứng nhẹ dùng ngân sách 720p. Game cũng giảm độ phân giải trong phiên hiện tại nếu khung hình liên tục trễ trong lúc đánh. Có thể kiểm tra FPS và nhiệt bằng Instruments trên iPhone thật.
+
+Nền sảnh và bộ hình vũ khí được tạo bằng ImageGen. Vệt hất, quét và đuốc dùng PixelFX. Giấy phép nằm trong `public/licenses/pixelfx.txt`.

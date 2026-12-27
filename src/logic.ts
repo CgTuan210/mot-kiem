@@ -1,3 +1,4 @@
+import { comboChain, GROUND_SLASHES, type ComboRoute, type ComboStep } from './combos';
 import { getBossConfig, getBossMaxHp, getBossMove, stepBossAI } from './bosses';
 import { rollBoonChoices, type BoonDef } from './boons';
 import { bossKillXp, characterHpBonus, clampCharacterLevel, enemyKillXp } from './character-progress';
@@ -101,7 +102,8 @@ function makePlayer(skinId: SkinId, startX: number, level: number) {
     attackLockT: 0,
     cancelWindowT: 0,
     slashKind: 'combo1' as SlashKind,
-    comboStep: 0 as 0 | 1 | 2 | 3,
+    comboStep: 0 as 0 | ComboStep,
+    comboRoute: 'standard' as ComboRoute,
     comboWindowT: 0,
     airComboStep: 0 as 0 | 1 | 2,
     airSlashed: false,
@@ -492,6 +494,7 @@ export function setWeaponInRun(
   g.masteryXp = Math.max(0, Math.floor(masteryXp));
   g.equippedRune = rune;
   g.p.comboStep = 0;
+  g.p.comboRoute = 'standard';
   g.p.comboWindowT = 0;
   g.p.chargeHoldT = 0;
   g.p.chargeReadyEmitted = false;
@@ -1687,14 +1690,15 @@ export function step(g: Game, i: Input, dt: number): GameEvent[] {
     posture: number,
     kind: SlashKind,
     hitsCount = 1,
-    centerOffset?: number
+    centerOffset?: number,
+    rear = 0
   ): boolean => {
-    const cx = centerOffset !== undefined ? p.x + centerOffset : p.x + p.face * (range * 0.5);
-    const hitRect = box(cx, p.y + 6, range, height);
+    const cx = centerOffset !== undefined ? p.x + centerOffset : p.x + p.face * ((range - rear) * 0.5);
+    const hitRect = box(cx, p.y + 6, range + rear, height);
     let anyHit = false;
     if (g.bossActive) {
       if (overlap(hitRect, bossBodyBox(g))) {
-        anyHit = applyDamageToBoss(g, dmg, posture, kind, p.face, ev, hitsCount);
+        anyHit = applyDamageToBoss(g, dmg, posture, kind, rear && b.x < p.x ? -1 : rear ? 1 : p.face, ev, hitsCount);
       }
       // Hit decoys cleanly
       for (let ci = g.bossClones.length - 1; ci >= 0; ci--) {
@@ -1709,7 +1713,7 @@ export function step(g: Game, i: Input, dt: number): GameEvent[] {
     for (const e of g.enemies) {
       if (e.hp > 0 && overlap(hitRect, box(e.x, e.y, e.w, e.h))) {
         anyHit = true;
-        applyDamageToEnemy(g, e, dmg, kind, p.face, ev, hitsCount, posture);
+        applyDamageToEnemy(g, e, dmg, kind, rear && e.x < p.x ? -1 : rear ? 1 : p.face, ev, hitsCount, posture);
       }
     }
     if (!g.bossActive && g.totems.length > 0) {
@@ -1984,6 +1988,10 @@ export function step(g: Game, i: Input, dt: number): GameEvent[] {
         let posture: number;
         let range = weapon.range;
         let hitsCount = 1;
+        let rear = 0;
+        let height = 68;
+        let tempo = 1;
+        let comboBeat: ComboStep | undefined;
 
         if (dashing) {
           kind = 'dashThrust';
@@ -2014,25 +2022,35 @@ export function step(g: Game, i: Input, dt: number): GameEvent[] {
             }
           }
         } else {
-          const nextStep = ((p.comboStep % 3) + 1) as 1 | 2 | 3;
+          const nextStep = ((p.comboStep % 3) + 1) as ComboStep;
+          if (nextStep === 1) p.comboRoute = i.move === p.face ? 'advance' : 'standard';
+          comboBeat = nextStep;
           p.comboStep = nextStep;
           p.comboWindowT = COMBO_CHAIN_WINDOW;
-          kind = nextStep === 1 ? 'combo1' : nextStep === 2 ? 'combo2' : 'combo3';
-          dmg = weapon.comboDmg[nextStep - 1];
-          posture = weapon.postureDmg[nextStep - 1];
+          kind = GROUND_SLASHES[nextStep - 1];
+          const beat = comboChain(g.weaponId, p.comboRoute)[nextStep - 1];
+          dmg = weapon.comboDmg[nextStep - 1] * (beat.damage ?? 1);
+          posture = Math.round(weapon.postureDmg[nextStep - 1] * (beat.posture ?? 1));
+          range += beat.reach ?? 0;
+          height = beat.height ?? height;
+          rear = beat.rear ?? 0;
+          tempo = beat.tempo ?? 1;
           if (nextStep === 3 && weapon.hit3Double) hitsCount = 2;
-          p.vx = p.face * (nextStep === 3 ? 160 : 90);
+          p.vx = p.face * (beat.momentum ?? (nextStep === 3 ? 160 : 90));
         }
 
         const speedMult = p.windBonusT > 0 && g.equippedRune === 'wind' ? 0.8 : 1.0;
         p.slashKind = kind;
-        p.slashT = kind === 'combo3' ? Math.max(0.18, weapon.slashCd * 0.48) : Math.max(0.12, weapon.slashCd * 0.42);
-        p.slashCd = Math.round(weapon.slashCd * speedMult * 1000) / 1000;
+        p.slashT = (kind === 'combo3' ? Math.max(0.18, weapon.slashCd * 0.48) : Math.max(0.12, weapon.slashCd * 0.42)) * tempo;
+        p.slashCd = Math.round(weapon.slashCd * speedMult * tempo * 1000) / 1000;
         p.attackLockT = Math.min(0.11, p.slashT * 0.55);
 
-        ev.push({ type: 'slash', x: p.x + p.face * 18, y: p.y - 26, dir: p.face, weaponId: g.weaponId, slashKind: kind });
+        ev.push({
+          type: 'slash', x: p.x + p.face * 18, y: p.y - 26, dir: p.face, weaponId: g.weaponId,
+          slashKind: kind, comboBeat, comboRoute: comboBeat ? p.comboRoute : undefined,
+        });
 
-        const anyHit = doMeleeHit(range, kind === 'air' || kind === 'air2' || kind === 'airPlunge' ? 76 : 68, dmg, posture, kind, hitsCount);
+        const anyHit = doMeleeHit(range, airborne ? 76 : height, dmg, posture, kind, hitsCount, undefined, rear);
         if (anyHit) {
           p.cancelWindowT = Math.max(0.08, p.slashCd * 0.45);
           g.freeze = kind === 'combo3' ? weapon.hitstop * 1.35 : weapon.hitstop;
@@ -2041,7 +2059,7 @@ export function step(g: Game, i: Input, dt: number): GameEvent[] {
           }
         } else {
           // Whiff recovery rewards disciplined spacing (especially on Greatsword)
-          p.slashCd = Math.max(p.slashCd, Math.round((weapon.slashCd + weapon.whiffRecovery * 0.45) * 1000) / 1000);
+          p.slashCd = Math.max(p.slashCd, Math.round((weapon.slashCd * tempo + weapon.whiffRecovery * 0.45) * 1000) / 1000);
           p.cancelWindowT = 0;
         }
       }

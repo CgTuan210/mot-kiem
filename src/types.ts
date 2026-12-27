@@ -1,3 +1,4 @@
+import type { ComboRoute, ComboStep } from './combos';
 export type WeaponId = 'sword' | 'greatsword' | 'dualblades' | 'spear' | 'bloodblade';
 export type SkinId = 'knight' | 'rogue' | 'ironclad';
 export type BiomeId = 'forest' | 'temple' | 'snow' | 'citadel';
@@ -408,6 +409,8 @@ export type GameEvent = {
   segmentIndex?: number;
   weaponId?: WeaponId;
   slashKind?: SlashKind;
+  comboRoute?: ComboRoute;
+  comboBeat?: ComboStep;
   source?: Attack | 'proj' | EnemyKind | 'trap' | 'hazard' | 'cost' | string;
   hits?: number;
   hyperArmor?: boolean;

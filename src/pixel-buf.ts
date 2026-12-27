@@ -163,11 +163,32 @@ export class PixelBuf {
     }
   }
 
-  blitToImageData(imgData: Uint8ClampedArray, atlasW: number, ox: number, oy: number) {
+  opaqueBounds() {
+    let left = this.w, top = this.h, right = -1, bottom = -1;
     for (let y = 0; y < this.h; y++) {
-      const rowOffset = ((oy + y) * atlasW + ox) * 4;
+      const row = y * this.w;
       for (let x = 0; x < this.w; x++) {
-        const c = this.data[y * this.w + x];
+        if (!this.data[row + x]) continue;
+        left = Math.min(left, x);
+        top = Math.min(top, y);
+        right = Math.max(right, x);
+        bottom = Math.max(bottom, y);
+      }
+    }
+    return right < 0
+      ? { left: 0, top: 0, width: 1, height: 1 }
+      : { left, top, width: right - left + 1, height: bottom - top + 1 };
+  }
+
+  blitToImageData(
+    imgData: Uint8ClampedArray, atlasW: number, ox: number, oy: number,
+    crop: ReturnType<PixelBuf['opaqueBounds']>,
+  ) {
+    for (let y = 0; y < crop.height; y++) {
+      const rowOffset = ((oy + y) * atlasW + ox) * 4;
+      const sourceOffset = (crop.top + y) * this.w + crop.left;
+      for (let x = 0; x < crop.width; x++) {
+        const c = this.data[sourceOffset + x];
         if (!c) continue;
         const idx = rowOffset + x * 4;
         const [r, g, b, a] = parseHex(c);

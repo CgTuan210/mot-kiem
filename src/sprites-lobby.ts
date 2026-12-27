@@ -1,6 +1,6 @@
 import { PixelBuf } from './pixel-buf';
 
-export function drawLobbyStation(id: 'forge' | 'skills' | 'codex' | 'portal'): PixelBuf {
+export function drawLobbyStation(id: 'forge' | 'skills' | 'codex' | 'portal', striking = false): PixelBuf {
   const b = new PixelBuf(96, 108);
   const ink = '#101422';
   b.ellipse(48, 100, 37, 4, '#101422');
@@ -66,10 +66,15 @@ export function drawLobbyStation(id: 'forge' | 'skills' | 'codex' | 'portal'): P
       b.tri(59, 78, 90, 77, 73, 87, '#8196a0');
       b.rect(61, 79, 22, 4, '#52606c');
       b.rect(65, 84, 13, 12, '#573a40');
-      b.line(58, 68, 78, 54, '#b18663', 3);
-      b.line(75, 52, 80, 57, '#c0c7c4', 6);
-      b.px(84, 68, '#f9bf78');
-      b.px(87, 72, '#dc7948');
+      b.line(55, 57, 65, striking ? 68 : 59, light, 4);
+      b.line(62, striking ? 69 : 61, 77, striking ? 74 : 44, '#b18663', 3);
+      if (striking) {
+        b.line(74, 76, 81, 73, '#c0c7c4', 6);
+        b.px(84, 68, '#f9bf78');
+        b.px(87, 72, '#dc7948');
+      } else {
+        b.line(73, 41, 81, 44, '#c0c7c4', 6);
+      }
     } else {
       b.line(69, 41, 69, 96, '#775a54', 3);
       b.line(68, 46, 68, 91, '#baa17b');

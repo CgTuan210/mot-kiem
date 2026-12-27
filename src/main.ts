@@ -1,3 +1,5 @@
+import { COMBO_ART } from './combo-visuals';
+import { comboChain, groundComboStep, type ComboRoute } from './combos';
 import Phaser from 'phaser';
 import { gameViewport, renderViewport } from './viewport';
 import { GAME_FONT as FONT, loadGameFont } from './ui/typeface';
@@ -32,7 +34,7 @@ import {
 } from './logic';
 import { BOSS_DIALOGUE, type LobbyStation } from './lobby';
 import { SPRITE_DENSITY } from './pixel-buf';
-import { loadPixelEffects } from './pixel-effects';
+import { PIXEL_EFFECTS, loadPixelEffects } from './pixel-effects';
 import {
   awardCharacterXp,
   computeStars,
@@ -211,7 +213,11 @@ class Fight extends Phaser.Scene {
   private menuHero!: Phaser.GameObjects.Sprite;
   private menuHeroStand!: Phaser.GameObjects.Graphics;
   private menuFx!: Phaser.GameObjects.Image;
-  private menuFxTime = 0;
+  private menuComboTime = -1;
+  private menuComboRoute: ComboRoute = 'standard';
+  private menuComboTabs: { route: ComboRoute; bg: Phaser.GameObjects.Rectangle; label: Phaser.GameObjects.Text }[] = [];
+  private menuComboSteps: Phaser.GameObjects.Text[] = [];
+  private menuComboHint!: Phaser.GameObjects.Text;
   private menuWeaponDetail!: Phaser.GameObjects.Text;
   private menuMapBg!: Phaser.GameObjects.Rectangle;
   private menuMapTxt!: Phaser.GameObjects.Text;
@@ -223,6 +229,8 @@ class Fight extends Phaser.Scene {
     id: WeaponId;
     bg: Phaser.GameObjects.Rectangle;
     title: Phaser.GameObjects.Text;
+    icon: Phaser.GameObjects.Image;
+    rank: Phaser.GameObjects.Text;
   }[] = [];
   menuContinueBg!: Phaser.GameObjects.Rectangle;
   menuContinueTxt!: Phaser.GameObjects.Text;
@@ -308,6 +316,8 @@ class Fight extends Phaser.Scene {
 
   preload() {
     loadPixelEffects(this);
+    this.load.image('sword-courtyard', new URL('./assets/sword-courtyard.webp', import.meta.url).href);
+    this.load.spritesheet('weapon-cards', new URL('./assets/weapon-cards.webp', import.meta.url).href, { frameWidth: 128, frameHeight: 88 });
     this.load.image('moon-shrine', new URL('./assets/moon-shrine.webp', import.meta.url).href);
   }
 
@@ -811,7 +821,7 @@ class Fight extends Phaser.Scene {
     this.menuHeroStand.fillStyle(0x9a896c).fillRect(-31, 1, 63, 1.5);
     this.menuHero = this.add.sprite(284, 369, ATLAS_KEY, 'p_knight_sword_idle0')
       .setOrigin(0.5, 0.94).setScale(PLAYER_SCALE * 2.28);
-    this.menuFx = this.add.image(0, 0, 'parry', 0).setOrigin(0.5, 0.59).setVisible(false);
+    this.menuFx = this.add.image(0, 0, 'sword-slash', 0).setVisible(false);
     add(this.menuHeroStand, this.menuHero, this.menuFx);
 
     group = this.menuEquipment;
@@ -830,44 +840,51 @@ class Fight extends Phaser.Scene {
       text(676, 109, '‹', 24, '#ead5aa', true).setOrigin(0.5),
       text(722, 109, '›', 24, '#ead5aa', true).setOrigin(0.5));
 
-    add(text(441, 154, 'VŨ KHÍ (5)', 10, '#bca17b', true).setLetterSpacing(1));
+    add(text(441, 151, 'VŨ KHÍ', 10, '#d1b686', true).setLetterSpacing(1));
     WEAPON_LIST.forEach((weapon, index) => {
-      const row = index < 3 ? 0 : 1;
-      const col = index < 3 ? index : index - 3;
-      const x = row === 0 ? 489 + col * 104 : 541 + col * 104;
-      const y = row === 0 ? 202 : 264;
-      const bg = button(x, y, 97, 54, 0x111e23, 0x415352, () => {
-        if (this.progress.unlockedWeapons.indexOf(weapon.id) === -1) {
-          this.selectedWeapon = weapon.id;
+      const firstRow = index < 3;
+      const col = firstRow ? index : index - 3;
+      const x = (firstRow ? 489 : 541) + col * 104;
+      const y = firstRow ? 190 : 245;
+      const bg = button(x, y, 97, 51, 0x111e23, 0x415352, () => {
+        this.selectedWeapon = weapon.id;
+        if (!this.progress.unlockedWeapons.includes(weapon.id)) {
           this.forgeModal.show();
           return;
         }
-        if (this.selectedWeapon === weapon.id) return;
-        this.selectedWeapon = weapon.id;
+        this.menuComboTime = 0;
         this.refreshMenu();
-        this.menuFxTime = 0.3;
       });
-      const icons = this.add.graphics();
-      const blade = (ox: number, span: number, thickness: number) => {
-        const px = x + ox;
-        icons.fillStyle(weapon.accentNum).fillTriangle(px - 8, y + 2, px + span, y - 16, px + 2, y + 2 + thickness);
-        icons.fillStyle(0xf9e6c5).fillTriangle(px - 5, y, px + span, y - 16, px + 1, y - 1 + thickness);
-      };
-      if (weapon.id === 'dualblades') {
-        blade(-6, 9, 0);
-        blade(9, 8, 0);
-      } else if (weapon.id === 'spear') {
-        icons.lineStyle(2.5, 0xad8855).lineBetween(x - 16, y + 4, x + 16, y - 14);
-        icons.fillStyle(weapon.accentNum).fillTriangle(x + 8, y - 14, x + 22, y - 17, x + 13, y - 6);
-      } else {
-        blade(0, 12, weapon.id === 'greatsword' ? 4 : 0);
-      }
-      const label = text(x, y + 14, weapon.name, 10, '#b9c8c0', true).setOrigin(0.5);
-      this.menuWeaponCards.push({ id: weapon.id, bg, title: label });
-      add(bg, icons, label);
+      const icon = this.add.image(x, y - 6, 'weapon-cards', index).setDisplaySize(69, 47.4);
+      const label = text(x, y + 15, weapon.name, 10, '#b9c8c0', true).setOrigin(0.5);
+      const rank = text(x + 43, y - 23, '', 9, '#ecd4a1', true).setOrigin(1, 0);
+      this.menuWeaponCards.push({ id: weapon.id, bg, title: label, icon, rank });
+      add(bg, icon, label, rank);
     });
-    this.menuWeaponDetail = text(441, 292, '', 12, '#d3dfd3').setLineSpacing(2);
+
+    for (const [x, route, name] of [
+      [517, 'standard', 'CHÉM TẠI CHỖ'],
+      [669, 'advance', 'TIẾN + CHÉM'],
+    ] as const) {
+      const bg = button(x, 283, 145, 20, 0x19292c, 0x59706c, () => {
+        this.menuComboRoute = route;
+        this.menuComboTime = 0;
+        this.refreshMenu();
+      });
+      const label = text(x, 283, name, 10, '#dae4d6', true).setOrigin(0.5);
+      this.menuComboTabs.push({ route, bg, label });
+      add(bg, label);
+    }
+
+    this.menuWeaponDetail = text(593, 153, '', 8.5, '#bed4ca').setOrigin(0, 0).setX(561);
     add(this.menuWeaponDetail);
+    for (let index = 0; index < 3; index++) {
+      const stepLabel = text(489 + index * 104, 308, '', 10.5, '#f0e5cc').setOrigin(0.5);
+      this.menuComboSteps.push(stepLabel);
+      add(stepLabel);
+    }
+    this.menuComboHint = text(593, 325, '', 9, '#9ebbb0').setOrigin(0.5);
+    add(this.menuComboHint);
 
     this.menuMapBg = button(593, 356, 305, 38, 0xd3aa71, 0xffda9e, () => this.enterLobby());
     this.menuMapTxt = text(593, 356, 'VÀO SẢNH KIẾM   ›', 14, '#1c1712', true).setOrigin(0.5);
@@ -1220,11 +1237,9 @@ class Fight extends Phaser.Scene {
         .rectangle(wx, wy, 116, 52, 0x161e33, 0.94)
         .setStrokeStyle(2, 0x4b5b7e, 0.85)
         .setInteractive({ useHandCursor: true });
+      const icon = this.add.image(wx, wy - 7, 'weapon-cards', idx).setDisplaySize(52, 36);
       const wt = this.add
-        .text(wx, wy - 10, w.name, { fontFamily: FONT, fontSize: '16px', fontStyle: 'bold', color: w.accentHex })
-        .setOrigin(0.5);
-      const wd = this.add
-        .text(wx, wy + 10, `${w.comboDmg.join('/')} • ${w.skill1.name}`, { fontFamily: FONT, fontSize: '15px', color: '#dbe4f5' })
+        .text(wx, wy + 15, w.name, { fontFamily: FONT, fontSize: '15px', fontStyle: 'bold', color: w.accentHex })
         .setOrigin(0.5);
       bg.on('pointerdown', (p: Phaser.Input.Pointer) => {
         p.event.stopPropagation();
@@ -1239,7 +1254,7 @@ class Fight extends Phaser.Scene {
         this.refreshWorldMap();
       });
       this.pickerWeaponCards.push({ id: w.id, bg, title: wt });
-      this.pickerContainer.add([bg, wt, wd]);
+      this.pickerContainer.add([bg, icon, wt]);
     });
 
     const closeBg = this.add
@@ -1285,20 +1300,29 @@ class Fight extends Phaser.Scene {
 
     const safeWeapon = this.progress.unlockedWeapons.indexOf(this.selectedWeapon) !== -1 ? this.selectedWeapon : 'sword';
     const selected = WEAPONS[safeWeapon];
-    const lv = this.progress.weaponLevels[selected.id] ?? 0;
     const eqRune = this.progress.equippedRunes[selected.id];
     const runeTxt = eqRune ? ` · ${RUNES[eqRune].name.replace('Phù Văn ', '')}` : '';
-    this.menuWeaponDetail.setText(
-      `${selected.name} +${lv}${runeTxt}  ·  ${selected.comboDmg.join('/')} dmg\nKỹ 1: ${selected.skill1.name}  ·  Kỹ 2: ${selected.skill2.name}\nTuyệt kỹ: ${selected.ulti.name}`
-    );
+    this.menuWeaponDetail.setText(`Lực ${selected.comboDmg.join(' / ')}${runeTxt}`);
+    const chain = comboChain(selected.id, this.menuComboRoute);
+    for (const [index, step] of this.menuComboSteps.entries()) step.setText(`${index + 1}. ${chain[index].name}`);
+    for (const tab of this.menuComboTabs) {
+      const active = tab.route === this.menuComboRoute;
+      tab.bg.setFillStyle(active ? 0x31433c : 0x15242a).setStrokeStyle(1, active ? 0xe2ba77 : 0x485d57);
+      tab.label.setColor(active ? '#ffe0a0' : '#b8c9c3');
+    }
+    this.menuComboHint.setText(this.menuComboRoute === 'standard'
+      ? 'Chạm tab để diễn thử · Nhấn Chém 3 nhịp'
+      : 'Nhịp đầu giữ hướng về địch rồi nhấn Chém');
     for (const card of this.menuWeaponCards) {
       const unlocked = this.progress.unlockedWeapons.indexOf(card.id) !== -1;
       const active = card.id === selected.id;
       const clv = this.progress.weaponLevels[card.id] ?? 0;
       card.bg.setFillStyle(active ? 0x283331 : unlocked ? 0x111e23 : 0x1c141c);
       card.bg.setStrokeStyle(active ? 2 : 1, active ? 0xe0bb80 : unlocked ? 0x415352 : 0x6b3b4b);
+      card.icon.setAlpha(unlocked ? 1 : 0.54);
+      card.rank.setText(unlocked ? (clv ? '+' + clv : '') : '🔒');
       card.title
-        .setText(unlocked ? `${WEAPONS[card.id].name}${clv ? ' +' + clv : ''}` : `🔒 ${WEAPONS[card.id].name}`)
+        .setText(WEAPONS[card.id].name)
         .setColor(active ? '#fde5ba' : unlocked ? '#b9c8c0' : '#a88c95');
     }
 
@@ -1394,7 +1418,7 @@ class Fight extends Phaser.Scene {
     this.vfx.clearTransient();
     this.vfx.finishTransition();
     this.menuBackdrop.setVisible(mode !== 'lobby');
-    this.menuFxTime = 0;
+    this.menuComboTime = -1;
     this.menuFx.setVisible(false);
     this.menuContainer.setVisible(mode === 'menu');
     this.mapContainer.setVisible(mode === 'map');
@@ -1955,7 +1979,11 @@ class Fight extends Phaser.Scene {
         case 'slash': {
           const sk = e.slashKind ?? 'combo1';
           this.sfx.slash(this.g.weaponId, sk);
-          this.vfx.spawnSlash(p.x + p.face * 10, p.y + 2, p.face, this.g.weaponId, sk, rune, this.g.weaponLevel);
+          this.vfx.spawnSlash(p.x + dir * 10, p.y + 2, dir, this.g.weaponId, sk, rune, this.g.weaponLevel, e.comboRoute);
+          if (e.comboBeat === 3 || (e.comboBeat === 1 && e.comboRoute === 'advance')) {
+            const move = comboChain(weapon.id, e.comboRoute ?? 'standard')[e.comboBeat - 1];
+            this.vfx.spawnText(p.x, p.y - 69, move.name, weapon.accentHex, 15, true, 0.55);
+          }
           this.pSquashX = sk === 'parryCounter' || sk === 'dashThrust' || sk === 'charge' ? 1.3 : 1.16;
           this.pSquashY = sk === 'parryCounter' || sk === 'dashThrust' || sk === 'charge' ? 0.8 : 0.88;
           if (sk === 'dashThrust' || sk === 'parryCounter' || sk === 'combo3' || sk === 'charge') {
@@ -2457,9 +2485,10 @@ class Fight extends Phaser.Scene {
       if (p.slashKind === 'skill1' || p.slashKind === 'skill2') return 'skill';
       if (p.slashKind === 'charge' || p.slashKind === 'execute') return 'slash2';
       if (p.slashKind === 'air' || p.slashKind === 'air2' || p.slashKind === 'airPlunge') return 'air';
-      if (p.slashKind === 'combo2') return 'slash1';
-      if (p.slashKind === 'combo3' && p.slashT < 0.075) return 'slashFollow';
-      if (p.slashKind === 'combo3' || p.slashKind === 'ulti') return 'slash2';
+      const beat = groundComboStep(p.slashKind);
+      if (beat === 3 && p.slashT < 0.057) return 'slashFollow';
+      if (beat) return `strike_${comboChain(this.g.weaponId, p.comboRoute)[beat - 1].motion}`;
+      if (p.slashKind === 'ulti') return 'slash2';
       return 'slash0';
     }
     if (p.dashT > 0) return 'dash';
@@ -2504,14 +2533,35 @@ class Fight extends Phaser.Scene {
       // Live Animated Menu Background + Breathing Hero
       if (this.uiMode === 'menu') {
         const safeW = this.progress.unlockedWeapons.indexOf(this.selectedWeapon) !== -1 ? this.selectedWeapon : 'sword';
-        const pose = Math.floor(this.animTime * 2.4) % 2 === 0 ? 'idle0' : 'idle1';
+        let pose: PlayerPose = Math.floor(this.animTime * 2.4) % 2 === 0 ? 'idle0' : 'idle1';
+        if (this.menuComboTime >= 0) {
+          const interval = Math.max(0.33, WEAPONS[safeW].slashCd + 0.11);
+          const index = Math.floor(this.menuComboTime / interval);
+          if (index < 3) {
+            const move = comboChain(safeW, this.menuComboRoute)[index];
+            const art = COMBO_ART[move.motion];
+            const elapsed = this.menuComboTime - index * interval;
+            const effect = PIXEL_EFFECTS[art.effect];
+            const frame = Math.floor(elapsed / effect.duration * effect.frames);
+            const active = frame < effect.frames;
+            pose = elapsed < interval * 0.65 ? `strike_${move.motion}` : index === 2 ? 'slashFollow' : pose;
+            this.menuFx.setVisible(active);
+            if (active) {
+              if (this.menuFx.texture.key !== art.effect) this.menuFx.setTexture(art.effect);
+              if (Number(this.menuFx.frame.name) !== frame) this.menuFx.setFrame(frame);
+              this.menuFx.setOrigin(effect.x / effect.width, effect.y / effect.height)
+                .setTint(WEAPONS[safeW].accentNum).setScale(art.scale)
+                .setPosition(this.menuHero.x + 13, this.menuHero.y)
+                .setAngle(art.angle).setAlpha(1);
+            }
+            this.menuComboTime += rawDt;
+          } else {
+            this.menuComboTime = -1;
+            this.menuFx.setVisible(false);
+          }
+        }
         const frame = `p_${this.selectedSkin}_${safeW}_${pose}`;
         if (this.menuHero.frame.name !== frame) this.menuHero.setFrame(frame);
-        if (this.menuFxTime > 0) {
-          this.menuFxTime = Math.max(0, this.menuFxTime - rawDt);
-          const fxFrame = Math.min(12, Math.floor((0.3 - this.menuFxTime) * 44));
-          this.menuFx.setVisible(this.menuFxTime > 0).setFrame(fxFrame).setAlpha(this.menuFxTime * 1.8);
-        }
         return;
       }
 
@@ -3516,7 +3566,7 @@ class Fight extends Phaser.Scene {
       const dps = this.g.stageTime > 0.5 ? (this.g.trainingDamageTotal / this.g.stageTime).toFixed(1) : '0.0';
       this.setTextIfChanged(
         this.trainingStatsTxt,
-        `Tổng ST: ${this.g.trainingDamageTotal.toFixed(1)} · TB/giây: ${dps} · Phá thế: ${this.g.postureBreaks} · Kết liễu: ${this.g.executions}`
+        `Tổng ST: ${this.g.trainingDamageTotal.toFixed(1)} · TB/giây: ${dps} · ${p.comboStep ? `${p.comboRoute === 'advance' ? 'Tiến đòn' : 'Tại chỗ'} ${p.comboStep}/3` : 'Tiến + Chém để đổi chuỗi'}`
       );
     }
 

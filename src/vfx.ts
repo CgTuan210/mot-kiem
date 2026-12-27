@@ -1,3 +1,5 @@
+import { COMBO_ART } from './combo-visuals';
+import { comboChain, groundComboStep, type ComboRoute } from './combos';
 import Phaser from 'phaser';
 import { MAX_COMBAT_ZOOM, MAX_VERTICAL_SHAKE, type frameCombat } from './combat-camera';
 import { FLOOR, H, W } from './logic';
@@ -345,12 +347,18 @@ export class VfxManager {
     this.flashAlpha = Math.max(this.flashAlpha, alpha);
   }
 
-  spawnSlash(x: number, y: number, dir: number, weapon: WeaponId, kind: SlashKind, runeId?: RuneId | null, weaponLevel = 0) {
+  spawnSlash(x: number, y: number, dir: number, weapon: WeaponId, kind: SlashKind, runeId?: RuneId | null, weaponLevel = 0, route: ComboRoute = 'standard') {
     let scale = 1.24 * WEAPONS[weapon].slashScale;
     let effect: PixelEffectId = 'sword-slash';
-    let angle = kind === 'air' ? 18 * dir : kind === 'air2' ? -22 * dir : kind === 'combo2' ? -12 * dir : 0;
+    let angle = kind === 'air' ? 18 * dir : kind === 'air2' ? -22 * dir : 0;
+    const step = groundComboStep(kind);
 
-    if (kind === 'dashThrust') {
+    if (step) {
+      const art = COMBO_ART[comboChain(weapon, route)[step - 1].motion];
+      effect = art.effect;
+      scale *= art.scale * (step === 3 ? 1.08 : 1);
+      angle = art.angle * dir;
+    } else if (kind === 'dashThrust') {
       effect = 'thrust';
     } else if (kind === 'airPlunge') {
       effect = 'ground-slam';
@@ -386,14 +394,8 @@ export class VfxManager {
       scale *= 1.3;
     } else if (kind === 'parryCounter') {
       effect = weapon === 'greatsword' ? 'heavy-cleave' : weapon === 'dualblades' ? 'double-slash' : 'thrust';
-    } else if (kind === 'combo3') {
-      effect = weapon === 'greatsword' ? 'heavy-cleave' : weapon === 'spear' ? 'thrust' : 'double-slash';
-    } else if (weapon === 'dualblades' && kind === 'combo2') {
-      effect = 'double-slash';
     } else if (weapon === 'spear') {
       effect = 'thrust';
-    } else if (weapon === 'bloodblade' && kind === 'combo2') {
-      effect = 'double-slash';
     }
 
     const tint =
@@ -401,8 +403,8 @@ export class VfxManager {
         ? RUNES[runeId].hex
         : weapon === 'bloodblade'
           ? 0xff8787
-          : weapon === 'spear'
-            ? 0x96f2d7
+          : step || weapon === 'spear'
+            ? WEAPONS[weapon].accentNum
             : undefined;
     this.spawnPixelEffect(effect, x, y, dir, scale, angle, tint);
     const tier = getWeaponVisualTier(weaponLevel);

@@ -15,6 +15,9 @@ export const PIXEL_EFFECTS = {
   'rune-zap': { width: 128, height: 104, x: 76, y: 52, frames: 11, duration: 0.34 },
   'rune-ember': { width: 119, height: 72, x: 34, y: 57, frames: 11, duration: 0.26 },
   'ground-slam': { width: 232, height: 147, x: 116, y: 103, frames: 37, duration: 0.62 },
+  'uppercut': { width: 107, height: 103, x: 42, y: 103, frames: 13, duration: 0.3 },
+  'spear-sweep': { width: 158, height: 68, x: 73, y: 55, frames: 13, duration: 0.33 },
+  'courtyard-torch': { width: 70, height: 106, x: 35, y: 82, frames: 16, duration: 2 },
 } as const;
 
 export type PixelEffectId = keyof typeof PIXEL_EFFECTS;
