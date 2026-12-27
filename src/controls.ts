@@ -42,24 +42,24 @@ const makeCircleBtn = (
 });
 
 // Single source of truth for iOS/Android landscape touch layout.
-// Comfortably inset from Dynamic Island/notch sides (32px+) and Home Indicator bottom (28px+).
-export const DPAD_LEFT: TouchRect = { x: 34, y: H - 96, w: 74, h: 64 };
-export const DPAD_RIGHT: TouchRect = { x: 118, y: H - 96, w: 74, h: 64 };
+// Tucked lower and closer to corners so buttons do not cover the hero on FLOOR=390.
+export const DPAD_LEFT: TouchRect = { x: 28, y: H - 78, w: 68, h: 52 };
+export const DPAD_RIGHT: TouchRect = { x: 106, y: H - 78, w: 68, h: 52 };
 export const DPAD_MID_X = (DPAD_LEFT.x + DPAD_LEFT.w + DPAD_RIGHT.x) / 2;
 export const DPAD_ZONE: TouchRect = {
   x: 0,
-  y: H - 180,
-  w: 256,
-  h: 180,
+  y: H - 150,
+  w: 230,
+  h: 150,
 };
 
 // Ergonomic thumb-arc layout (bottom-right primary cluster):
-// Supports both direct tap AND sliding/dragging finger across buttons.
+// Compact & positioned lower-right so the character stays clearly visible near edges.
 export const ACTION_BUTTONS: Record<ActionBtnId, TouchButtonDef> = {
-  slash: makeCircleBtn('slash', 'CHÉM', 0x6e1a24, 0xff5e57, W - 76, H - 72, 36),
-  block: makeCircleBtn('block', 'CHẶN', 0x0f3b42, 0x5ef2ff, W - 162, H - 64, 30),
-  jump: makeCircleBtn('jump', 'NHẢY', 0x162f52, 0x74c0fc, W - 64, H - 146, 24),
-  dash: makeCircleBtn('dash', 'LƯỚT', 0x311952, 0xd0bfff, W - 134, H - 134, 24),
+  slash: makeCircleBtn('slash', 'CHÉM', 0x6e1a24, 0xff5e57, W - 64, H - 60, 32),
+  block: makeCircleBtn('block', 'CHẶN', 0x0f3b42, 0x5ef2ff, W - 140, H - 54, 26),
+  jump: makeCircleBtn('jump', 'NHẢY', 0x162f52, 0x74c0fc, W - 54, H - 126, 22),
+  dash: makeCircleBtn('dash', 'LƯỚT', 0x311952, 0xd0bfff, W - 118, H - 116, 22),
 };
 
 export const ACTION_BUTTON_LIST: TouchButtonDef[] = [

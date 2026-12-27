@@ -2158,13 +2158,13 @@ class Fight extends Phaser.Scene {
       }
 
       if (glow > 0 || pressed) {
-        gfx.fillStyle(rim, pressed ? 0.3 : glow * 0.55).fillCircle(cx, cy, r + 7);
+        gfx.fillStyle(rim, pressed ? 0.34 : glow * 0.48).fillCircle(cx, cy, r + 6);
       }
-      gfx.fillStyle(0x05060c, 0.55).fillCircle(cx, cy + 3, r + 1);
-      gfx.fillStyle(fill, pressed ? 0.94 : 0.8).fillCircle(cx, cy, r);
-      gfx.fillStyle(0xffffff, pressed ? 0.16 : 0.08).fillCircle(cx - r * 0.18, cy - r * 0.22, r * 0.55);
-      gfx.lineStyle(pressed ? 3 : 2.5, rim, pressed ? 1 : 0.88).strokeCircle(cx, cy, r);
-      gfx.lineStyle(1, 0xf3e9d2, 0.28).strokeCircle(cx, cy, r - 4);
+      gfx.fillStyle(0x05060c, pressed ? 0.42 : 0.2).fillCircle(cx, cy + 2, r + 1);
+      gfx.fillStyle(fill, pressed ? 0.72 : 0.3).fillCircle(cx, cy, r);
+      gfx.fillStyle(0xffffff, pressed ? 0.14 : 0.05).fillCircle(cx - r * 0.18, cy - r * 0.22, r * 0.52);
+      gfx.lineStyle(pressed ? 2.5 : 1.8, rim, pressed ? 0.96 : 0.56).strokeCircle(cx, cy, r);
+      gfx.lineStyle(1, 0xf3e9d2, pressed ? 0.3 : 0.16).strokeCircle(cx, cy, r - 4);
 
       if (cdFrac > 0.02) {
         gfx.fillStyle(0x070912, 0.65);
@@ -2344,23 +2344,23 @@ class Fight extends Phaser.Scene {
       const capW = DPAD_RIGHT.x + DPAD_RIGHT.w - DPAD_LEFT.x + 8;
       const capH = DPAD_LEFT.h + 8;
 
-      h.fillStyle(0x090d1a, 0.72).fillRoundedRect(capX, capY, capW, capH, 16);
-      h.lineStyle(1.5, 0xe6c87a, 0.48).strokeRoundedRect(capX, capY, capW, capH, 16);
+      h.fillStyle(0x090d1a, 0.28).fillRoundedRect(capX, capY, capW, capH, 14);
+      h.lineStyle(1.2, 0xe6c87a, 0.32).strokeRoundedRect(capX, capY, capW, capH, 14);
 
       const midX = (DPAD_LEFT.x + DPAD_LEFT.w + DPAD_RIGHT.x) / 2;
-      h.lineStyle(1, 0xe6c87a, 0.25).lineBetween(midX, capY + 10, midX, capY + capH - 10);
+      h.lineStyle(1, 0xe6c87a, 0.18).lineBetween(midX, capY + 8, midX, capY + capH - 8);
 
-      h.fillStyle(leftActive ? 0x5ef2ff : 0x1a223a, leftActive ? 0.34 : 0.45).fillRoundedRect(DPAD_LEFT.x, DPAD_LEFT.y, DPAD_LEFT.w, DPAD_LEFT.h, 12);
-      if (leftActive) h.lineStyle(2, 0x5ef2ff, 0.9).strokeRoundedRect(DPAD_LEFT.x, DPAD_LEFT.y, DPAD_LEFT.w, DPAD_LEFT.h, 12);
+      h.fillStyle(leftActive ? 0x5ef2ff : 0x1a223a, leftActive ? 0.36 : 0.24).fillRoundedRect(DPAD_LEFT.x, DPAD_LEFT.y, DPAD_LEFT.w, DPAD_LEFT.h, 11);
+      if (leftActive) h.lineStyle(2, 0x5ef2ff, 0.85).strokeRoundedRect(DPAD_LEFT.x, DPAD_LEFT.y, DPAD_LEFT.w, DPAD_LEFT.h, 11);
       const lcx = DPAD_LEFT.x + DPAD_LEFT.w / 2;
       const lcy = DPAD_LEFT.y + DPAD_LEFT.h / 2;
-      h.lineStyle(3.2, leftActive ? 0xffffff : 0xf3e9d2, leftActive ? 1 : 0.72).beginPath().moveTo(lcx + 7, lcy - 12).lineTo(lcx - 8, lcy).lineTo(lcx + 7, lcy + 12).strokePath();
+      h.lineStyle(2.8, leftActive ? 0xffffff : 0xf3e9d2, leftActive ? 0.96 : 0.52).beginPath().moveTo(lcx + 6, lcy - 10).lineTo(lcx - 7, lcy).lineTo(lcx + 6, lcy + 10).strokePath();
 
-      h.fillStyle(rightActive ? 0x5ef2ff : 0x1a223a, rightActive ? 0.34 : 0.45).fillRoundedRect(DPAD_RIGHT.x, DPAD_RIGHT.y, DPAD_RIGHT.w, DPAD_RIGHT.h, 12);
-      if (rightActive) h.lineStyle(2, 0x5ef2ff, 0.9).strokeRoundedRect(DPAD_RIGHT.x, DPAD_RIGHT.y, DPAD_RIGHT.w, DPAD_RIGHT.h, 12);
+      h.fillStyle(rightActive ? 0x5ef2ff : 0x1a223a, rightActive ? 0.36 : 0.24).fillRoundedRect(DPAD_RIGHT.x, DPAD_RIGHT.y, DPAD_RIGHT.w, DPAD_RIGHT.h, 11);
+      if (rightActive) h.lineStyle(2, 0x5ef2ff, 0.85).strokeRoundedRect(DPAD_RIGHT.x, DPAD_RIGHT.y, DPAD_RIGHT.w, DPAD_RIGHT.h, 11);
       const rcx = DPAD_RIGHT.x + DPAD_RIGHT.w / 2;
       const rcy = DPAD_RIGHT.y + DPAD_RIGHT.h / 2;
-      h.lineStyle(3.2, rightActive ? 0xffffff : 0xf3e9d2, rightActive ? 1 : 0.72).beginPath().moveTo(rcx - 7, rcy - 12).lineTo(rcx + 8, rcy).lineTo(rcx - 7, rcy + 12).strokePath();
+      h.lineStyle(2.8, rightActive ? 0xffffff : 0xf3e9d2, rightActive ? 0.96 : 0.52).beginPath().moveTo(rcx - 6, rcy - 10).lineTo(rcx + 7, rcy).lineTo(rcx - 6, rcy + 10).strokePath();
     }
 
     this.drawTouchActionButtons();
@@ -2376,7 +2376,7 @@ try {
     backgroundColor: '#0b0e1a',
     render: { pixelArt: true, antialias: false, roundPixels: false },
     scene: Fight,
-    scale: { mode: Phaser.Scale.FIT, autoCenter: Phaser.Scale.NO_CENTER },
+    scale: { mode: Phaser.Scale.FIT, autoCenter: Phaser.Scale.CENTER_BOTH },
   });
 } catch (err) {
   showFatalError(err);
