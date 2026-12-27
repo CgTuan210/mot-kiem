@@ -141,8 +141,14 @@ describe('tiến trình v5, migration v4->v5, lò rèn, boon, chế độ chơi 
       mode: 'story',
       runBoons: [],
     };
-    g.enemies.forEach((e) => (e.hp = 0));
-    step(g, none, 0.016);
+    for (let iter = 0; iter < 40 && g.state === 'play'; iter++) {
+      g.enemies.forEach((e) => {
+        e.hp = 0;
+        e.t = 99;
+      });
+      step(g, none, 0.25);
+      g.enemies.forEach((e) => (e.t = 99));
+    }
     expect(g.state).toBe('boonPick');
     const chosen = g.boonChoices[0].id;
     expect(pickBoon(g, chosen)).toBe(true);

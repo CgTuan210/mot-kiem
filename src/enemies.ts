@@ -1,4 +1,58 @@
-import type { EnemyKind } from './types';
+import type { EliteAffix, EnemyKind } from './types';
+
+export const ENEMY_HP_MULT = 1.6;
+export const ELITE_HP_MULT = 1.35;
+
+export interface EliteAffixDef {
+  id: EliteAffix;
+  name: string;
+  tag: string;
+  color: string;
+  hex: number;
+  desc: string;
+}
+
+export const ELITE_AFFIXES: Record<EliteAffix, EliteAffixDef> = {
+  frenzy: {
+    id: 'frenzy',
+    name: 'Cuồng',
+    tag: 'CUỒNG',
+    color: '#ff5a4f',
+    hex: 0xff5a4f,
+    desc: 'Di chuyển và đánh nhanh vượt trội',
+  },
+  armored: {
+    id: 'armored',
+    name: 'Giáp',
+    tag: 'GIÁP',
+    color: '#74c0fc',
+    hex: 0x74c0fc,
+    desc: 'Giáp dày giảm sát thương tới khi phá giáp',
+  },
+  explosive: {
+    id: 'explosive',
+    name: 'Nổ',
+    tag: 'NỔ',
+    color: '#ffa94d',
+    hex: 0xffa94d,
+    desc: 'Chết để lại vòng báo nổ không thể đỡ',
+  },
+  leech: {
+    id: 'leech',
+    name: 'Hồi',
+    tag: 'HỒI',
+    color: '#51cf66',
+    hex: 0x51cf66,
+    desc: 'Đánh trúng sẽ hút máu hồi phục',
+  },
+};
+
+export const ELITE_AFFIX_LIST: EliteAffixDef[] = [
+  ELITE_AFFIXES.frenzy,
+  ELITE_AFFIXES.armored,
+  ELITE_AFFIXES.explosive,
+  ELITE_AFFIXES.leech,
+];
 
 export interface EnemyConfig {
   kind: EnemyKind;
@@ -225,6 +279,16 @@ export const ENEMIES: Record<EnemyKind, EnemyConfig> = {
     recoilMult: 0.7,
   },
 };
+
+export function getScaledEnemyHp(
+  kind: EnemyKind,
+  opts?: { isMiniBoss?: boolean; eliteAffix?: EliteAffix; ngPlus?: boolean }
+): number {
+  const base = ENEMIES[kind].hp;
+  const tierMult = opts?.isMiniBoss ? 1.85 : opts?.eliteAffix ? ELITE_HP_MULT : 1.0;
+  const ngMult = opts?.ngPlus ? 1.25 : 1.0;
+  return Math.round(base * ENEMY_HP_MULT * tierMult * ngMult * 10) / 10;
+}
 
 export const ENEMY_KINDS: EnemyKind[] = [
   'grunt',

@@ -3,12 +3,16 @@ import type {
   BiomeId,
   BossClone,
   BossId,
+  BossPoseId,
   BossState,
+  BossTelegraph,
   Enemy,
   GameEvent,
   HazardZone,
   Projectile,
 } from './types';
+
+export const BOSS_HP_MULT = 1.5;
 
 export interface BossMoveDef {
   id: string;
@@ -23,9 +27,25 @@ export interface BossMoveDef {
   dmg: number;
   postureDmg: number;
   unblockable?: boolean;
+  rangedOnly?: boolean;
   cooldown: number;
   weight: number;
   comboHits?: number;
+  windupPose: BossPoseId;
+  attackPose: BossPoseId;
+  telegraph: BossTelegraph;
+  feint?: { fakeTime: number; delayAfter: number; stepX?: number };
+  chainTo?: string;
+  chainPhases?: (1 | 2 | 3)[];
+  chainChance?: number;
+  fxId?:
+    | 'sword-slash'
+    | 'double-slash'
+    | 'heavy-cleave'
+    | 'thrust'
+    | 'dagger-flurry'
+    | 'spin-slash'
+    | 'ground-slam';
 }
 
 export interface BossConfig {
@@ -62,14 +82,16 @@ export const BOSSES: Record<BossId, BossConfig> = {
     scale: 2.02,
     phaseThresholds: [0.55],
     reflectDmg: 2.2,
-    dossierDesc: 'Hiệp sĩ cổ xưa mang đại kiếm nứt và khiên sắt. Dạy người chơi nhịp đỡ đòn, Parry và phá thế.',
-    dossierTip: 'Đỡ đúng lúc khi mắt lóe vàng để Parry. Khi boss giơ khiên, hãy dùng đòn tụ lực hoặc lướt ra sau lưng.',
+    dossierDesc: 'Hiệp sĩ cổ xưa mang đại kiếm nứt và khiên sắt. Biết đánh giả nhịp, nối đòn và chấn nứt mặt đất.',
+    dossierTip: 'Đỡ đúng lúc khi mắt lóe vàng để Parry. Đừng bấm sớm khi thấy vòng tím-vàng của Hư Kiếm!',
     moves: [
-      { id: 'horizontal_slash', name: 'Hoành Trảm', attackKind: 'swipe', minDist: 0, maxDist: 145, phases: [1, 2], windup: 0.5, active: 0.2, recover: 0.56, dmg: 16, postureDmg: 22, cooldown: 0.9, weight: 3 },
-      { id: 'heavy_cleave', name: 'Trọng Phá', attackKind: 'swipe', minDist: 0, maxDist: 160, phases: [1, 2], windup: 0.68, active: 0.24, recover: 0.72, dmg: 22, postureDmg: 32, cooldown: 2.4, weight: 2 },
-      { id: 'shield_stance', name: 'Thủ Khiên', attackKind: 'swipe', minDist: 40, maxDist: 320, phases: [1, 2], windup: 0.25, active: 1.4, recover: 0.35, dmg: 0, postureDmg: 0, cooldown: 6.5, weight: 1.4 },
-      { id: 'shield_charge', name: 'Khiên Xung', attackKind: 'charge', minDist: 110, maxDist: 700, phases: [1, 2], windup: 0.62, active: 1.4, recover: 0.72, dmg: 20, postureDmg: 28, cooldown: 3.8, weight: 2.2 },
-      { id: 'double_cross', name: 'Song Thập Kiếm', attackKind: 'swipe', minDist: 0, maxDist: 220, phases: [2], windup: 0.44, active: 0.22, recover: 0.62, dmg: 18, postureDmg: 24, cooldown: 3.2, weight: 2.8, comboHits: 2 },
+      { id: 'horizontal_slash', name: 'Hoành Trảm', attackKind: 'swipe', minDist: 0, maxDist: 145, phases: [1, 2], windup: 0.5, active: 0.2, recover: 0.56, dmg: 16, postureDmg: 22, cooldown: 0.9, weight: 3, windupPose: 'windup_low', attackPose: 'attack_slash', telegraph: 'arc', fxId: 'sword-slash', chainTo: 'pommel_feint', chainPhases: [2], chainChance: 0.65 },
+      { id: 'heavy_cleave', name: 'Trọng Phá', attackKind: 'swipe', minDist: 0, maxDist: 160, phases: [1, 2], windup: 0.68, active: 0.24, recover: 0.72, dmg: 22, postureDmg: 32, cooldown: 2.4, weight: 2, windupPose: 'windup_high', attackPose: 'attack_heavy', telegraph: 'overhead', fxId: 'heavy-cleave' },
+      { id: 'shield_stance', name: 'Thủ Khiên', attackKind: 'swipe', minDist: 40, maxDist: 320, phases: [1, 2], windup: 0.25, active: 1.4, recover: 0.35, dmg: 0, postureDmg: 0, rangedOnly: true, cooldown: 6.5, weight: 1.4, windupPose: 'windup_cast', attackPose: 'special', telegraph: 'guard' },
+      { id: 'shield_charge', name: 'Khiên Xung', attackKind: 'charge', minDist: 110, maxDist: 700, phases: [1, 2], windup: 0.62, active: 1.4, recover: 0.72, dmg: 20, postureDmg: 28, cooldown: 3.8, weight: 2.2, windupPose: 'windup_low', attackPose: 'attack_dash', telegraph: 'lane', fxId: 'thrust', chainTo: 'heavy_cleave', chainPhases: [1, 2], chainChance: 0.7 },
+      { id: 'double_cross', name: 'Song Thập Kiếm', attackKind: 'swipe', minDist: 0, maxDist: 220, phases: [2], windup: 0.44, active: 0.22, recover: 0.62, dmg: 18, postureDmg: 24, cooldown: 3.2, weight: 2.8, comboHits: 2, windupPose: 'windup_low', attackPose: 'attack_slash', telegraph: 'arc', fxId: 'double-slash' },
+      { id: 'pommel_feint', name: 'Hư Kiếm Phá Nhịp', attackKind: 'swipe', minDist: 0, maxDist: 200, phases: [1, 2], windup: 0.42, active: 0.22, recover: 0.62, dmg: 20, postureDmg: 28, cooldown: 4.5, weight: 2.0, windupPose: 'windup_high', attackPose: 'attack_heavy', telegraph: 'feint', fxId: 'heavy-cleave', feint: { fakeTime: 0.34, delayAfter: 0.42, stepX: 48 } },
+      { id: 'iron_fissure', name: 'Liệt Thiết Trận', attackKind: 'swipe', minDist: 40, maxDist: 700, phases: [1, 2], windup: 0.6, active: 0.28, recover: 0.72, dmg: 18, postureDmg: 20, rangedOnly: true, cooldown: 5.5, weight: 1.9, windupPose: 'windup_cast', attackPose: 'attack_cast', telegraph: 'pillars', fxId: 'ground-slam' },
     ],
   },
   sword_spirit: {
@@ -86,14 +108,15 @@ export const BOSSES: Record<BossId, BossConfig> = {
     scale: 2.05,
     phaseThresholds: [0.55],
     reflectDmg: 2.5,
-    dossierDesc: 'Kiếm linh cổ xưa dịch chuyển tức thời, tạo phân thân ảo ảnh (mờ nhạt hơn) và đánh giả đánh lạc hướng.',
-    dossierTip: 'Phân thân giả mờ hơn và tan biến khi đánh trúng. Quan sát nhịp thứ hai của đòn giả để Parry chuẩn.',
+    dossierDesc: 'Kiếm linh cổ xưa dịch chuyển tức thời, tạo phân thân ảo ảnh, gọi mưa kiếm và nối chiêu biến hóa.',
+    dossierTip: 'Phân thân giả mờ hơn và tan biến khi đánh trúng. Quan sát nhịp thứ hai của Hư Chiêu Đâm để Parry.',
     moves: [
-      { id: 'blink_slash', name: 'Thuấn Trảm', attackKind: 'swipe', minDist: 90, maxDist: 700, phases: [1, 2], windup: 0.56, active: 0.22, recover: 0.54, dmg: 18, postureDmg: 20, cooldown: 2.6, weight: 2.6 },
-      { id: 'phantom_clone', name: 'Ảo Ảnh Kiếm', attackKind: 'swipe', minDist: 0, maxDist: 700, phases: [1, 2], windup: 0.52, active: 0.2, recover: 0.62, dmg: 14, postureDmg: 16, cooldown: 6.2, weight: 1.7 },
-      { id: 'fan_waves', name: 'Tam Kiếm Khí', attackKind: 'swipe', minDist: 100, maxDist: 700, phases: [1, 2], windup: 0.62, active: 0.2, recover: 0.68, dmg: 15, postureDmg: 18, cooldown: 3.6, weight: 2.2 },
-      { id: 'feint_thrust', name: 'Hư Chiêu Đâm', attackKind: 'charge', minDist: 0, maxDist: 380, phases: [1, 2], windup: 0.78, active: 0.5, recover: 0.58, dmg: 20, postureDmg: 26, cooldown: 4.0, weight: 2.0 },
-      { id: 'spirit_flurry', name: 'Vô Ảnh Liên Kiếm', attackKind: 'swipe', minDist: 0, maxDist: 180, phases: [2], windup: 0.44, active: 0.2, recover: 0.64, dmg: 16, postureDmg: 18, cooldown: 3.5, weight: 2.8, comboHits: 3 },
+      { id: 'blink_slash', name: 'Thuấn Trảm', attackKind: 'swipe', minDist: 90, maxDist: 700, phases: [1, 2], windup: 0.56, active: 0.22, recover: 0.54, dmg: 18, postureDmg: 20, cooldown: 2.6, weight: 2.6, windupPose: 'windup_low', attackPose: 'attack_slash', telegraph: 'clone', fxId: 'sword-slash', chainTo: 'fan_waves', chainPhases: [1, 2], chainChance: 0.65 },
+      { id: 'phantom_clone', name: 'Ảo Ảnh Kiếm', attackKind: 'swipe', minDist: 0, maxDist: 700, phases: [1, 2], windup: 0.52, active: 0.2, recover: 0.62, dmg: 14, postureDmg: 16, rangedOnly: true, cooldown: 6.2, weight: 1.7, windupPose: 'windup_cast', attackPose: 'attack_cast', telegraph: 'clone', fxId: 'spin-slash' },
+      { id: 'fan_waves', name: 'Tam Kiếm Khí', attackKind: 'swipe', minDist: 100, maxDist: 700, phases: [1, 2], windup: 0.62, active: 0.2, recover: 0.68, dmg: 15, postureDmg: 18, rangedOnly: true, cooldown: 3.6, weight: 2.2, windupPose: 'windup_cast', attackPose: 'attack_cast', telegraph: 'radial', fxId: 'double-slash' },
+      { id: 'feint_thrust', name: 'Hư Chiêu Đâm', attackKind: 'charge', minDist: 0, maxDist: 380, phases: [1, 2], windup: 0.52, active: 0.5, recover: 0.58, dmg: 20, postureDmg: 26, cooldown: 4.0, weight: 2.0, windupPose: 'windup_low', attackPose: 'attack_dash', telegraph: 'feint', fxId: 'thrust', feint: { fakeTime: 0.34, delayAfter: 0.38, stepX: -60 }, chainTo: 'spirit_flurry', chainPhases: [2], chainChance: 0.75 },
+      { id: 'spirit_flurry', name: 'Vô Ảnh Liên Kiếm', attackKind: 'swipe', minDist: 0, maxDist: 180, phases: [2], windup: 0.44, active: 0.2, recover: 0.64, dmg: 16, postureDmg: 18, cooldown: 3.5, weight: 2.8, comboHits: 3, windupPose: 'windup_low', attackPose: 'attack_slash', telegraph: 'arc', fxId: 'dagger-flurry' },
+      { id: 'sword_rain', name: 'Vạn Kiếm Trận', attackKind: 'swipe', minDist: 0, maxDist: 700, phases: [1, 2], windup: 0.58, active: 0.24, recover: 0.68, dmg: 18, postureDmg: 18, rangedOnly: true, cooldown: 5.4, weight: 2.0, windupPose: 'windup_cast', attackPose: 'attack_cast', telegraph: 'pillars', fxId: 'spin-slash' },
     ],
   },
   red_executioner: {
@@ -110,14 +133,15 @@ export const BOSSES: Record<BossId, BossConfig> = {
     scale: 2.15,
     phaseThresholds: [0.55],
     reflectDmg: 2.8,
-    dossierDesc: 'Đao phủ khổng lồ sử dụng đại rìu lửa, vùng cháy mặt đất và các đòn tụ lực đỏ không thể đỡ.',
+    dossierDesc: 'Đao phủ khổng lồ sử dụng đại rìu lửa, vùng cháy kép, giả đòn quét và đòn tụ lực đỏ không thể đỡ.',
     dossierTip: 'Khi hiện dấu hiệu ✕ đỏ rực là đòn không thể đỡ — hãy lướt né (K / LƯỚT) hoặc nhảy tránh.',
     moves: [
-      { id: 'axe_combo', name: 'Liên Rìu Lửa', attackKind: 'swipe', minDist: 0, maxDist: 165, phases: [1, 2], windup: 0.48, active: 0.2, recover: 0.6, dmg: 20, postureDmg: 26, cooldown: 1.5, weight: 2.8, comboHits: 2 },
-      { id: 'flame_zone', name: 'Hỏa Ngục Địa', attackKind: 'slam', minDist: 0, maxDist: 700, phases: [1, 2], windup: 0.58, active: 0.48, recover: 0.72, dmg: 22, postureDmg: 24, cooldown: 5.8, weight: 1.9 },
-      { id: 'unblockable_cleave', name: 'Đoạn Hồn Phủ', attackKind: 'swipe', minDist: 0, maxDist: 195, phases: [1, 2], windup: 0.74, active: 0.24, recover: 0.85, dmg: 30, postureDmg: 40, unblockable: true, cooldown: 4.8, weight: 2.0 },
-      { id: 'fire_wave', name: 'Sóng Hỏa Diệm', attackKind: 'swipe', minDist: 100, maxDist: 700, phases: [1, 2], windup: 0.54, active: 0.2, recover: 0.62, dmg: 17, postureDmg: 18, cooldown: 3.0, weight: 2.2 },
-      { id: 'raging_rush', name: 'Cuồng Bạo Xung Kích', attackKind: 'charge', minDist: 80, maxDist: 700, phases: [2], windup: 0.52, active: 1.3, recover: 0.78, dmg: 26, postureDmg: 34, cooldown: 3.8, weight: 2.8 },
+      { id: 'axe_combo', name: 'Liên Rìu Lửa', attackKind: 'swipe', minDist: 0, maxDist: 165, phases: [1, 2], windup: 0.48, active: 0.2, recover: 0.6, dmg: 20, postureDmg: 26, cooldown: 1.5, weight: 2.8, comboHits: 2, windupPose: 'windup_low', attackPose: 'attack_slash', telegraph: 'arc', fxId: 'double-slash', chainTo: 'fire_wave', chainPhases: [2], chainChance: 0.75 },
+      { id: 'flame_zone', name: 'Hỏa Ngục Địa', attackKind: 'slam', minDist: 0, maxDist: 700, phases: [1, 2], windup: 0.58, active: 0.48, recover: 0.72, dmg: 22, postureDmg: 24, cooldown: 5.8, weight: 1.9, windupPose: 'windup_high', attackPose: 'attack_heavy', telegraph: 'ring', fxId: 'ground-slam' },
+      { id: 'unblockable_cleave', name: 'Đoạn Hồn Phủ', attackKind: 'swipe', minDist: 0, maxDist: 195, phases: [1, 2], windup: 0.74, active: 0.24, recover: 0.85, dmg: 30, postureDmg: 40, unblockable: true, cooldown: 4.8, weight: 2.0, windupPose: 'windup_high', attackPose: 'attack_heavy', telegraph: 'overhead', fxId: 'heavy-cleave' },
+      { id: 'fire_wave', name: 'Sóng Hỏa Diệm', attackKind: 'swipe', minDist: 100, maxDist: 700, phases: [1, 2], windup: 0.54, active: 0.2, recover: 0.62, dmg: 17, postureDmg: 18, rangedOnly: true, cooldown: 3.0, weight: 2.2, windupPose: 'windup_cast', attackPose: 'attack_cast', telegraph: 'radial', fxId: 'spin-slash' },
+      { id: 'raging_rush', name: 'Cuồng Bạo Xung Kích', attackKind: 'charge', minDist: 80, maxDist: 700, phases: [2], windup: 0.52, active: 1.3, recover: 0.78, dmg: 26, postureDmg: 34, cooldown: 3.8, weight: 2.8, windupPose: 'windup_low', attackPose: 'attack_dash', telegraph: 'lane', fxId: 'thrust', chainTo: 'unblockable_cleave', chainPhases: [2], chainChance: 0.7 },
+      { id: 'ember_feint', name: 'Hư Phủ Hỏa Quét', attackKind: 'swipe', minDist: 0, maxDist: 205, phases: [1, 2], windup: 0.4, active: 0.22, recover: 0.62, dmg: 22, postureDmg: 28, cooldown: 4.4, weight: 2.0, windupPose: 'windup_low', attackPose: 'attack_slash', telegraph: 'feint', fxId: 'heavy-cleave', feint: { fakeTime: 0.36, delayAfter: 0.38, stepX: 54 } },
     ],
   },
   lava_colossus: {
@@ -134,14 +158,15 @@ export const BOSSES: Record<BossId, BossConfig> = {
     scale: 2.22,
     phaseThresholds: [0.55],
     reflectDmg: 3.0,
-    dossierDesc: 'Khổng lồ đá dung nham có lớp giáp đá dày. Phá vỡ giáp hoặc đánh vào lõi sau đòn đập đất để gây sát thương chuẩn.',
+    dossierDesc: 'Khổng lồ đá dung nham có lớp giáp đá dày. Biết nối trọng chấn với cột lửa và giả đập đất lừa né.',
     dossierTip: 'Dùng Đại Đao, đòn tụ lực hoặc Kỹ 1 để bào nhanh lớp giáp. Né cột lửa và vũng dung nham dưới chân.',
     moves: [
-      { id: 'colossus_slam', name: 'Trọng Chấn', attackKind: 'slam', minDist: 0, maxDist: 380, phases: [1, 2], windup: 0.64, active: 0.56, recover: 0.86, dmg: 26, postureDmg: 36, cooldown: 2.4, weight: 2.8 },
-      { id: 'magma_pillars', name: 'Cột Lửa Nổ', attackKind: 'swipe', minDist: 60, maxDist: 700, phases: [1, 2], windup: 0.62, active: 0.28, recover: 0.78, dmg: 20, postureDmg: 22, unblockable: true, cooldown: 4.8, weight: 2.2 },
-      { id: 'lava_pool', name: 'Biển Dung Nham', attackKind: 'slam', minDist: 0, maxDist: 700, phases: [1, 2], windup: 0.66, active: 0.48, recover: 0.9, dmg: 18, postureDmg: 18, cooldown: 6.2, weight: 1.8 },
-      { id: 'unblockable_crush', name: 'Thiên Nham Áp Đỉnh', attackKind: 'slam', minDist: 0, maxDist: 520, phases: [1, 2], windup: 0.84, active: 0.6, recover: 1.25, dmg: 32, postureDmg: 48, unblockable: true, cooldown: 5.5, weight: 2.0 },
-      { id: 'molten_barrage', name: 'Mưa Hỏa Thạch', attackKind: 'swipe', minDist: 80, maxDist: 700, phases: [2], windup: 0.56, active: 0.25, recover: 0.75, dmg: 19, postureDmg: 20, cooldown: 3.6, weight: 2.6 },
+      { id: 'colossus_slam', name: 'Trọng Chấn', attackKind: 'slam', minDist: 0, maxDist: 380, phases: [1, 2], windup: 0.64, active: 0.56, recover: 0.86, dmg: 26, postureDmg: 36, cooldown: 2.4, weight: 2.8, windupPose: 'windup_high', attackPose: 'attack_heavy', telegraph: 'ring', fxId: 'ground-slam', chainTo: 'magma_pillars', chainPhases: [2], chainChance: 0.7 },
+      { id: 'magma_pillars', name: 'Cột Lửa Nổ', attackKind: 'swipe', minDist: 60, maxDist: 700, phases: [1, 2], windup: 0.62, active: 0.28, recover: 0.78, dmg: 20, postureDmg: 22, unblockable: true, rangedOnly: true, cooldown: 4.8, weight: 2.2, windupPose: 'windup_cast', attackPose: 'attack_cast', telegraph: 'pillars', fxId: 'ground-slam' },
+      { id: 'lava_pool', name: 'Biển Dung Nham', attackKind: 'slam', minDist: 0, maxDist: 700, phases: [1, 2], windup: 0.66, active: 0.48, recover: 0.9, dmg: 18, postureDmg: 18, cooldown: 6.2, weight: 1.8, windupPose: 'windup_cast', attackPose: 'attack_heavy', telegraph: 'ring', fxId: 'ground-slam' },
+      { id: 'unblockable_crush', name: 'Thiên Nham Áp Đỉnh', attackKind: 'slam', minDist: 0, maxDist: 520, phases: [1, 2], windup: 0.84, active: 0.6, recover: 1.25, dmg: 32, postureDmg: 48, unblockable: true, cooldown: 5.5, weight: 2.0, windupPose: 'windup_high', attackPose: 'attack_heavy', telegraph: 'overhead', fxId: 'ground-slam' },
+      { id: 'molten_barrage', name: 'Mưa Hỏa Thạch', attackKind: 'swipe', minDist: 80, maxDist: 700, phases: [2], windup: 0.56, active: 0.25, recover: 0.75, dmg: 19, postureDmg: 20, rangedOnly: true, cooldown: 3.6, weight: 2.6, windupPose: 'windup_cast', attackPose: 'attack_cast', telegraph: 'radial', fxId: 'spin-slash' },
+      { id: 'tremor_feint', name: 'Giả Chấn Nham Thạch', attackKind: 'swipe', minDist: 0, maxDist: 230, phases: [1, 2], windup: 0.44, active: 0.24, recover: 0.76, dmg: 24, postureDmg: 34, cooldown: 4.8, weight: 2.0, windupPose: 'windup_high', attackPose: 'attack_heavy', telegraph: 'feint', fxId: 'heavy-cleave', feint: { fakeTime: 0.38, delayAfter: 0.44, stepX: 36 }, chainTo: 'lava_pool', chainPhases: [2], chainChance: 0.6 },
     ],
   },
   shadow_king: {
@@ -158,14 +183,16 @@ export const BOSSES: Record<BossId, BossConfig> = {
     scale: 2.18,
     phaseThresholds: [0.55],
     reflectDmg: 3.2,
-    dossierDesc: 'Bậc thầy tốc độ với phân thân đồng bộ và thế Phản Kích rõ ràng nếu người chơi lạm dụng spam đòn.',
+    dossierDesc: 'Bậc thầy tốc độ với phân thân đồng bộ, Ám Lao Trận khóa hai biên sân và thế Phản Kích trừng phạt spam đòn.',
     dossierTip: 'Khi Ảnh Vương thủ thế tím, dừng chém thường — hãy dùng tụ lực phá thế hoặc né đòn phản công rồi Parry lại.',
     moves: [
-      { id: 'shadow_ambush', name: 'Ám Tập', attackKind: 'swipe', minDist: 90, maxDist: 700, phases: [1, 2], windup: 0.54, active: 0.2, recover: 0.52, dmg: 22, postureDmg: 24, cooldown: 2.8, weight: 2.6 },
-      { id: 'twin_mirage', name: 'Song Ảnh Đồng Kích', attackKind: 'swipe', minDist: 0, maxDist: 700, phases: [1, 2], windup: 0.54, active: 0.22, recover: 0.62, dmg: 18, postureDmg: 20, cooldown: 5.8, weight: 2.0 },
-      { id: 'counter_stance', name: 'Hư Không Phản Thế', attackKind: 'swipe', minDist: 0, maxDist: 220, phases: [1, 2], windup: 0.22, active: 0.9, recover: 0.5, dmg: 24, postureDmg: 28, cooldown: 5.2, weight: 1.5 },
-      { id: 'tempo_step', name: 'Ảnh Bộ Phi Tiêu', attackKind: 'charge', minDist: 0, maxDist: 380, phases: [1, 2], windup: 0.46, active: 0.55, recover: 0.56, dmg: 18, postureDmg: 20, cooldown: 3.4, weight: 2.3 },
-      { id: 'unblockable_eclipse', name: 'Nguyệt Thực Đoạt Ảnh', attackKind: 'swipe', minDist: 0, maxDist: 230, phases: [2], windup: 0.68, active: 0.24, recover: 0.78, dmg: 34, postureDmg: 42, unblockable: true, cooldown: 4.8, weight: 2.5 },
+      { id: 'shadow_ambush', name: 'Ám Tập', attackKind: 'swipe', minDist: 90, maxDist: 700, phases: [1, 2], windup: 0.54, active: 0.2, recover: 0.52, dmg: 22, postureDmg: 24, cooldown: 2.8, weight: 2.6, windupPose: 'windup_low', attackPose: 'attack_slash', telegraph: 'clone', fxId: 'dagger-flurry' },
+      { id: 'twin_mirage', name: 'Song Ảnh Đồng Kích', attackKind: 'swipe', minDist: 0, maxDist: 700, phases: [1, 2], windup: 0.54, active: 0.22, recover: 0.62, dmg: 18, postureDmg: 20, rangedOnly: true, cooldown: 5.8, weight: 2.0, windupPose: 'windup_cast', attackPose: 'attack_cast', telegraph: 'clone', fxId: 'spin-slash' },
+      { id: 'counter_stance', name: 'Hư Không Phản Thế', attackKind: 'swipe', minDist: 0, maxDist: 220, phases: [1, 2], windup: 0.22, active: 0.9, recover: 0.5, dmg: 24, postureDmg: 28, rangedOnly: true, cooldown: 5.2, weight: 1.5, windupPose: 'windup_cast', attackPose: 'special', telegraph: 'guard' },
+      { id: 'tempo_step', name: 'Ảnh Bộ Phi Tiêu', attackKind: 'charge', minDist: 0, maxDist: 380, phases: [1, 2], windup: 0.46, active: 0.55, recover: 0.56, dmg: 18, postureDmg: 20, cooldown: 3.4, weight: 2.3, windupPose: 'windup_low', attackPose: 'attack_dash', telegraph: 'lane', fxId: 'thrust', chainTo: 'shadow_ambush', chainPhases: [1, 2], chainChance: 0.72 },
+      { id: 'unblockable_eclipse', name: 'Nguyệt Thực Đoạt Ảnh', attackKind: 'swipe', minDist: 0, maxDist: 230, phases: [2], windup: 0.68, active: 0.24, recover: 0.78, dmg: 34, postureDmg: 42, unblockable: true, cooldown: 4.8, weight: 2.5, windupPose: 'windup_high', attackPose: 'attack_heavy', telegraph: 'overhead', fxId: 'heavy-cleave' },
+      { id: 'shadow_feint', name: 'Đoạn Ảnh Hư Bộ', attackKind: 'charge', minDist: 0, maxDist: 380, phases: [1, 2], windup: 0.36, active: 0.46, recover: 0.56, dmg: 22, postureDmg: 24, cooldown: 4.2, weight: 2.2, windupPose: 'windup_low', attackPose: 'attack_dash', telegraph: 'feint', fxId: 'thrust', feint: { fakeTime: 0.3, delayAfter: 0.36, stepX: -72 }, chainTo: 'unblockable_eclipse', chainPhases: [2], chainChance: 0.65 },
+      { id: 'shadow_cage', name: 'Ám Lao Trận', attackKind: 'swipe', minDist: 0, maxDist: 700, phases: [1, 2], windup: 0.52, active: 0.22, recover: 0.6, dmg: 16, postureDmg: 16, rangedOnly: true, cooldown: 5.8, weight: 1.9, windupPose: 'windup_cast', attackPose: 'attack_cast', telegraph: 'pillars', fxId: 'spin-slash' },
     ],
   },
   dark_lord: {
@@ -186,20 +213,20 @@ export const BOSSES: Record<BossId, BossConfig> = {
     dossierTip: 'Mỗi lần đổi giai đoạn boss sẽ bùng nổ năng lượng. Giữ bình tĩnh phân biệt đòn Parry được và đòn ✕ đỏ.',
     moves: [
       // Phase 1: Duel
-      { id: 'reaper_combo', name: 'Liềm Hắc Ám', attackKind: 'swipe', minDist: 0, maxDist: 185, phases: [1, 2, 3], windup: 0.46, active: 0.2, recover: 0.54, dmg: 22, postureDmg: 26, cooldown: 1.4, weight: 3.0, comboHits: 2 },
-      { id: 'dark_thrust', name: 'Ám Xuyên', attackKind: 'charge', minDist: 100, maxDist: 700, phases: [1, 2, 3], windup: 0.52, active: 1.25, recover: 0.66, dmg: 26, postureDmg: 32, cooldown: 3.4, weight: 2.3 },
-      { id: 'crescent_wave', name: 'Trăng Đen Sóng', attackKind: 'swipe', minDist: 90, maxDist: 700, phases: [1, 2, 3], windup: 0.5, active: 0.2, recover: 0.58, dmg: 19, postureDmg: 20, cooldown: 2.8, weight: 2.2 },
-      { id: 'reposition_slash', name: 'Hoán Ảnh Trảm', attackKind: 'swipe', minDist: 0, maxDist: 280, phases: [1, 2], windup: 0.48, active: 0.2, recover: 0.55, dmg: 20, postureDmg: 22, cooldown: 3.8, weight: 1.8 },
+      { id: 'reaper_combo', name: 'Liềm Hắc Ám', attackKind: 'swipe', minDist: 0, maxDist: 185, phases: [1, 2, 3], windup: 0.46, active: 0.2, recover: 0.54, dmg: 22, postureDmg: 26, cooldown: 1.4, weight: 3.0, comboHits: 2, windupPose: 'windup_low', attackPose: 'attack_slash', telegraph: 'arc', fxId: 'double-slash', chainTo: 'crescent_wave', chainPhases: [2, 3], chainChance: 0.7 },
+      { id: 'dark_thrust', name: 'Ám Xuyên', attackKind: 'charge', minDist: 100, maxDist: 700, phases: [1, 2, 3], windup: 0.52, active: 1.25, recover: 0.66, dmg: 26, postureDmg: 32, cooldown: 3.4, weight: 2.3, windupPose: 'windup_low', attackPose: 'attack_dash', telegraph: 'lane', fxId: 'thrust', chainTo: 'reaper_combo', chainPhases: [1, 2, 3], chainChance: 0.6 },
+      { id: 'crescent_wave', name: 'Trăng Đen Sóng', attackKind: 'swipe', minDist: 90, maxDist: 700, phases: [1, 2, 3], windup: 0.5, active: 0.2, recover: 0.58, dmg: 19, postureDmg: 20, rangedOnly: true, cooldown: 2.8, weight: 2.2, windupPose: 'windup_cast', attackPose: 'attack_cast', telegraph: 'radial', fxId: 'sword-slash' },
+      { id: 'reposition_slash', name: 'Hoán Ảnh Trảm', attackKind: 'swipe', minDist: 0, maxDist: 280, phases: [1, 2], windup: 0.48, active: 0.2, recover: 0.55, dmg: 20, postureDmg: 22, cooldown: 3.8, weight: 1.8, windupPose: 'windup_low', attackPose: 'attack_slash', telegraph: 'clone', fxId: 'sword-slash', chainTo: 'void_pillars', chainPhases: [2], chainChance: 0.65 },
       // Phase 2: Dark Dominion
-      { id: 'summon_wisp', name: 'Triệu Hồi Ma Linh', attackKind: 'swipe', minDist: 0, maxDist: 700, phases: [2, 3], windup: 0.56, active: 0.22, recover: 0.68, dmg: 16, postureDmg: 16, cooldown: 8.0, weight: 1.7 },
-      { id: 'void_pillars', name: 'Hư Không Quang Trụ', attackKind: 'swipe', minDist: 0, maxDist: 700, phases: [2, 3], windup: 0.6, active: 0.26, recover: 0.72, dmg: 24, postureDmg: 24, unblockable: true, cooldown: 5.0, weight: 2.2 },
-      { id: 'aerial_dive', name: 'Thiên Ám Giáng', attackKind: 'slam', minDist: 0, maxDist: 560, phases: [2, 3], windup: 0.56, active: 0.62, recover: 0.74, dmg: 28, postureDmg: 38, cooldown: 3.6, weight: 2.4 },
-      { id: 'unblockable_rend', name: 'Xé Không Gian', attackKind: 'swipe', minDist: 0, maxDist: 230, phases: [2], windup: 0.7, active: 0.24, recover: 0.8, dmg: 34, postureDmg: 42, unblockable: true, cooldown: 4.8, weight: 2.1 },
+      { id: 'summon_wisp', name: 'Triệu Hồi Ma Linh', attackKind: 'swipe', minDist: 0, maxDist: 700, phases: [2, 3], windup: 0.56, active: 0.22, recover: 0.68, dmg: 16, postureDmg: 16, rangedOnly: true, cooldown: 8.0, weight: 1.7, windupPose: 'windup_cast', attackPose: 'attack_cast', telegraph: 'clone', fxId: 'spin-slash' },
+      { id: 'void_pillars', name: 'Hư Không Quang Trụ', attackKind: 'swipe', minDist: 0, maxDist: 700, phases: [2, 3], windup: 0.6, active: 0.26, recover: 0.72, dmg: 24, postureDmg: 24, unblockable: true, rangedOnly: true, cooldown: 5.0, weight: 2.2, windupPose: 'windup_cast', attackPose: 'attack_cast', telegraph: 'pillars', fxId: 'ground-slam' },
+      { id: 'aerial_dive', name: 'Thiên Ám Giáng', attackKind: 'slam', minDist: 0, maxDist: 560, phases: [2, 3], windup: 0.56, active: 0.62, recover: 0.74, dmg: 28, postureDmg: 38, cooldown: 3.6, weight: 2.4, windupPose: 'windup_high', attackPose: 'attack_heavy', telegraph: 'ring', fxId: 'ground-slam' },
+      { id: 'unblockable_rend', name: 'Xé Không Gian', attackKind: 'swipe', minDist: 0, maxDist: 230, phases: [2], windup: 0.7, active: 0.24, recover: 0.8, dmg: 34, postureDmg: 42, unblockable: true, cooldown: 4.8, weight: 2.1, windupPose: 'windup_high', attackPose: 'attack_heavy', telegraph: 'overhead', fxId: 'heavy-cleave' },
       // Phase 3: Blood Moon Cataclysm
-      { id: 'cataclysm_combo', name: 'Tam Tuyệt Diệt Thế', attackKind: 'swipe', minDist: 0, maxDist: 240, phases: [3], windup: 0.42, active: 0.2, recover: 0.66, dmg: 26, postureDmg: 28, cooldown: 3.0, weight: 3.2, comboHits: 3 },
-      { id: 'blood_waves', name: 'Huyết Nguyệt Liên Ba', attackKind: 'swipe', minDist: 60, maxDist: 700, phases: [3], windup: 0.52, active: 0.22, recover: 0.64, dmg: 22, postureDmg: 24, cooldown: 3.5, weight: 2.6 },
-      { id: 'unblockable_cataclysm', name: 'Huyết Thực Thiên Tru', attackKind: 'slam', minDist: 0, maxDist: 700, phases: [3], windup: 0.76, active: 0.66, recover: 0.96, dmg: 38, postureDmg: 50, unblockable: true, cooldown: 5.8, weight: 2.5 },
-      { id: 'eclipse_feint', name: 'Hắc Nguyệt Hư Ảnh', attackKind: 'charge', minDist: 0, maxDist: 700, phases: [3], windup: 0.64, active: 0.8, recover: 0.66, dmg: 28, postureDmg: 30, cooldown: 4.2, weight: 2.2 },
+      { id: 'cataclysm_combo', name: 'Tam Tuyệt Diệt Thế', attackKind: 'swipe', minDist: 0, maxDist: 240, phases: [3], windup: 0.42, active: 0.2, recover: 0.66, dmg: 26, postureDmg: 28, cooldown: 3.0, weight: 3.2, comboHits: 3, windupPose: 'windup_low', attackPose: 'attack_slash', telegraph: 'arc', fxId: 'dagger-flurry' },
+      { id: 'blood_waves', name: 'Huyết Nguyệt Liên Ba', attackKind: 'swipe', minDist: 60, maxDist: 700, phases: [3], windup: 0.52, active: 0.22, recover: 0.64, dmg: 22, postureDmg: 24, rangedOnly: true, cooldown: 3.5, weight: 2.6, windupPose: 'windup_cast', attackPose: 'attack_cast', telegraph: 'radial', fxId: 'spin-slash' },
+      { id: 'unblockable_cataclysm', name: 'Huyết Thực Thiên Tru', attackKind: 'slam', minDist: 0, maxDist: 700, phases: [3], windup: 0.76, active: 0.66, recover: 0.96, dmg: 38, postureDmg: 50, unblockable: true, cooldown: 5.8, weight: 2.5, windupPose: 'windup_high', attackPose: 'attack_heavy', telegraph: 'ring', fxId: 'ground-slam' },
+      { id: 'eclipse_feint', name: 'Hắc Nguyệt Hư Ảnh', attackKind: 'charge', minDist: 0, maxDist: 700, phases: [3], windup: 0.64, active: 0.8, recover: 0.66, dmg: 28, postureDmg: 30, cooldown: 4.2, weight: 2.2, windupPose: 'windup_low', attackPose: 'attack_dash', telegraph: 'feint', fxId: 'thrust', feint: { fakeTime: 0.32, delayAfter: 0.36, stepX: -64 }, chainTo: 'cataclysm_combo', chainPhases: [3], chainChance: 0.75 },
     ],
   },
 };
@@ -215,6 +242,22 @@ export const BOSS_LIST: BossConfig[] = [
 
 export function getBossConfig(id: BossId): BossConfig {
   return BOSSES[id] ?? BOSSES.rust_knight;
+}
+
+export function getBossMaxHp(id: BossId, ngPlus = false): number {
+  return Math.round(getBossConfig(id).hp * BOSS_HP_MULT * (ngPlus ? 1.28 : 1.0));
+}
+
+/** Máu boss càng thấp nghỉ càng ít: 1.0 ở 100% HP giảm dần về 0.45 ở 0% HP (NG+ giảm thêm 10%). */
+export function computeBossRestScale(hp: number, maxHp: number, ngPlus = false): number {
+  const ratio = maxHp > 0 ? Math.max(0, Math.min(1, hp / maxHp)) : 0;
+  const scale = 0.45 + 0.55 * ratio;
+  return ngPlus ? scale * 0.9 : scale;
+}
+
+export function getBossMove(id: BossId, moveId: string): BossMoveDef {
+  const cfg = getBossConfig(id);
+  return cfg.moves.find((m) => m.id === moveId) ?? cfg.moves[0];
 }
 
 export interface BossAIContext {
@@ -237,6 +280,67 @@ export interface BossAIContext {
 const clampArena = (x: number, pad: number, arenaW: number) =>
   Math.max(pad, Math.min(arenaW - pad, x));
 
+function enterMove(
+  ctx: BossAIContext,
+  move: BossMoveDef,
+  speedFactor: number,
+  edge: number,
+  isChain: boolean
+) {
+  const { b, playerX, arenaW, stageIndex, ev } = ctx;
+  const hpRatio = b.maxHp > 0 ? Math.max(0, Math.min(1, b.hp / b.maxHp)) : 0;
+  b.moveId = move.id;
+  b.lastMoveId = move.id;
+  b.attack = move.attackKind;
+  b.unblockable = Boolean(move.unblockable);
+  if (!isChain) {
+    b.chainDepth = 0;
+    b.moveCds[move.id] = (move.cooldown * (0.65 + 0.35 * hpRatio)) / (b.ngPlus ? 1.12 : 1);
+  }
+  b.feintDone = false;
+  b.toX = clampArena(playerX, edge, arenaW);
+  b.fromX = b.x;
+  b.glareEmitted = false;
+  b.attackHitDone = false;
+  b.comboLeft = (move.comboHits ?? 1) - 1;
+  if (move.id === 'axe_combo' && b.phaseIdx >= 2) b.comboLeft = b.ngPlus ? 3 : 2;
+  if (move.id === 'double_cross' && b.ngPlus) b.comboLeft = 2;
+
+  if (move.feint) {
+    b.phase = 'feint';
+    b.t = Math.max(0.2, move.feint.fakeTime / speedFactor);
+    b.windupMax = b.t;
+    ev.push({
+      type: 'bossFeint',
+      x: b.x,
+      y: b.y - b.h * 0.65,
+      dir: b.dir,
+      bossId: b.id,
+      moveId: move.id,
+      telegraph: 'feint',
+      stageIndex,
+    });
+    return;
+  }
+
+  b.phase = 'windup';
+  b.t = Math.max(0.3, (isChain ? move.windup * 0.82 : move.windup) / speedFactor);
+  b.windupMax = b.t;
+
+  if (b.unblockable) {
+    ev.push({
+      type: 'unblockableWarn',
+      x: b.x,
+      y: b.y - b.h - 14,
+      dir: b.dir,
+      bossId: b.id,
+      moveId: move.id,
+      telegraph: move.telegraph,
+      stageIndex,
+    });
+  }
+}
+
 export function stepBossAI(ctx: BossAIContext, dt: number) {
   const { b, playerX, floor, arenaW, rng, stageIndex, ev } = ctx;
   const cfg = getBossConfig(b.id);
@@ -255,7 +359,8 @@ export function stepBossAI(ctx: BossAIContext, dt: number) {
   }
 
   // Phase transitions (intentional, dramatic, never skipped silently)
-  const hpRatio = b.maxHp > 0 ? b.hp / b.maxHp : 0;
+  const hpRatio = b.maxHp > 0 ? Math.max(0, Math.min(1, b.hp / b.maxHp)) : 0;
+  const restScale = computeBossRestScale(b.hp, b.maxHp, b.ngPlus);
   let targetPhase: 1 | 2 | 3 = 1;
   for (let i = 0; i < cfg.phaseThresholds.length; i++) {
     if (hpRatio <= cfg.phaseThresholds[i]) targetPhase = (i + 2) as 2 | 3;
@@ -333,22 +438,26 @@ export function stepBossAI(ctx: BossAIContext, dt: number) {
         }
       }
 
-      b.moveId = chosen.id;
-      b.lastMoveId = chosen.id;
-      b.attack = chosen.attackKind;
-      b.unblockable = Boolean(chosen.unblockable);
-      b.moveCds[chosen.id] = chosen.cooldown / (b.ngPlus ? 1.12 : 1);
-      b.phase = 'windup';
-      b.t = chosen.windup / speedFactor;
-      b.windupMax = b.t;
+      enterMove(ctx, chosen, speedFactor, edge, false);
+    }
+    return;
+  }
+
+  const move = getBossMove(b.id, b.moveId);
+
+  if (b.phase === 'feint') {
+    if (b.t <= 0) {
+      if (move.feint?.stepX) {
+        b.x = clampArena(b.x + b.dir * move.feint.stepX, edge, arenaW);
+      }
+      b.dir = playerX >= b.x ? 1 : -1;
       b.toX = clampArena(playerX, edge, arenaW);
       b.fromX = b.x;
+      b.feintDone = true;
+      b.phase = 'windup';
+      b.t = Math.max(0.28, (move.feint?.delayAfter ?? move.windup) / speedFactor);
+      b.windupMax = b.t;
       b.glareEmitted = false;
-      b.attackHitDone = false;
-      b.comboLeft = (chosen.comboHits ?? 1) - 1;
-      if (chosen.id === 'axe_combo' && b.phaseIdx >= 2) b.comboLeft = b.ngPlus ? 3 : 2;
-      if (chosen.id === 'double_cross' && b.ngPlus) b.comboLeft = 2;
-
       if (b.unblockable) {
         ev.push({
           type: 'unblockableWarn',
@@ -356,14 +465,14 @@ export function stepBossAI(ctx: BossAIContext, dt: number) {
           y: b.y - b.h - 14,
           dir: b.dir,
           bossId: b.id,
+          moveId: move.id,
+          telegraph: move.telegraph,
           stageIndex,
         });
       }
     }
     return;
   }
-
-  const move = cfg.moves.find((m) => m.id === b.moveId) ?? cfg.moves[0];
 
   if (b.phase === 'windup') {
     // Emit crisp telegraph glint before active frames
@@ -378,6 +487,8 @@ export function stepBossAI(ctx: BossAIContext, dt: number) {
         unblockable: b.unblockable,
         stageIndex,
         bossId: b.id,
+        moveId: move.id,
+        telegraph: move.telegraph,
       });
     }
     if (b.t <= 0) {
@@ -385,8 +496,18 @@ export function stepBossAI(ctx: BossAIContext, dt: number) {
       b.fromX = b.x;
       b.attackHitDone = false;
       b.t = move.active;
+      ev.push({
+        type: 'bossAttack',
+        x: b.x,
+        y: b.y - b.h * 0.5,
+        dir: b.dir,
+        bossId: b.id,
+        moveId: move.id,
+        telegraph: move.telegraph,
+        stageIndex,
+      });
 
-      // Move-specific start effects!
+      // Move-specific start effects
       switch (b.moveId) {
         case 'shield_stance':
           b.shieldStanceT = move.active;
@@ -394,6 +515,64 @@ export function stepBossAI(ctx: BossAIContext, dt: number) {
         case 'counter_stance':
           b.counterStanceT = move.active;
           break;
+        case 'iron_fissure': {
+          const offsets = b.phaseIdx >= 2 ? [-95, 0, 95] : [-80, 80];
+          for (const off of offsets) {
+            ctx.spawnHazard({
+              kind: 'pillar',
+              owner: 'boss',
+              x: clampArena(playerX + off, 52, arenaW - 52),
+              y: floor,
+              w: 44,
+              h: 96,
+              life: 0.95,
+              maxLife: 0.95,
+              delay: 0.55 + Math.abs(off) * 0.001,
+              dmg: move.dmg,
+              tickCd: 0,
+              unblockable: false,
+            });
+          }
+          break;
+        }
+        case 'sword_rain': {
+          for (let i = -1; i <= 1; i++) {
+            ctx.spawnHazard({
+              kind: 'pillar',
+              owner: 'boss',
+              x: clampArena(playerX + i * 96, 48, arenaW - 48),
+              y: floor,
+              w: 38,
+              h: 132,
+              life: 0.95,
+              maxLife: 0.95,
+              delay: 0.52 + (i + 1) * 0.1,
+              dmg: move.dmg,
+              tickCd: 0,
+              unblockable: false,
+            });
+          }
+          break;
+        }
+        case 'shadow_cage': {
+          for (const sx of [Math.max(76, playerX - 160), Math.min(arenaW - 76, playerX + 160)]) {
+            ctx.spawnHazard({
+              kind: 'curse',
+              owner: 'boss',
+              x: sx,
+              y: floor,
+              w: 112,
+              h: 36,
+              life: 4.0,
+              maxLife: 4.0,
+              delay: 0.5,
+              dmg: move.dmg,
+              tickCd: 0,
+              unblockable: false,
+            });
+          }
+          break;
+        }
         case 'blink_slash':
         case 'shadow_ambush': {
           const dest = clampArena(playerX + (playerX > arenaW / 2 ? -96 : 96), edge, arenaW);
@@ -473,6 +652,10 @@ export function stepBossAI(ctx: BossAIContext, dt: number) {
           break;
         case 'flame_zone':
           ctx.spawnHazard({ kind: 'fire', owner: 'boss', x: clampArena(playerX, 70, arenaW - 70), y: floor, w: 120, h: 28, life: 4.5, maxLife: 4.5, delay: 0.45, dmg: 10, tickCd: 0, unblockable: false });
+          if (b.phaseIdx >= 2) {
+            const secondX = clampArena(playerX > arenaW / 2 ? playerX - 180 : playerX + 180, 70, arenaW - 70);
+            ctx.spawnHazard({ kind: 'fire', owner: 'boss', x: secondX, y: floor, w: 104, h: 28, life: 4.0, maxLife: 4.0, delay: 0.6, dmg: 10, tickCd: 0, unblockable: false });
+          }
           break;
         case 'lava_pool':
           ctx.spawnHazard({ kind: 'lava', owner: 'boss', x: clampArena(playerX, 80, arenaW - 80), y: floor, w: 150, h: 24, life: 5.0, maxLife: 5.0, delay: 0.5, dmg: 12, tickCd: 0, unblockable: true });
@@ -566,6 +749,22 @@ export function stepBossAI(ctx: BossAIContext, dt: number) {
         if (b.moveId === 'unblockable_crush') {
           b.armorExposedT = 2.6;
         }
+        if (b.moveId === 'unblockable_cataclysm') {
+          ctx.spawnHazard({
+            kind: 'curse',
+            owner: 'boss',
+            x: b.x,
+            y: floor,
+            w: 170,
+            h: 30,
+            life: 2.8,
+            maxLife: 2.8,
+            delay: 0.35,
+            dmg: 14,
+            tickCd: 0,
+            unblockable: true,
+          });
+        }
         ev.push({ type: 'slam', x: b.x, y: floor, stageIndex, bossId: b.id });
         done = true;
       }
@@ -589,8 +788,25 @@ export function stepBossAI(ctx: BossAIContext, dt: number) {
         b.glareEmitted = false;
         b.attackHitDone = false;
       } else {
+        // Chain attack into follow-up move directly without recovery gap
+        if (
+          move.chainTo &&
+          b.chainDepth < 2 &&
+          (!move.chainPhases || move.chainPhases.indexOf(b.phaseIdx) !== -1)
+        ) {
+          const chance = Math.min(1, (move.chainChance ?? 0.65) + (1 - hpRatio) * 0.25 + (b.ngPlus ? 0.15 : 0));
+          if (rng() < chance) {
+            const nextMove = cfg.moves.find((m) => m.id === move.chainTo);
+            if (nextMove) {
+              b.chainDepth += 1;
+              b.dir = playerX >= b.x ? 1 : -1;
+              enterMove(ctx, nextMove, speedFactor, edge, true);
+              return;
+            }
+          }
+        }
         b.phase = 'recover';
-        b.t = move.recover / speedFactor;
+        b.t = Math.max(0.28, (move.recover * restScale) / speedFactor);
         b.unblockable = false;
       }
     }
@@ -605,7 +821,7 @@ export function stepBossAI(ctx: BossAIContext, dt: number) {
     if (b.t <= 0) {
       b.canExecute = false;
       b.phase = 'idle';
-      b.t = 0.42 / speedFactor;
+      b.t = Math.max(0.18, (0.42 * restScale) / speedFactor);
     }
     return;
   }
@@ -613,6 +829,7 @@ export function stepBossAI(ctx: BossAIContext, dt: number) {
   // recover
   if (b.t <= 0) {
     b.phase = 'idle';
-    b.t = (b.id === 'shadow_king' ? 0.36 : 0.48) / speedFactor;
+    const baseIdle = b.id === 'shadow_king' ? 0.36 : 0.48;
+    b.t = Math.max(0.18, (baseIdle * restScale) / speedFactor);
   }
 }

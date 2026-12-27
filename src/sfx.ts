@@ -424,4 +424,25 @@ export class Sfx {
       this.tone('triangle', f, f * 1.01, 0.24, 0.12, idx * 0.055);
     });
   }
+
+  feint() {
+    this.noise(0.08, 2800, 900, 0.12, 2.2);
+    this.tone('triangle', 920, 520, 0.11, 0.09);
+  }
+
+  reinforcementWarn() {
+    this.tone('triangle', 320, 480, 0.18, 0.11);
+    this.tone('triangle', 480, 640, 0.22, 0.12, 0.12);
+  }
+
+  bombTick() {
+    this.tone('square', 780, 540, 0.07, 0.08);
+    this.tone('sine', 160, 90, 0.08, 0.12, 0.02);
+  }
+
+  totemBreak() {
+    this.noise(0.24, 1600, 220, 0.28, 0.9);
+    this.tone('sawtooth', 260, 64, 0.3, 0.2);
+    this.tone('triangle', 880, 220, 0.28, 0.14, 0.05);
+  }
 }

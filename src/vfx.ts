@@ -409,6 +409,21 @@ export class VfxManager {
     this.spawnHitSparks(x, y, 0, this.lowFx ? 4 : 8, color, true);
   }
 
+  spawnBossFx(x: number, y: number, dir: number, fxId: PixelEffectId | undefined, color: number) {
+    const id: PixelEffectId = fxId && PIXEL_EFFECTS[fxId] ? fxId : 'sword-slash';
+    const scale = id === 'ground-slam' ? 1.1 : id === 'heavy-cleave' ? 1.35 : 1.25;
+    this.spawnPixelEffect(id, x, y, dir, scale, 0, color);
+    this.spawnRing(x, y - (id === 'ground-slam' ? 12 : 34), id === 'ground-slam' ? 88 : 56, color, 3.5, 0.26);
+  }
+
+  spawnBombExplosion(x: number, y: number) {
+    this.spawnPixelEffect('ground-slam', x, FLOOR, 1, 0.85, 0, 0xff7a2f);
+    this.spawnRing(x, y, 78, 0xff5a1f, 5, 0.34);
+    this.spawnRing(x, y, 48, 0xffe066, 3, 0.24);
+    this.spawnHitSparks(x, y, 0, this.lowFx ? 10 : 20, 0xff922b, true);
+    this.addCameraPunch(0, 4, 0.45, 0.015);
+  }
+
   spawnSavepointBurst(x: number, y: number) {
     this.spawnRing(x, y, 96, 0x5ef2ff, 5, 0.45);
     this.spawnRing(x, y, 64, 0xffe066, 3.5, 0.35);

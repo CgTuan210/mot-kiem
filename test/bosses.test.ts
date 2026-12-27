@@ -186,6 +186,9 @@ describe('6 boss thiết kế lại — AI, telegraph, phase & khả năng hạ 
       h: 36,
       hp: 1,
       maxHp: 1,
+      armorHp: 0,
+      armorMax: 0,
+      leechCd: 0,
       posture: 0,
       maxPosture: 20,
       postureDecayT: 0,
@@ -231,6 +234,9 @@ describe('6 boss thiết kế lại — AI, telegraph, phase & khả năng hạ 
       h: 36,
       hp: 2,
       maxHp: 2,
+      armorHp: 0,
+      armorMax: 0,
+      leechCd: 0,
       posture: 0,
       maxPosture: 20,
       postureDecayT: 0,
@@ -306,6 +312,43 @@ describe('6 boss thiết kế lại — AI, telegraph, phase & khả năng hạ 
     expect(g.b.hp).toBe(bossHpBefore);
     expect(g.b.phase).not.toBe('stagger');
     expect(g.hazards[0].tickCd).toBeGreaterThan(0);
+  });
+
+  it('mỗi boss đều có đủ 12 pose hợp lệ, chiêu giả (feint), chiêu nối (chainTo) & kiểm soát sân', () => {
+    const VALID_POSES = new Set([
+      'idle0',
+      'idle1',
+      'windup_high',
+      'windup_low',
+      'windup_cast',
+      'windup_feint',
+      'attack_slash',
+      'attack_heavy',
+      'attack_dash',
+      'attack_cast',
+      'special',
+      'stagger',
+    ]);
+    for (const cfg of BOSS_LIST) {
+      for (const mv of cfg.moves) {
+        expect(VALID_POSES.has(mv.windupPose)).toBe(true);
+        expect(VALID_POSES.has(mv.attackPose)).toBe(true);
+        if (mv.chainTo) {
+          expect(cfg.moves.some((m) => m.id === mv.chainTo)).toBe(true);
+        }
+      }
+      expect(cfg.moves.some((m) => Boolean(m.feint))).toBe(true);
+      expect(cfg.moves.some((m) => Boolean(m.chainTo))).toBe(true);
+      expect(
+        cfg.moves.some(
+          (m) =>
+            m.telegraph === 'pillars' ||
+            m.telegraph === 'ring' ||
+            m.telegraph === 'clone' ||
+            m.telegraph === 'radial'
+        )
+      ).toBe(true);
+    }
   });
 });
 

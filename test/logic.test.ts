@@ -320,23 +320,64 @@ describe('một kiếm — vũ khí, skin, quái theo đợt, savepoint & world 
     expect(g.b.hp).toBe(Number((bHp - STAGES[0].reflectDmg - 2.5).toFixed(2)));
   });
 
-  it('khóa cổng khi còn quái trong đợt, dọn hết mới mở cổng qua phân đoạn tiếp theo', () => {
+  const clearCurrentWave = (g: ReturnType<typeof newGame>) => {
+    for (let iter = 0; iter < 60 && g.state === 'play' && !g.bossActive; iter++) {
+      g.enemies.forEach((e) => {
+        e.hp = 0;
+        e.t = 99;
+      });
+      g.totems.forEach((tm) => {
+        tm.hp = 0;
+      });
+      if (g.waveObjective === 'survive' && g.objectiveTimer > 0) {
+        g.objectiveTimer = 0;
+      }
+      step(g, none, 0.016);
+      if (g.state !== 'play') break;
+      if (g.pendingSpawns.length > 0 || g.reinforcementsLeft > 0) {
+        g.p.hp = Math.max(g.p.hp, 100);
+        step(g, none, 0.25);
+        g.enemies.forEach((e) => (e.t = 99));
+      }
+    }
+  };
+
+  it('khóa cổng khi còn quái hoặc viện binh trong đợt, dọn hết mới mở cổng qua phân đoạn tiếp theo', () => {
     const g = newGame({ weapon: 'sword', skin: 'knight', stageIndex: 0, segmentIndex: 0, rng: () => 0 });
     expect(g.bossActive).toBe(false);
     expect(g.enemies.length).toBe(3);
+    expect(g.reinforcementsLeft).toBe(2);
 
     g.p.x = GATE_TRIGGER_X;
     step(g, { ...none, move: 1 }, 0.016);
     expect(g.state).toBe('play');
     expect(g.segmentIndex).toBe(0);
 
+    // Clearing only the initial squad should trigger reinforcement wave 1 and keep gate locked
     for (const e of g.enemies) {
       e.hp = 0;
       e.t = 99;
     }
-    const evGate = step(g, none, 0.016);
+    const evReinf1 = step(g, none, 0.016);
+    expect(g.state).toBe('play');
+    expect(evReinf1.some((e) => e.type === 'reinforcementWarn')).toBe(true);
+    expect(g.pendingSpawns.length).toBeGreaterThan(0);
+    expect(g.reinforcementsLeft).toBe(1);
+
+    // Clear remaining reinforcement waves cleanly
+    let sawGateOpen = false;
+    for (let iter = 0; iter < 40 && g.state === 'play'; iter++) {
+      g.enemies.forEach((e) => {
+        e.hp = 0;
+        e.t = 99;
+      });
+      const ev = step(g, none, 0.2);
+      if (ev.some((e) => e.type === 'gateOpen')) sawGateOpen = true;
+      g.enemies.forEach((e) => (e.t = 99));
+    }
     expect(g.state).toBe('gate');
-    expect(evGate.some((e) => e.type === 'gateOpen')).toBe(true);
+    expect(sawGateOpen).toBe(true);
+    expect(g.reinforcementsSpawned).toBe(2);
 
     g.p.x = GATE_TRIGGER_X - 2;
     const evSeg = step(g, { ...none, move: 1 }, 0.016);
@@ -457,16 +498,24 @@ describe('một kiếm — vũ khí, skin, quái theo đợt, savepoint & world 
 
   it('luồng đầy đủ wave -> boonPick -> wave -> boss -> stageClear -> chuyển ải tiếp & hạ boss cuối (ải 6) thắng', () => {
     const g = newGame({ skin: 'knight', weapon: 'sword', stageIndex: 0, segmentIndex: 0, rng: () => 0 });
-    g.enemies.forEach((e) => (e.hp = 0));
-    step(g, none, 0.016);
+    clearCurrentWave(g);
+    expect(g.state).toBe('gate');
     g.p.x = GATE_TRIGGER_X - 2;
     step(g, { ...none, move: 1 }, 0.016);
     expect(g.segmentIndex).toBe(1);
 
-    g.enemies.forEach((e) => (e.hp = 0));
-    const boonEv = step(g, none, 0.016);
+    let sawBoonReady = false;
+    for (let iter = 0; iter < 60 && g.state === 'play'; iter++) {
+      g.enemies.forEach((e) => {
+        e.hp = 0;
+        e.t = 99;
+      });
+      const ev = step(g, none, 0.25);
+      if (ev.some((e) => e.type === 'boonReady')) sawBoonReady = true;
+      g.enemies.forEach((e) => (e.t = 99));
+    }
     expect(g.state).toBe('boonPick');
-    expect(boonEv.some((e) => e.type === 'boonReady')).toBe(true);
+    expect(sawBoonReady).toBe(true);
     expect(pickBoon(g, g.boonChoices[0].id)).toBe(true);
     expect(g.state).toBe('gate');
 

@@ -1,5 +1,5 @@
 import Phaser from 'phaser';
-import { BOSS_LIST } from '../bosses';
+import { BOSS_LIST, getBossMaxHp } from '../bosses';
 import { H, W } from '../logic';
 import { updateHudSettingsAction, type ProgressData } from '../progress';
 import { BOSS_ATLAS_KEY } from '../sprites';
@@ -302,7 +302,7 @@ export class CodexModal {
     const b = BOSS_LIST[this.selBossIdx];
     this.bossPreview.setFrame(`boss_${b.id}_idle0`);
     this.bossTitle.setText(b.name);
-    this.bossMeta.setText(`${b.title}\nHP: ${b.hp} • Phá thế: ${b.maxPosture} • ${b.phaseThresholds.length + 1} Giai đoạn\nSố chiêu: ${b.moves.length}`);
+    this.bossMeta.setText(`${b.title}\nHP: ${getBossMaxHp(b.id)} • Phá thế: ${b.maxPosture} • ${b.phaseThresholds.length + 1} Giai đoạn\nSố chiêu: ${b.moves.length}`);
     this.bossDesc.setText(`Mô tả:\n${b.dossierDesc}`);
     this.bossTip.setText(`Chiến thuật:\n${b.dossierTip}`);
 

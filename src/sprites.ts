@@ -337,6 +337,31 @@ function drawChest(opened: boolean): PixelBuf {
   return b;
 }
 
+function drawSummonTotem(): PixelBuf {
+  const b = new PixelBuf(46, 74);
+  // Heavy stone base pedestal
+  b.gradRect(4, 62, 38, 10, '#1f2230', '#383d54', '#525878');
+  b.gradRect(9, 54, 28, 8, '#232538', '#3e425e', '#595f85');
+  // Carved dark obelisk shaft with purple-crimson summoning runes
+  b.tri(12, 54, 34, 54, 28, 18, '#232036');
+  b.tri(18, 54, 34, 54, 23, 18, '#3f3a5c');
+  b.tri(14, 18, 32, 18, 23, 6, '#342c4f');
+  b.line(23, 24, 23, 50, '#ae3ec9', 3);
+  b.line(23, 26, 23, 48, '#f06595', 1);
+  b.rect(16, 31, 14, 2, '#da77f2');
+  b.rect(18, 41, 10, 2, '#da77f2');
+  // Orbiting stone horns
+  b.tri(9, 28, 14, 24, 7, 14, '#36324d');
+  b.tri(37, 28, 32, 24, 39, 14, '#4c466b');
+  // Floating summoning crystal above spire
+  b.ellipse(23, 11, 6, 7, '#ae3ec9');
+  b.ellipse(23, 10, 4, 5, '#ff8787');
+  b.ellipse(23, 9, 2, 3, '#fff5f5');
+  b.rimLight('#e599f7', 0.34);
+  b.outline('#090612');
+  return b;
+}
+
 function drawProj(kind: string): PixelBuf {
   if (kind === 'moonwave') {
     const b = new PixelBuf(36, 42);
@@ -454,6 +479,9 @@ export function generateAllSprites(scene: Phaser.Scene) {
     entries.push({ key: 'savepoint_on', buf: drawSavepoint(true), white: false });
     entries.push({ key: 'chest_closed', buf: drawChest(false), white: false });
     entries.push({ key: 'chest_open', buf: drawChest(true), white: false });
+    const totemBuf = drawSummonTotem();
+    entries.push({ key: 'totem_active', buf: totemBuf, white: false });
+    entries.push({ key: 'totem_active_w', buf: totemBuf, white: true });
 
     for (const k of [
       'moonwave',

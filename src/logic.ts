@@ -1,6 +1,6 @@
-import { getBossConfig, stepBossAI } from './bosses';
+import { getBossConfig, getBossMaxHp, getBossMove, stepBossAI } from './bosses';
 import { rollBoonChoices, type BoonDef } from './boons';
-import { ENEMIES } from './enemies';
+import { ENEMIES, getScaledEnemyHp } from './enemies';
 import { getMasteryLevel, getWeaponDamageMult } from './forge';
 import { computeSkillModifiers } from './skills';
 import { SKINS } from './skins';
@@ -20,6 +20,7 @@ import type {
   BossState,
   BoonId,
   Chest,
+  EliteAffix,
   Enemy,
   EnemyKind,
   GameEvent,
@@ -27,6 +28,7 @@ import type {
   GameState,
   HazardZone,
   Input,
+  PendingSpawn,
   Platform,
   Projectile,
   Rect,
@@ -35,7 +37,9 @@ import type {
   SkinId,
   SkillId,
   SlashKind,
+  SummonTotem,
   TrainingDummyMode,
+  WaveObjective,
   WeaponId,
 } from './types';
 import { WEAPONS } from './weapons';
@@ -133,8 +137,7 @@ function makePlayer(skinId: SkinId, startX = 110) {
 
 function makeBoss(bossId: BossId, ngPlus = false): BossState {
   const cfg = getBossConfig(bossId);
-  const hpMult = ngPlus ? 1.28 : 1.0;
-  const maxHp = Math.round(cfg.hp * hpMult);
+  const maxHp = getBossMaxHp(bossId, ngPlus);
   return {
     id: cfg.id,
     x: 615,
@@ -158,6 +161,8 @@ function makeBoss(bossId: BossId, ngPlus = false): BossState {
     lastMoveId: '',
     moveCds: {},
     comboLeft: 0,
+    chainDepth: 0,
+    feintDone: false,
     t: 0.9,
     windupMax: 0.5,
     dir: -1,
@@ -186,33 +191,46 @@ function makeEnemy(
   id: number,
   kind: EnemyKind,
   x: number,
-  opts?: { isMiniBoss?: boolean; name?: string; ngPlus?: boolean; customY?: number }
+  opts?: {
+    isMiniBoss?: boolean;
+    name?: string;
+    ngPlus?: boolean;
+    customY?: number;
+    eliteAffix?: EliteAffix;
+    initialDelay?: number;
+  }
 ): Enemy {
   const cfg = ENEMIES[kind];
   const isMini = Boolean(opts?.isMiniBoss);
-  const hpMult = (isMini ? 1.85 : 1.0) * (opts?.ngPlus ? 1.25 : 1.0);
-  const maxHp = Math.round(cfg.hp * hpMult * 10) / 10;
-  const maxPosture = isMini ? 88 : cfg.maxPosture;
+  const eliteAffix = opts?.eliteAffix;
+  const maxHp = getScaledEnemyHp(kind, { isMiniBoss: isMini, eliteAffix, ngPlus: opts?.ngPlus });
+  const maxPosture = isMini ? 88 : eliteAffix ? Math.max(52, cfg.maxPosture || 52) : cfg.maxPosture;
+  const armorMax = eliteAffix === 'armored' ? Math.max(8, Math.round(maxHp * 0.55)) : 0;
+  const sizeMult = isMini ? 1.12 : eliteAffix ? 1.07 : 1;
   const baseY = opts?.customY ?? (cfg.flying ? FLOOR - 90 : FLOOR);
   return {
     id,
     kind,
     name: opts?.name ?? cfg.name,
     isMiniBoss: isMini,
+    eliteAffix,
     x,
     y: baseY,
     baseY,
     hp: maxHp,
     maxHp,
+    armorHp: armorMax,
+    armorMax,
+    leechCd: 0,
     posture: 0,
     maxPosture,
     postureDecayT: 0,
     canExecute: false,
-    w: isMini ? Math.round(cfg.w * 1.12) : cfg.w,
-    h: isMini ? Math.round(cfg.h * 1.12) : cfg.h,
+    w: Math.round(cfg.w * sizeMult),
+    h: Math.round(cfg.h * sizeMult),
     dir: -1,
     phase: 'idle',
-    t: 0.35 + (id % 3) * 0.18,
+    t: opts?.initialDelay ?? 0.35 + (id % 3) * 0.18,
     windupMax: cfg.windup,
     hitFlash: 0,
     recoilVx: 0,
@@ -248,11 +266,17 @@ function loadSegment(g: Game, segIdx: number, isRespawn = false) {
   g.hazards = [];
   g.bossClones = [];
   g.enemies = [];
+  g.pendingSpawns = [];
+  g.totems = [];
+  g.totalTotems = 0;
+  g.subwaveKills = 0;
+  g.reinforcementsSpawned = 0;
+  g.lastReinforcementIdx = -1;
   g.platforms = seg.platforms ? seg.platforms.slice() : [];
   g.traps = seg.kind === 'wave' ? createArenaTraps(seg.traps) : [];
   g.chests =
     seg.kind === 'wave' && seg.chests
-      ? seg.chests.map((c, idx) => ({
+      ? seg.chests.map((c) => ({
           id: g.nextChestId++,
           x: c.x,
           y: FLOOR,
@@ -271,23 +295,53 @@ function loadSegment(g: Game, segIdx: number, isRespawn = false) {
   g.p.segmentHealed = 0;
   g.p.segmentHealCap = Math.round(g.p.maxHp * 0.45);
   g.savepoint = seg.hasSavepoint ? { x: SAVEPOINT_X, activated: isRespawn } : null;
-  g.pendingBoon = Boolean(seg.kind === 'wave' ? seg.hasBoon : seg.hasBoon);
+  g.pendingBoon = Boolean(seg.hasBoon);
   g.boonChoices = [];
 
   if (seg.kind === 'wave') {
     g.bossActive = false;
     g.b = makeBoss(getStageConfig(g.stageIndex).bossId, g.mode === 'ngPlus');
+    g.waveObjective = seg.objective ?? 'eliminate';
+    g.objectiveDuration = seg.objectiveDuration ?? 30;
+    g.objectiveTimer = g.waveObjective === 'survive' ? g.objectiveDuration : 0;
+    g.reinforcementsLeft =
+      g.mode === 'training' ? 0 : seg.reinforcementWaves !== undefined ? seg.reinforcementWaves : 2;
+    if (seg.totems && seg.totems.length > 0) {
+      for (let i = 0; i < seg.totems.length; i++) {
+        const tm = seg.totems[i];
+        const maxHp = Math.round(tm.hp * (g.mode === 'ngPlus' ? 1.25 : 1.0));
+        const interval = tm.summonInterval ?? 6.5;
+        g.totems.push({
+          id: g.nextTotemId++,
+          x: tm.x,
+          y: FLOOR,
+          w: 44,
+          h: 78,
+          hp: maxHp,
+          maxHp,
+          hitFlash: 0,
+          summonT: 4.5 + i * 1.4,
+          summonInterval: interval,
+        });
+      }
+      g.totalTotems = g.totems.length;
+    }
     for (const sp of seg.spawns) {
       g.enemies.push(
         makeEnemy(g.nextEnemyId++, sp.kind, sp.x, {
           isMiniBoss: sp.isMiniBoss,
           name: sp.name,
+          eliteAffix: sp.eliteAffix,
           ngPlus: g.mode === 'ngPlus',
         })
       );
     }
   } else {
     g.bossActive = true;
+    g.waveObjective = 'eliminate';
+    g.objectiveTimer = 0;
+    g.objectiveDuration = 0;
+    g.reinforcementsLeft = 0;
     g.b = makeBoss(seg.bossId, g.mode === 'ngPlus');
     if (g.mode === 'bossRush' && g.pendingBoon && !isRespawn && clamped > 0) {
       g.boonChoices = rollBoonChoices(g.runBoons, g.rng, 3);
@@ -354,6 +408,13 @@ export function newGame(opts: NewGameOptions = {}) {
     hitTakenInSeg: false,
     optionalChallenge: null as 'fastClear' | 'noHit' | null,
     challengeDone: false,
+    waveObjective: 'eliminate' as WaveObjective,
+    objectiveTimer: 0,
+    objectiveDuration: 0,
+    reinforcementsLeft: 0,
+    reinforcementsSpawned: 0,
+    subwaveKills: 0,
+    lastReinforcementIdx: -1,
     trainingMode: 'idle' as TrainingDummyMode,
     trainingDamageTotal: 0,
     unlockedSkills: (opts.unlockedSkills ?? []).slice() as SkillId[],
@@ -369,11 +430,16 @@ export function newGame(opts: NewGameOptions = {}) {
     nextHazardId: 1,
     nextCloneId: 1,
     nextChestId: 1,
+    nextPendingId: 1,
+    nextTotemId: 1,
     savepoint: null as SavepointState | null,
     checkpoint: safeCp,
     p: makePlayer(skinId, startX),
     b: makeBoss(getStageConfig(stageIndex).bossId, mode === 'ngPlus'),
     enemies: [] as Enemy[],
+    pendingSpawns: [] as PendingSpawn[],
+    totems: [] as SummonTotem[],
+    totalTotems: 0,
     projs: [] as Projectile[],
     hazards: [] as HazardZone[],
     bossClones: [] as BossClone[],
@@ -560,7 +626,20 @@ function getNearestLivingEnemy(g: Game): Enemy | undefined {
 function getNearestTargetX(g: Game): number {
   if (g.bossActive) return g.b.x;
   const tgt = getNearestLivingEnemy(g);
-  return tgt ? tgt.x : g.p.x + g.p.face * 100;
+  let bestX: number | null = tgt ? tgt.x : null;
+  let bestD = tgt ? Math.abs(tgt.x - g.p.x) : Infinity;
+  if (g.waveObjective === 'destroyTotem') {
+    for (let i = 0; i < g.totems.length; i++) {
+      const tm = g.totems[i];
+      if (tm.hp <= 0) continue;
+      const d = Math.abs(tm.x - g.p.x);
+      if (d < bestD) {
+        bestD = d;
+        bestX = tm.x;
+      }
+    }
+  }
+  return bestX !== null ? bestX : g.p.x + g.p.face * 100;
 }
 
 function applyCappedHeal(g: Game, rawHeal: number, ev?: GameEvent[], source = 'heal'): number {
@@ -876,6 +955,22 @@ function applyDamageToEnemy(
     dmg *= 0.5;
   }
 
+  if (e.armorHp > 0) {
+    if (armorBreak) {
+      e.armorHp = Math.max(0, e.armorHp - Math.max(4, Math.round(dmg * 1.8)));
+      dmg *= 0.65;
+    } else {
+      e.armorHp = Math.max(0, e.armorHp - Math.max(0.6, dmg * 0.45));
+      dmg *= 0.38;
+    }
+    if (e.armorHp === 0) {
+      e.phase = 'stagger';
+      e.t = Math.max(e.t, 0.9);
+      addEnemyPosture(g, e, 24, ev);
+      ev.push({ type: 'shieldBreak', x: e.x, y: e.y - e.h * 0.5, dir, affix: 'armored' });
+    }
+  }
+
   if (e.kind === 'shield' && e.shieldBrokenT <= 0 && fromFront && kind !== 'proj') {
     if (armorBreak) {
       e.shieldBrokenT = 1.8;
@@ -946,8 +1041,146 @@ function applyDamageToEnemy(
     slashKind: kind === 'proj' ? undefined : kind,
     hits: hitsCount,
     backstab,
+    affix: e.eliteAffix,
   });
   return true;
+}
+
+function applyDamageToTotem(
+  g: Game,
+  tm: SummonTotem,
+  rawDmg: number,
+  kind: SlashKind | 'proj',
+  dir: number,
+  ev: GameEvent[],
+  hitsCount = 1
+): boolean {
+  if (tm.hp <= 0) return false;
+  const slashKind: SlashKind = kind === 'proj' ? 'skill1' : kind;
+  const dmg = Math.round(rawDmg * computePlayerAttackMult(g, tm.x, slashKind) * 100) / 100;
+  tm.hp = subHp(tm.hp, dmg);
+  tm.hitFlash = 0.16;
+  registerPlayerComboHit(g, hitsCount);
+  ev.push({
+    type: 'totemHit',
+    x: tm.x,
+    y: tm.y - tm.h * 0.6,
+    dmg,
+    dir,
+    stageIndex: g.stageIndex,
+  });
+  if (tm.hp <= 0) {
+    g.totems = g.totems.filter((x) => x.id !== tm.id);
+    ev.push({
+      type: 'totemDestroyed',
+      x: tm.x,
+      y: tm.y - tm.h * 0.5,
+      stageIndex: g.stageIndex,
+    });
+    ev.push({ type: 'slam', x: tm.x, y: FLOOR, stageIndex: g.stageIndex });
+  }
+  return true;
+}
+
+function triggerReinforcementWave(g: Game, ev: GameEvent[], consumeCounter = true) {
+  const pool = getStageConfig(g.stageIndex).reinforcementPool;
+  if (!pool || pool.length === 0) return;
+  let pick = Math.floor(g.rng() * pool.length);
+  pick = Math.max(0, Math.min(pool.length - 1, pick));
+  if (pool.length > 1 && pick === g.lastReinforcementIdx) {
+    pick = (pick + 1) % pool.length;
+  }
+  g.lastReinforcementIdx = pick;
+  const squad = pool[pick];
+  let firstX = W - 140;
+  for (let i = 0; i < squad.spawns.length; i++) {
+    const sp = squad.spawns[i];
+    let sx = Math.max(80, Math.min(W - 80, sp.x));
+    if (Math.abs(sx - g.p.x) < 88) {
+      sx = Math.max(80, Math.min(W - 80, g.p.x + (sx >= g.p.x ? 120 : -120)));
+      if (Math.abs(sx - g.p.x) < 80) {
+        sx = g.p.x > W / 2 ? 120 : W - 120;
+      }
+    }
+    if (i === 0) firstX = sx;
+    const delay = 0.95 + i * 0.12;
+    g.pendingSpawns.push({
+      id: g.nextPendingId++,
+      kind: sp.kind,
+      x: sx,
+      y: ENEMIES[sp.kind].flying ? FLOOR - 90 : FLOOR,
+      delay,
+      maxDelay: delay,
+      eliteAffix: sp.eliteAffix,
+      isMiniBoss: sp.isMiniBoss,
+      name: sp.name,
+    });
+  }
+  if (consumeCounter) g.reinforcementsLeft = Math.max(0, g.reinforcementsLeft - 1);
+  g.reinforcementsSpawned += 1;
+  g.subwaveKills = 0;
+  ev.push({
+    type: 'reinforcementWarn',
+    x: firstX,
+    y: FLOOR - 40,
+    waveNum: g.reinforcementsSpawned,
+    stageIndex: g.stageIndex,
+  });
+}
+
+function spawnExplosiveBomb(g: Game, e: Enemy, ev: GameEvent[]) {
+  if (e.eliteAffix !== 'explosive') return;
+  spawnHazard(g, {
+    kind: 'bomb',
+    owner: 'boss',
+    x: e.x,
+    y: FLOOR,
+    w: 132,
+    h: 88,
+    life: 1.0,
+    maxLife: 1.0,
+    delay: 0.78,
+    dmg: 22,
+    tickCd: 0,
+    unblockable: true,
+    detonated: false,
+  });
+  ev.push({ type: 'eliteExplodeWarn', x: e.x, y: FLOOR - 26, affix: 'explosive' });
+}
+
+function finishCurrentWave(g: Game, ev: GameEvent[]) {
+  g.projs = g.projs.filter((pr) => pr.owner === 'player');
+  // Preserve pending explosive bombs from the last elite so players still respect them
+  g.hazards = g.hazards.filter((hz) => hz.kind === 'bomb');
+  g.over = 0;
+  if (g.optionalChallenge && !g.challengeDone) {
+    const ok =
+      (g.optionalChallenge === 'noHit' && !g.hitTakenInSeg) ||
+      (g.optionalChallenge === 'fastClear' && g.segTimer <= 25);
+    if (ok) {
+      g.challengeDone = true;
+      g.chestBonusMaterials.ironShard += 3;
+      g.chestBonusMaterials.emberCore += 1;
+      ev.push({ type: 'challengeComplete', x: W / 2, y: 120, label: g.optionalChallenge });
+    }
+  }
+  if (g.pendingBoon) {
+    g.pendingBoon = false;
+    g.boonChoices = rollBoonChoices(g.runBoons, g.rng, 3);
+    if (g.boonChoices.length > 0) {
+      g.state = 'boonPick';
+      ev.push({ type: 'boonReady', x: g.p.x, y: g.p.y - 44 });
+      return;
+    }
+  }
+  g.state = 'gate';
+  ev.push({
+    type: 'gateOpen',
+    x: W - 40,
+    y: FLOOR - 60,
+    stageIndex: g.stageIndex,
+    segmentIndex: g.segmentIndex,
+  });
 }
 
 function checkWaveOrBossClear(g: Game, ev: GameEvent[]) {
@@ -957,45 +1190,44 @@ function checkWaveOrBossClear(g: Game, ev: GameEvent[]) {
     const alive: Enemy[] = [];
     for (const e of g.enemies) {
       if (e.hp <= 0) {
+        g.subwaveKills += 1;
         if (g.equippedRune === 'blood') applyCappedHeal(g, 5, ev, 'blood');
-        ev.push({ type: 'enemyDead', x: e.x, y: e.y - e.h * 0.5, source: e.kind });
+        spawnExplosiveBomb(g, e, ev);
+        ev.push({ type: 'enemyDead', x: e.x, y: e.y - e.h * 0.5, source: e.kind, affix: e.eliteAffix });
       } else {
         alive.push(e);
       }
     }
     g.enemies = alive;
-    if (g.enemies.length === 0) {
-      g.projs = g.projs.filter((pr) => pr.owner === 'player');
-      g.hazards = [];
-      g.over = 0;
-      if (g.optionalChallenge && !g.challengeDone) {
-        const ok =
-          (g.optionalChallenge === 'noHit' && !g.hitTakenInSeg) ||
-          (g.optionalChallenge === 'fastClear' && g.segTimer <= 25);
-        if (ok) {
-          g.challengeDone = true;
-          g.chestBonusMaterials.ironShard += 3;
-          g.chestBonusMaterials.emberCore += 1;
-          ev.push({ type: 'challengeComplete', x: W / 2, y: 120, label: g.optionalChallenge });
+
+    if (g.waveObjective === 'survive') {
+      if (g.objectiveTimer <= 0) {
+        for (const e of g.enemies) {
+          ev.push({ type: 'enemyDead', x: e.x, y: e.y - e.h * 0.5, source: e.kind });
         }
+        g.enemies = [];
+        g.pendingSpawns = [];
+        g.reinforcementsLeft = 0;
+        finishCurrentWave(g, ev);
       }
-      if (g.pendingBoon) {
-        g.pendingBoon = false;
-        g.boonChoices = rollBoonChoices(g.runBoons, g.rng, 3);
-        if (g.boonChoices.length > 0) {
-          g.state = 'boonPick';
-          ev.push({ type: 'boonReady', x: g.p.x, y: g.p.y - 44 });
-          return;
+      return;
+    }
+
+    if (g.waveObjective === 'destroyTotem') {
+      if (g.totems.length === 0) {
+        for (const e of g.enemies) {
+          ev.push({ type: 'enemyDead', x: e.x, y: e.y - e.h * 0.5, source: e.kind });
         }
+        g.enemies = [];
+        g.pendingSpawns = [];
+        g.reinforcementsLeft = 0;
+        finishCurrentWave(g, ev);
       }
-      g.state = 'gate';
-      ev.push({
-        type: 'gateOpen',
-        x: W - 40,
-        y: FLOOR - 60,
-        stageIndex: g.stageIndex,
-        segmentIndex: g.segmentIndex,
-      });
+      return;
+    }
+
+    if (g.enemies.length === 0 && g.pendingSpawns.length === 0 && g.reinforcementsLeft === 0) {
+      finishCurrentWave(g, ev);
     }
     return;
   }
@@ -1258,6 +1490,19 @@ export function step(g: Game, i: Input, dt: number): GameEvent[] {
       } else {
         const tgt = getNearestLivingEnemy(g);
         if (tgt) applyDamageToEnemy(g, tgt, 1.5, 'ulti', p.ultiDir, ev, 1, 6);
+        else if (g.totems.length > 0) {
+          let bestTm = g.totems[0];
+          let bestD = Math.abs(bestTm.x - p.x);
+          for (let ti = 1; ti < g.totems.length; ti++) {
+            const tm = g.totems[ti];
+            const d = Math.abs(tm.x - p.x);
+            if (tm.hp > 0 && (bestTm.hp <= 0 || d < bestD)) {
+              bestTm = tm;
+              bestD = d;
+            }
+          }
+          if (bestTm.hp > 0) applyDamageToTotem(g, bestTm, 1.5, 'ulti', p.ultiDir, ev, 1);
+        }
       }
     }
   } else if (p.dashT > 0) {
@@ -1349,6 +1594,41 @@ export function step(g: Game, i: Input, dt: number): GameEvent[] {
     }
     g.projs = g.projs.filter((pr) => pr.life > 0 && pr.x > -80 && pr.x < W + 80);
 
+    if (g.state === 'gate' && g.hazards.length > 0) {
+      const pBodyGate = box(p.x, p.y, 24, 46);
+      const aliveGate: HazardZone[] = [];
+      for (const hz of g.hazards) {
+        if (hz.kind !== 'bomb') continue;
+        hz.life -= dt;
+        if (hz.delay > 0) {
+          hz.delay = Math.max(0, hz.delay - dt);
+          if (hz.delay <= 0 && !hz.detonated) {
+            hz.detonated = true;
+            hz.life = Math.min(hz.life, 0.22);
+            ev.push({ type: 'eliteExplode', x: hz.x, y: FLOOR - 36, affix: 'explosive' });
+          }
+        } else {
+          hz.tickCd = Math.max(0, hz.tickCd - dt);
+        }
+        if (hz.delay <= 0 && hz.tickCd <= 0 && overlap(box(hz.x, hz.y, hz.w, hz.h), pBodyGate)) {
+          if (p.dashT <= 0 && p.ultiT <= 0 && p.inv <= 0) {
+            if (g.mode !== 'training') {
+              p.hp = subHp(p.hp, hz.dmg);
+              g.hitTakenInStage = true;
+              g.hitTakenInSeg = true;
+            }
+            p.inv = 0.85;
+            p.hitFlash = 0.2;
+            hz.tickCd = 0.65;
+            ev.push({ type: 'hurt', x: p.x, y: p.y - 24, dmg: hz.dmg, stageIndex: g.stageIndex, source: 'hazard', unblockable: true });
+            if (p.hp <= 0) handlePlayerDeath(g, ev);
+          }
+        }
+        if (hz.life > 0) aliveGate.push(hz);
+      }
+      g.hazards = aliveGate;
+    }
+
     if (p.x >= GATE_TRIGGER_X) {
       if (g.state === 'stageClear') {
         advanceStage(g);
@@ -1407,6 +1687,14 @@ export function step(g: Game, i: Input, dt: number): GameEvent[] {
       if (e.hp > 0 && overlap(hitRect, box(e.x, e.y, e.w, e.h))) {
         anyHit = true;
         applyDamageToEnemy(g, e, dmg, kind, p.face, ev, hitsCount, posture);
+      }
+    }
+    if (!g.bossActive && g.totems.length > 0) {
+      for (const tm of g.totems.slice()) {
+        if (tm.hp > 0 && overlap(hitRect, box(tm.x, tm.y, tm.w, tm.h))) {
+          anyHit = true;
+          applyDamageToTotem(g, tm, dmg, kind, p.face, ev, hitsCount);
+        }
       }
     }
     return anyHit;
@@ -1747,8 +2035,67 @@ export function step(g: Game, i: Input, dt: number): GameEvent[] {
     tr.active = tr.phaseT >= cycle - tr.activeDur;
   }
 
-  // 4b. Update 9 Regular Enemy AIs (including Warden aura, Flyer, Mage, Assassin & Training Dummy)
+  // 4b. Update Wave Objectives, Pending Reinforcements, Totems & 9 Regular Enemy AIs
   if (!g.bossActive) {
+    // Advance pending reinforcement telegraphs
+    if (g.pendingSpawns.length > 0) {
+      const stillPending: PendingSpawn[] = [];
+      for (const ps of g.pendingSpawns) {
+        ps.delay -= dt;
+        if (ps.delay <= 0) {
+          g.enemies.push(
+            makeEnemy(g.nextEnemyId++, ps.kind, ps.x, {
+              isMiniBoss: ps.isMiniBoss,
+              name: ps.name,
+              eliteAffix: ps.eliteAffix,
+              ngPlus: g.mode === 'ngPlus',
+              customY: ENEMIES[ps.kind].flying ? ps.y : undefined,
+              initialDelay: 0.45,
+            })
+          );
+          ev.push({
+            type: 'reinforcementSpawn',
+            x: ps.x,
+            y: ps.y - 24,
+            source: ps.kind,
+            affix: ps.eliteAffix,
+          });
+        } else {
+          stillPending.push(ps);
+        }
+      }
+      g.pendingSpawns = stillPending;
+    }
+
+    if (g.mode !== 'training' && g.state === 'play') {
+      if (g.waveObjective === 'survive') {
+        g.objectiveTimer = Math.max(0, g.objectiveTimer - dt);
+        if (g.pendingSpawns.length === 0 && g.objectiveTimer > 3.5 && g.enemies.length < 5) {
+          const threshold = g.reinforcementsLeft === 2 ? g.objectiveDuration * 0.72 : g.objectiveDuration * 0.38;
+          if (g.reinforcementsLeft > 0 && (g.enemies.length <= 1 || g.objectiveTimer <= threshold)) {
+            triggerReinforcementWave(g, ev, true);
+          } else if (g.enemies.length === 0 && g.objectiveTimer > 4.0) {
+            triggerReinforcementWave(g, ev, false);
+          }
+        }
+      } else if (g.waveObjective === 'destroyTotem') {
+        for (const tm of g.totems) {
+          tm.hitFlash = Math.max(0, tm.hitFlash - dt);
+          tm.summonT -= dt;
+          if (tm.summonT <= 0 && g.pendingSpawns.length === 0 && g.enemies.length < 5) {
+            tm.summonT = tm.summonInterval;
+            triggerReinforcementWave(g, ev, g.reinforcementsLeft > 0);
+          }
+        }
+      } else if (
+        g.pendingSpawns.length === 0 &&
+        g.reinforcementsLeft > 0 &&
+        (g.enemies.length === 0 || (g.subwaveKills > 0 && g.enemies.length <= 1 && g.segTimer >= 3.0))
+      ) {
+        triggerReinforcementWave(g, ev, true);
+      }
+    }
+
     for (const e of g.enemies) e.shieldedByWarden = false;
     for (const w of g.enemies) {
       if (w.kind === 'warden' && w.hp > 0 && w.phase !== 'stagger') {
@@ -1768,15 +2115,19 @@ export function step(g: Game, i: Input, dt: number): GameEvent[] {
 
     for (const e of g.enemies) {
       const cfg = ENEMIES[e.kind];
+      const isFrenzy = e.eliteAffix === 'frenzy';
       e.hitFlash = Math.max(0, e.hitFlash - dt);
       e.shieldBrokenT = Math.max(0, e.shieldBrokenT - dt);
       e.stealthT = Math.max(0, e.stealthT - dt);
+      e.leechCd = Math.max(0, e.leechCd - dt);
       if (e.maxPosture > 0 && e.posture > 0 && e.phase !== 'stagger') {
         e.postureDecayT = Math.max(0, e.postureDecayT - dt);
         if (e.postureDecayT <= 0) e.posture = Math.max(0, e.posture - 7 * dt);
       }
       tickStatus(e, dt, elemAmp, g.mode !== 'training');
-      const eSpdMult = e.chillT > 0 ? 0.72 : 1.0;
+      const eSpdMult = (e.chillT > 0 ? 0.72 : 1.0) * (isFrenzy ? 1.38 : 1.0);
+      const windupMult = (e.chillT > 0 ? 0.72 : 1.0) * (isFrenzy ? 1.32 : 1.0);
+      const restDiv = isFrenzy ? 1.45 : 1.0;
 
       e.x = clampX(e.x + e.recoilVx * dt, Math.max(30, Math.round(e.w * 0.5)));
       e.recoilVx *= Math.pow(0.0005, dt);
@@ -1802,7 +2153,7 @@ export function step(g: Game, i: Input, dt: number): GameEvent[] {
           else if (dist > cfg.preferredMax) e.x = clampX(e.x + e.dir * cfg.speed * eSpdMult * dt, 34);
           if (e.t <= 0 && dist <= cfg.atkRange) {
             e.phase = 'windup';
-            e.t = cfg.windup / eSpdMult;
+            e.t = Math.max(0.28, cfg.windup / windupMult);
             e.windupMax = e.t;
             e.aimY = e.y - 28;
             e.glareEmitted = false;
@@ -1820,7 +2171,7 @@ export function step(g: Game, i: Input, dt: number): GameEvent[] {
               e.stealthT = 0.25;
             }
             e.phase = 'windup';
-            e.t = cfg.windup / eSpdMult;
+            e.t = Math.max(0.28, cfg.windup / windupMult);
             e.windupMax = e.t;
             e.glareEmitted = false;
             e.attackHitDone = false;
@@ -1841,13 +2192,13 @@ export function step(g: Game, i: Input, dt: number): GameEvent[] {
           e.t = cfg.atkDur;
           e.attackHitDone = false;
           if (e.kind === 'archer') {
-            spawnProj(g, { owner: 'boss', kind: 'bolt', x: e.x + e.dir * 20, y: e.aimY + 5, vx: e.dir * cfg.projSpeed, vy: 0, w: 22, h: 10, dmg: cfg.dmg, life: 2.2 });
+            spawnProj(g, { owner: 'boss', kind: 'bolt', x: e.x + e.dir * 20, y: e.aimY + 5, vx: e.dir * cfg.projSpeed, vy: 0, w: 22, h: 10, dmg: cfg.dmg, life: 2.2, sourceEnemyId: e.id });
             ev.push({ type: 'boltShot', x: e.x + e.dir * 18, y: e.aimY, dir: e.dir });
           } else if (e.kind === 'mage') {
-            spawnProj(g, { owner: 'boss', kind: 'darkorb', x: e.x + e.dir * 18, y: e.aimY, vx: e.dir * cfg.projSpeed, vy: 0, w: 22, h: 22, dmg: cfg.dmg, life: 2.2 });
+            spawnProj(g, { owner: 'boss', kind: 'darkorb', x: e.x + e.dir * 18, y: e.aimY, vx: e.dir * cfg.projSpeed, vy: 0, w: 22, h: 22, dmg: cfg.dmg, life: 2.2, sourceEnemyId: e.id });
             spawnHazard(g, { kind: 'curse', owner: 'boss', x: clampX(p.x, 56), y: FLOOR, w: 84, h: 24, life: 2.8, maxLife: 2.8, delay: 0.65, dmg: 12, tickCd: 0, unblockable: false });
           } else if (e.kind === 'warden') {
-            spawnProj(g, { owner: 'boss', kind: 'darkorb', x: e.x + e.dir * 18, y: e.y - 26, vx: e.dir * cfg.projSpeed, vy: 0, w: 20, h: 20, dmg: cfg.dmg, life: 2.0 });
+            spawnProj(g, { owner: 'boss', kind: 'darkorb', x: e.x + e.dir * 18, y: e.y - 26, vx: e.dir * cfg.projSpeed, vy: 0, w: 20, h: 20, dmg: cfg.dmg, life: 2.0, sourceEnemyId: e.id });
           }
         }
       } else if (e.phase === 'attack') {
@@ -1864,7 +2215,7 @@ export function step(g: Game, i: Input, dt: number): GameEvent[] {
         }
         if (e.t <= 0) {
           e.phase = 'recover';
-          e.t = cfg.recover;
+          e.t = Math.max(0.28, cfg.recover / restDiv);
           e.unblockable = false;
         }
       } else if (e.phase === 'stagger') {
@@ -1872,12 +2223,12 @@ export function step(g: Game, i: Input, dt: number): GameEvent[] {
         if (e.t <= 0) {
           e.canExecute = false;
           e.phase = 'idle';
-          e.t = 0.45;
+          e.t = Math.max(0.22, 0.45 / restDiv);
         }
       } else if (e.t <= 0) {
         if (cfg.flying) e.y = e.baseY;
         e.phase = 'idle';
-        e.t = e.kind === 'dasher' ? 0.55 : 0.45;
+        e.t = Math.max(0.22, (e.kind === 'dasher' ? 0.55 : 0.45) / restDiv);
       }
     }
   } else {
@@ -1911,18 +2262,20 @@ export function step(g: Game, i: Input, dt: number): GameEvent[] {
       const w = g.enemies[wi];
       if (w.hp <= 0) {
         if (g.equippedRune === 'blood') applyCappedHeal(g, 5, ev, 'blood');
-        ev.push({ type: 'enemyDead', x: w.x, y: w.y - w.h * 0.5, source: w.kind });
+        spawnExplosiveBomb(g, w, ev);
+        ev.push({ type: 'enemyDead', x: w.x, y: w.y - w.h * 0.5, source: w.kind, affix: w.eliteAffix });
         g.enemies.splice(wi, 1);
         continue;
       }
       w.hitFlash = Math.max(0, w.hitFlash - dt);
+      w.leechCd = Math.max(0, w.leechCd - dt);
       w.dir = p.x >= w.x ? 1 : -1;
       w.x = clampX(w.x + w.dir * 95 * dt, 30);
       w.y = w.baseY + Math.sin(g.time * 4 + w.id) * 14;
       w.t -= dt;
       if (w.t <= 0) {
         w.t = 2.4;
-        spawnProj(g, { owner: 'boss', kind: 'darkorb', x: w.x, y: w.y, vx: w.dir * 260, vy: 80, w: 18, h: 18, dmg: 12, life: 2.0 });
+        spawnProj(g, { owner: 'boss', kind: 'darkorb', x: w.x, y: w.y, vx: w.dir * 260, vy: 80, w: 18, h: 18, dmg: 12, life: 2.0, sourceEnemyId: w.id });
       }
     }
 
@@ -1942,12 +2295,17 @@ export function step(g: Game, i: Input, dt: number): GameEvent[] {
     }
   }
 
-  // 5. Update Hazards
+  // 5. Update Hazards (including Explosive Elite Bombs)
   const aliveHazards: HazardZone[] = [];
   for (const hz of g.hazards) {
     hz.life -= dt;
     if (hz.delay > 0) {
       hz.delay = Math.max(0, hz.delay - dt);
+      if (hz.delay <= 0 && hz.kind === 'bomb' && !hz.detonated) {
+        hz.detonated = true;
+        hz.life = Math.min(hz.life, 0.22);
+        ev.push({ type: 'eliteExplode', x: hz.x, y: FLOOR - 36, affix: 'explosive' });
+      }
     } else {
       hz.tickCd = Math.max(0, hz.tickCd - dt);
     }
@@ -2006,6 +2364,16 @@ export function step(g: Game, i: Input, dt: number): GameEvent[] {
             }
           }
         }
+        if (!g.bossActive && g.totems.length > 0) {
+          for (const tm of g.totems.slice()) {
+            const tTid = -10000 - tm.id;
+            if (tm.hp > 0 && pr.hitTargetIds.indexOf(tTid) === -1 && overlap(swept, box(tm.x, tm.y, tm.w, tm.h))) {
+              pr.hitTargetIds.push(tTid);
+              hitAny = true;
+              applyDamageToTotem(g, tm, pr.dmg, 'proj', pr.vx >= 0 ? 1 : -1, ev, 1);
+            }
+          }
+        }
         if (hitAny && !pr.pierce) {
           pr.hit = true;
           if (pr.castId !== undefined) {
@@ -2048,11 +2416,11 @@ export function step(g: Game, i: Input, dt: number): GameEvent[] {
   }
   if (g.bossActive) {
     if (b.phase === 'attack' && !b.attackHitDone && b.shieldStanceT <= 0 && b.counterStanceT <= 0) {
-      const cfg = getBossConfig(b.id);
-      const mv = cfg.moves.find((m) => m.id === b.moveId);
-      const dmg = mv ? mv.dmg : 20;
-      if (b.attack === 'swipe') hazards.push({ rect: swipeBox(g), dmg, source: 'swipe', unblockable: b.unblockable });
-      else hazards.push({ rect: bossRect, dmg, source: b.attack, unblockable: b.unblockable });
+      const mv = getBossMove(b.id, b.moveId);
+      if (!mv.rangedOnly && mv.dmg > 0) {
+        if (b.attack === 'swipe') hazards.push({ rect: swipeBox(g), dmg: mv.dmg, source: 'swipe', unblockable: b.unblockable });
+        else hazards.push({ rect: bossRect, dmg: mv.dmg, source: b.attack, unblockable: b.unblockable });
+      }
     }
   } else {
     for (const e of g.enemies) {
@@ -2071,6 +2439,26 @@ export function step(g: Game, i: Input, dt: number): GameEvent[] {
   const pBody = box(p.x, p.y, 24, 46);
   const overlapping = hazards.filter((h) => overlap(h.rect, pBody));
   const hitHazard = overlapping[0];
+
+  const tryEnemyLeech = (hz: Hazard) => {
+    let src: Enemy | undefined = hz.enemyRef;
+    if (!src && hz.projRef?.sourceEnemyId !== undefined) {
+      const sid = hz.projRef.sourceEnemyId;
+      for (let i = 0; i < g.enemies.length; i++) {
+        if (g.enemies[i].id === sid) {
+          src = g.enemies[i];
+          break;
+        }
+      }
+    }
+    if (!src || src.eliteAffix !== 'leech' || src.hp <= 0 || src.leechCd > 0) return;
+    const healAmt = Math.max(2, Math.round(src.maxHp * 0.14 * 10) / 10);
+    const healed = Math.round(Math.min(src.maxHp - src.hp, healAmt) * 10) / 10;
+    if (healed <= 0) return;
+    src.hp = Math.min(src.maxHp, src.hp + healed);
+    src.leechCd = 1.2;
+    ev.push({ type: 'enemyHeal', x: src.x, y: src.y - src.h * 0.6, dmg: healed, affix: 'leech' });
+  };
 
   if (hitHazard) {
     if (p.dashT > 0 || p.ultiT > 0) {
@@ -2149,6 +2537,7 @@ export function step(g: Game, i: Input, dt: number): GameEvent[] {
     } else if (!hitHazard.unblockable && p.blocking && p.inv <= 0) {
       const taken = Math.max(1, Math.round(hitHazard.dmg * (1 - skin.blockReduction)));
       if (g.mode !== 'training') p.hp = subHp(p.hp, taken);
+      tryEnemyLeech(hitHazard);
       p.guard = Math.max(0, p.guard - Math.round(32 * mods.blockGuardLossMult));
       p.inv = 0.38;
       p.vx = -(hitHazard.rect.x + hitHazard.rect.w / 2 >= p.x ? 1 : -1) * 200;
@@ -2167,7 +2556,7 @@ export function step(g: Game, i: Input, dt: number): GameEvent[] {
       if (hitHazard.projRef) g.projs = g.projs.filter((pr) => pr !== hitHazard.projRef);
       else if (hitHazard.enemyRef) hitHazard.enemyRef.attackHitDone = true;
       else if (hitHazard.hzRef) hitHazard.hzRef.tickCd = 0.65;
-      else b.attackHitDone = true;
+      else if (g.bossActive && hitHazard.source !== 'trap') b.attackHitDone = true;
 
       ev.push({ type: 'block', x: p.x + p.face * 14, y: p.y - 24, dmg: taken, dir: p.face, stageIndex: g.stageIndex, source: hitHazard.source });
 
@@ -2189,6 +2578,7 @@ export function step(g: Game, i: Input, dt: number): GameEvent[] {
         g.hitTakenInStage = true;
         g.hitTakenInSeg = true;
       }
+      tryEnemyLeech(hitHazard);
       p.inv = 0.85;
       p.hitFlash = 0.2;
       p.vx = -(hitHazard.rect.x + hitHazard.rect.w / 2 >= p.x ? 1 : -1) * (hyperArmor ? 110 : 250);
@@ -2208,7 +2598,7 @@ export function step(g: Game, i: Input, dt: number): GameEvent[] {
       if (hitHazard.projRef) g.projs = g.projs.filter((pr) => pr !== hitHazard.projRef);
       else if (hitHazard.enemyRef) hitHazard.enemyRef.attackHitDone = true;
       else if (hitHazard.hzRef) hitHazard.hzRef.tickCd = 0.65;
-      else b.attackHitDone = true;
+      else if (g.bossActive && hitHazard.source !== 'trap') b.attackHitDone = true;
 
       ev.push({
         type: 'hurt',

@@ -51,9 +51,35 @@ export type BoonId =
   | 'speed_flow'
   | 'blood_pact';
 
+export type EliteAffix = 'frenzy' | 'armored' | 'explosive' | 'leech';
+export type WaveObjective = 'eliminate' | 'survive' | 'destroyTotem';
+export type BossPoseId =
+  | 'idle0'
+  | 'idle1'
+  | 'windup_high'
+  | 'windup_low'
+  | 'windup_cast'
+  | 'windup_feint'
+  | 'attack_slash'
+  | 'attack_heavy'
+  | 'attack_dash'
+  | 'attack_cast'
+  | 'special'
+  | 'stagger';
+export type BossTelegraph =
+  | 'arc'
+  | 'overhead'
+  | 'lane'
+  | 'ring'
+  | 'pillars'
+  | 'feint'
+  | 'clone'
+  | 'guard'
+  | 'radial';
+
 export type GameMode = 'story' | 'bossRush' | 'ngPlus' | 'training';
 export type GameState = 'play' | 'boonPick' | 'gate' | 'stageClear' | 'respawn' | 'won' | 'lost';
-export type Phase = 'idle' | 'windup' | 'attack' | 'recover' | 'stagger';
+export type Phase = 'idle' | 'windup' | 'feint' | 'attack' | 'recover' | 'stagger';
 export type Attack = 'charge' | 'slam' | 'swipe';
 export type TrainingDummyMode = 'idle' | 'attack' | 'unblockable';
 
@@ -85,7 +111,7 @@ export type ProjectileKind =
   | 'darkorb'
   | 'bolt';
 
-export type HazardKind = 'fire' | 'lava' | 'curse' | 'pillar' | 'warning';
+export type HazardKind = 'fire' | 'lava' | 'curse' | 'pillar' | 'warning' | 'bomb';
 export type TrapKind = 'spikes' | 'fireVent';
 export type ChestRewardKind = 'materials' | 'heal' | 'runeShard';
 
@@ -123,6 +149,7 @@ export type Projectile = {
   pierce?: boolean;
   hitTargetIds: number[];
   castId?: number;
+  sourceEnemyId?: number;
 };
 
 export type HazardZone = {
@@ -139,6 +166,32 @@ export type HazardZone = {
   dmg: number;
   tickCd: number;
   unblockable: boolean;
+  detonated?: boolean;
+};
+
+export type PendingSpawn = {
+  id: number;
+  kind: EnemyKind;
+  x: number;
+  y: number;
+  delay: number;
+  maxDelay: number;
+  eliteAffix?: EliteAffix;
+  isMiniBoss?: boolean;
+  name?: string;
+};
+
+export type SummonTotem = {
+  id: number;
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+  hp: number;
+  maxHp: number;
+  hitFlash: number;
+  summonT: number;
+  summonInterval: number;
 };
 
 export type Platform = {
@@ -186,11 +239,15 @@ export type Enemy = {
   kind: EnemyKind;
   name?: string;
   isMiniBoss?: boolean;
+  eliteAffix?: EliteAffix;
   x: number;
   y: number;
   baseY: number;
   hp: number;
   maxHp: number;
+  armorHp: number;
+  armorMax: number;
+  leechCd: number;
   posture: number;
   maxPosture: number;
   postureDecayT: number;
@@ -241,6 +298,8 @@ export type BossState = {
   lastMoveId: string;
   moveCds: Record<string, number>;
   comboLeft: number;
+  chainDepth: number;
+  feintDone: boolean;
   t: number;
   windupMax: number;
   dir: -1 | 1;
@@ -302,6 +361,8 @@ export type EvType =
   | 'hurt'
   | 'slam'
   | 'bossWindup'
+  | 'bossFeint'
+  | 'bossAttack'
   | 'unblockableWarn'
   | 'bossPhaseChange'
   | 'bossCounter'
@@ -315,6 +376,13 @@ export type EvType =
   | 'boonReady'
   | 'challengeComplete'
   | 'enemyDead'
+  | 'enemyHeal'
+  | 'eliteExplodeWarn'
+  | 'eliteExplode'
+  | 'reinforcementWarn'
+  | 'reinforcementSpawn'
+  | 'totemHit'
+  | 'totemDestroyed'
   | 'checkpoint'
   | 'respawnStart'
   | 'respawned'
@@ -347,4 +415,8 @@ export type GameEvent = {
   label?: string;
   rewardType?: ChestRewardKind;
   bossId?: BossId;
+  affix?: EliteAffix;
+  moveId?: string;
+  telegraph?: BossTelegraph;
+  waveNum?: number;
 };

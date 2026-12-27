@@ -1,6 +1,6 @@
 import Phaser from 'phaser';
 import { gameViewport } from './viewport';
-import { getBossConfig } from './bosses';
+import { getBossConfig, getBossMove } from './bosses';
 import { frameCombat } from './combat-camera';
 import {
   ACTION_BUTTON_LIST,
@@ -151,6 +151,8 @@ class Fight extends Phaser.Scene {
   projSprites: Phaser.GameObjects.Sprite[] = [];
   cloneSprites: Phaser.GameObjects.Sprite[] = [];
   chestSprites: Phaser.GameObjects.Sprite[] = [];
+  totemSprites: Phaser.GameObjects.Sprite[] = [];
+  eliteTagPool: Phaser.GameObjects.Text[] = [];
 
   // Modals
   forgeModal!: ForgeModal;
@@ -323,6 +325,22 @@ class Fight extends Phaser.Scene {
         .setOrigin(0.5, 0.94)
         .setScale(PLAYER_SCALE)
         .setDepth(15);
+
+      for (let i = 0; i < 8; i++) {
+        const tag = this.add
+          .text(0, 0, '', {
+            fontFamily: FONT,
+            fontSize: '10px',
+            fontStyle: 'bold',
+            color: '#ffffff',
+            stroke: '#090912',
+            strokeThickness: 3,
+          })
+          .setOrigin(0.5, 1)
+          .setDepth(36)
+          .setVisible(false);
+        this.eliteTagPool.push(tag);
+      }
 
       this.respawnVeil = this.add
         .rectangle(W / 2, H / 2, W + 80, H + 80, 0x060812, 0)
@@ -1331,6 +1349,8 @@ class Fight extends Phaser.Scene {
     this.forAllProjSprites((sp) => sp.setVisible(false));
     this.forAllCloneSprites((sp) => sp.setVisible(false));
     this.forAllChestSprites((sp) => sp.setVisible(false));
+    this.forAllTotemSprites((sp) => sp.setVisible(false));
+    for (let i = 0; i < this.eliteTagPool.length; i++) this.eliteTagPool[i].setVisible(false);
     this.playerSprite.setVisible(false);
     this.auraGfx.clear();
     this.teleGfx.clear();
@@ -1364,6 +1384,8 @@ class Fight extends Phaser.Scene {
     this.forAllProjSprites((sp) => sp.setVisible(false));
     this.forAllCloneSprites((sp) => sp.setVisible(false));
     this.forAllChestSprites((sp) => sp.setVisible(false));
+    this.forAllTotemSprites((sp) => sp.setVisible(false));
+    for (let i = 0; i < this.eliteTagPool.length; i++) this.eliteTagPool[i].setVisible(false);
     this.auraGfx.clear();
     this.teleGfx.clear();
     this.platformGfx.clear();
@@ -1467,6 +1489,9 @@ class Fight extends Phaser.Scene {
   }
   private forAllChestSprites(fn: (s: Phaser.GameObjects.Sprite) => void) {
     for (const sp of this.chestSprites) fn(sp);
+  }
+  private forAllTotemSprites(fn: (s: Phaser.GameObjects.Sprite) => void) {
+    for (const sp of this.totemSprites) fn(sp);
   }
 
   private clearActiveTouches() {
@@ -2107,6 +2132,67 @@ class Fight extends Phaser.Scene {
           this.vfx.spawnStarburst(ex, ey, 34, e.unblockable ? 0xff4d4f : 0xffe066, 0xffffff, 4);
           break;
         }
+        case 'bossFeint': {
+          this.sfx.feint();
+          this.vfx.spawnRing(ex, ey, 44, 0xffe066, 2.5, 0.2);
+          this.vfx.spawnText(ex, ey - 38, 'ĐÒN GIẢ!', '#ffd43b', 13, true, 0.55);
+          break;
+        }
+        case 'bossAttack': {
+          const mv = e.moveId ? getBossMove(b.id, e.moveId) : getBossMove(b.id, b.moveId);
+          const col = mv.unblockable
+            ? 0xff4d4f
+            : b.id === 'sword_spirit'
+              ? 0x66d9e8
+              : b.id === 'red_executioner' || b.id === 'lava_colossus'
+                ? 0xff922b
+                : b.id === 'shadow_king' || b.id === 'dark_lord'
+                  ? 0xda77f2
+                  : 0xdce4eb;
+          this.vfx.spawnBossFx(ex + dir * 24, mv.fxId === 'ground-slam' ? FLOOR : ey + 28, dir, mv.fxId, col);
+          break;
+        }
+        case 'reinforcementWarn': {
+          this.sfx.reinforcementWarn();
+          this.vfx.spawnText(W / 2, 134, `VIỆN BINH ĐỢT ${e.waveNum ?? ''}!`, '#ffa94d', 16, true, 1.0, true);
+          break;
+        }
+        case 'reinforcementSpawn': {
+          this.vfx.spawnRing(ex, FLOOR - 24, 54, 0xda77f2, 3, 0.28);
+          this.vfx.spawnHitSparks(ex, FLOOR - 24, 0, 8, 0xe599f7, true);
+          break;
+        }
+        case 'eliteExplodeWarn': {
+          this.sfx.bombTick();
+          this.vfx.spawnRing(ex, FLOOR - 16, 48, 0xff6b35, 3, 0.35);
+          this.vfx.spawnText(ex, FLOOR - 54, 'SẮP NỔ!', '#ff922b', 13, true, 0.65);
+          break;
+        }
+        case 'eliteExplode': {
+          this.sfx.slam();
+          this.haptics.slam();
+          this.vfx.spawnBombExplosion(ex, ey);
+          break;
+        }
+        case 'enemyHeal': {
+          this.vfx.spawnRing(ex, ey, 34, 0x51cf66, 2.5, 0.28);
+          this.vfx.spawnText(ex, ey - 22, `+${e.dmg}`, '#69db7c', 12, false, 0.55);
+          break;
+        }
+        case 'totemHit': {
+          this.sfx.shieldClank();
+          this.vfx.spawnHitSparks(ex, ey, dir, 10, 0xda77f2, true);
+          this.vfx.spawnText(ex, ey - 20, `-${e.dmg}`, '#e599f7', 14, true, 0.55);
+          break;
+        }
+        case 'totemDestroyed': {
+          this.sfx.totemBreak();
+          this.haptics.postureBreak();
+          this.vfx.spawnPhaseBurst(ex, ey, 0xda77f2);
+          this.vfx.addCameraPunch(dir * 7, -2, 0.45, 0.024);
+          this.vfx.spawnText(ex, ey - 36, 'PHÁ TRỤ!', '#ffe066', 18, true, 0.9);
+          break;
+        }
         case 'checkpoint': {
           this.sfx.checkpoint();
           this.haptics.perfectBlock();
@@ -2287,8 +2373,9 @@ class Fight extends Phaser.Scene {
     const b = this.g.b;
     if (b.phase === 'stagger') return 'stagger';
     if (b.shieldStanceT > 0 || b.counterStanceT > 0 || b.armorExposedT > 0) return 'special';
-    if (b.phase === 'windup') return 'windup';
-    if (b.phase === 'attack') return 'attack';
+    if (b.phase === 'feint') return 'windup_feint';
+    if (b.phase === 'windup') return getBossMove(b.id, b.moveId).windupPose;
+    if (b.phase === 'attack') return getBossMove(b.id, b.moveId).attackPose;
     return Math.floor(this.animTime * 2.2) % 2 === 0 ? 'idle0' : 'idle1';
   }
 
@@ -2425,7 +2512,7 @@ class Fight extends Phaser.Scene {
       const gateOpen = this.g.state === 'gate' || this.g.state === 'stageClear';
       const portalText = this.g.state === 'stageClear' ? 'ẢI TIẾP ▶' : 'TIẾP ▶';
       const vfxDt = frozen ? rawDt * 0.25 : rawDt;
-      const { p, b, enemies, projs, bossActive } = this.g;
+      const { p, b, enemies, projs, totems, pendingSpawns, bossActive } = this.g;
       let left = p.x;
       let right = p.x;
       let top = p.y - this.playerSprite.displayHeight * 0.8;
@@ -2437,6 +2524,14 @@ class Fight extends Phaser.Scene {
       for (const enemy of enemies) {
         left = Math.min(left, enemy.x);
         right = Math.max(right, enemy.x);
+      }
+      for (const tm of totems) {
+        left = Math.min(left, tm.x);
+        right = Math.max(right, tm.x);
+      }
+      for (const ps of pendingSpawns) {
+        left = Math.min(left, ps.x);
+        right = Math.max(right, ps.x);
       }
       for (const proj of projs) {
         if (proj.x < 0 || proj.x > W) continue;
@@ -2498,6 +2593,26 @@ class Fight extends Phaser.Scene {
       }
     }
 
+    // Summoning totem sprites
+    while (this.totemSprites.length < this.g.totems.length) {
+      const sp = this.add.sprite(0, FLOOR, ATLAS_KEY, 'totem_active').setOrigin(0.5, 0.96).setScale(1.12).setDepth(11);
+      this.attachWorld(sp);
+      this.totemSprites.push(sp);
+    }
+    for (let i = 0; i < this.totemSprites.length; i++) {
+      const sp = this.totemSprites[i];
+      if (this.g.state !== 'stageClear' && i < this.g.totems.length) {
+        const tm = this.g.totems[i];
+        const frame = tm.hitFlash > 0 ? 'totem_active_w' : 'totem_active';
+        if (sp.frame.name !== frame) sp.setFrame(frame);
+        sp.setVisible(true).setPosition(tm.x, tm.y + 2);
+        this.vfx.queueLightPool(tm.x, tm.y - 42, 54, 60, 0xda77f2, 0.2 + 0.08 * Math.sin(this.animTime * 9 + tm.id));
+        this.vfx.queueLightPool(tm.x, FLOOR + 2, 72, 16, 0xae3ec9, 0.24);
+      } else {
+        sp.setVisible(false);
+      }
+    }
+
     // Player sprite
     const pBaseKey = `p_${this.g.skinId}_${this.g.weaponId}_${this.getPlayerPose()}`;
     const pFrame = p.hitFlash > 0 ? `${pBaseKey}_w` : pBaseKey;
@@ -2528,12 +2643,23 @@ class Fight extends Phaser.Scene {
         const frame = e.hitFlash > 0 ? `${baseKey}_w` : baseKey;
         if (sp.frame.name !== frame) sp.setFrame(frame);
         const miniScale = e.isMiniBoss ? 1.18 : 1;
+        const eliteScale = e.eliteAffix ? 1.12 : 1;
+        const affixTint =
+          e.eliteAffix === 'frenzy'
+            ? 0xffa8a8
+            : e.eliteAffix === 'armored'
+              ? 0xd0ebff
+              : e.eliteAffix === 'explosive'
+                ? 0xffd8a8
+                : e.eliteAffix === 'leech'
+                  ? 0xb2f2bb
+                  : 0xffffff;
         sp.setVisible(true)
           .setPosition(e.x, e.y + 2)
           .setFlipX(e.dir < 0)
-          .setScale(cfg.scale * miniScale * FIGHT_SPRITE_SCALE)
+          .setScale(cfg.scale * miniScale * eliteScale * FIGHT_SPRITE_SCALE)
           .setAlpha(e.stealthT > 0 ? 0.35 : 1)
-          .setTint(e.chillT > 0 ? 0x99e9f2 : e.burnStacks > 0 ? 0xffc078 : 0xffffff)
+          .setTint(e.chillT > 0 ? 0x99e9f2 : e.burnStacks > 0 ? 0xffc078 : affixTint)
           .setAngle(e.phase === 'stagger' ? -e.dir * 8 : e.phase === 'attack' && e.kind === 'dasher' ? e.dir * 8 : 0);
       } else {
         sp.setVisible(false);
@@ -2552,6 +2678,7 @@ class Fight extends Phaser.Scene {
         .setPosition(b.x, b.y + 2)
         .setFlipX(b.dir < 0)
         .setScale(bCfg.scale * FIGHT_SPRITE_SCALE * this.bSquashX, bCfg.scale * FIGHT_SPRITE_SCALE * this.bSquashY)
+        .setAlpha(b.phase === 'feint' ? 0.78 + 0.22 * Math.sin(this.animTime * 42) : 1)
         .setTint(b.chillT > 0 ? 0x99e9f2 : b.burnStacks > 0 ? 0xffc078 : 0xffffff)
         .setAngle(b.phase === 'stagger' ? -b.dir * 8 : b.phase === 'attack' && b.attack === 'charge' ? b.dir * 6 : 0);
     }
@@ -2566,7 +2693,16 @@ class Fight extends Phaser.Scene {
       const sp = this.cloneSprites[i];
       if (this.g.bossActive && i < this.g.bossClones.length) {
         const cl = this.g.bossClones[i];
-        const pose: BossPose = cl.phase === 'windup' ? 'windup' : cl.phase === 'attack' ? 'attack' : 'idle0';
+        const pose: BossPose =
+          cl.phase === 'windup'
+            ? cl.attack === 'wave'
+              ? 'windup_cast'
+              : 'windup_low'
+            : cl.phase === 'attack'
+              ? cl.attack === 'wave'
+                ? 'attack_cast'
+                : 'attack_slash'
+              : 'idle0';
         const frame = cl.hitFlash > 0 ? `boss_${b.id}_${pose}_w` : `boss_${b.id}_${pose}`;
         if (sp.frame.name !== frame) sp.setFrame(frame);
         sp.setVisible(true)
@@ -2644,6 +2780,26 @@ class Fight extends Phaser.Scene {
       pg.lineStyle(1, 0x0b0e14).strokeRect(left, pl.y, pl.w, 10);
     }
 
+    // Pending reinforcement spawn portals (telegraph position before arrival)
+    for (const ps of this.g.pendingSpawns) {
+      const frac = Math.max(0, Math.min(1, ps.delay / Math.max(0.1, ps.maxDelay)));
+      const pCol =
+        ps.eliteAffix === 'frenzy'
+          ? 0xff5a4f
+          : ps.eliteAffix === 'armored'
+            ? 0x74c0fc
+            : ps.eliteAffix === 'explosive'
+              ? 0xff922b
+              : ps.eliteAffix === 'leech'
+                ? 0x51cf66
+                : 0xda77f2;
+      const pulse = 0.45 + 0.35 * Math.sin(this.animTime * 20 + ps.id);
+      hg.fillStyle(pCol, 0.2 * pulse).fillRect(ps.x - 16, ps.y - 108, 32, 108);
+      hg.fillStyle(pCol, 0.34 * pulse).fillEllipse(ps.x, ps.y + 2, 46, 12);
+      hg.lineStyle(2.5, pCol, 0.9).strokeEllipse(ps.x, ps.y + 2, 20 + 36 * frac, 6 + 10 * frac);
+      hg.lineStyle(1.5, 0xffffff, 0.7).strokeEllipse(ps.x, ps.y - 26, 10 + 18 * frac, 10 + 18 * frac);
+    }
+
     // Arena cyclic traps (physics uses centered tr.x)
     for (const tr of this.g.traps) {
       const left = tr.x - tr.w * 0.5;
@@ -2670,8 +2826,24 @@ class Fight extends Phaser.Scene {
       }
     }
 
-    // Active / warning hazard zones (fire, lava, curse, pillars)
+    // Active / warning hazard zones (fire, lava, curse, pillars, explosive elite bombs)
     for (const hz of this.g.hazards) {
+      if (hz.kind === 'bomb') {
+        const rad = hz.w * 0.5;
+        const cy = hz.y - rad * 0.55;
+        if (hz.delay > 0) {
+          const frac = Math.max(0, Math.min(1, hz.delay / Math.max(0.1, hz.maxLife)));
+          const blink = 0.35 + 0.4 * Math.sin(this.animTime * (16 + (1 - frac) * 28));
+          hg.fillStyle(0xff4d4f, 0.24 * blink).fillCircle(hz.x, cy, rad);
+          hg.lineStyle(2.5, 0xff922b, 0.92).strokeCircle(hz.x, cy, rad);
+          hg.lineStyle(2, 0xffe066, 0.88).strokeCircle(hz.x, cy, Math.max(8, rad * frac));
+          hg.lineStyle(3, 0xff3b3b, 0.95).lineBetween(hz.x - 9, cy - 9, hz.x + 9, cy + 9).lineBetween(hz.x + 9, cy - 9, hz.x - 9, cy + 9);
+        } else {
+          hg.fillStyle(0xff5a1f, 0.66).fillCircle(hz.x, cy, rad);
+          hg.fillStyle(0xffe066, 0.58).fillCircle(hz.x, cy, rad * 0.58);
+        }
+        continue;
+      }
       const col = hz.kind === 'curse' ? 0xae3ec9 : hz.kind === 'lava' ? 0xe8590c : hz.kind === 'pillar' ? 0xff922b : 0xff6b35;
       if (hz.delay > 0) {
         const pulse = 0.25 + 0.25 * Math.sin(this.animTime * 26);
@@ -2693,10 +2865,28 @@ class Fight extends Phaser.Scene {
     tg.clear();
     ag.clear();
 
+    for (let i = 0; i < this.eliteTagPool.length; i++) this.eliteTagPool[i].setVisible(false);
+    let tagIdx = 0;
+
     const pShadow = Math.max(0.35, 1 - (FLOOR - p.y) / 220);
     ag.fillStyle(0x05060c, 0.44).fillEllipse(p.x, FLOOR + 2, 36 * pShadow, 8 * pShadow);
 
-    // Enemy shadows, mini HP/posture bars, warden links & telegraphs (incl. Dark Lord wisps)
+    // Summoning totems HP + summon countdown bar
+    if (this.g.state !== 'stageClear' && this.g.totems.length > 0) {
+      for (const tm of this.g.totems) {
+        ag.fillStyle(0x05060c, 0.5).fillEllipse(tm.x, FLOOR + 2, tm.w * 1.4, 10);
+        const bw = 44;
+        const bx = tm.x - bw / 2;
+        const by = tm.y - tm.h - 18;
+        ag.fillStyle(0x0a0d19, 0.88).fillRect(bx - 1, by - 1, bw + 2, 7);
+        ag.fillStyle(0xda77f2).fillRect(bx, by, bw * Math.max(0, tm.hp / Math.max(1, tm.maxHp)), 5);
+        const sumRatio = Math.max(0, Math.min(1, 1 - tm.summonT / Math.max(0.2, tm.summonInterval)));
+        ag.fillStyle(0x161b26, 0.85).fillRect(bx - 1, by + 7, bw + 2, 3);
+        ag.fillStyle(0xff8787).fillRect(bx, by + 7.5, bw * sumRatio, 2);
+      }
+    }
+
+    // Enemy shadows, elite affix visual rings/tags, mini HP/posture/armor bars, warden links & telegraphs
     if (this.g.state !== 'stageClear' && this.g.enemies.length > 0) {
       let firstWarden: Enemy | null = null;
       for (let i = 0; i < this.g.enemies.length; i++) {
@@ -2713,21 +2903,80 @@ class Fight extends Phaser.Scene {
         }
         ag.fillStyle(0x05060c, 0.44).fillEllipse(e.x, FLOOR + 2, e.w * 1.15, 9);
 
-        // Mini HP bar + Posture bar for elites/mini-bosses
-        const bw = e.kind === 'brute' || e.isMiniBoss ? 48 : 34;
+        // Unmistakable visual signifiers for the 4 elite affixes
+        if (e.eliteAffix) {
+          const cy = e.y - e.h * 0.5;
+          if (e.eliteAffix === 'frenzy') {
+            const rad = 22 + 3 * Math.sin(this.animTime * 22);
+            ag.lineStyle(2, 0xff4d4f, 0.85).strokeCircle(e.x, cy, rad);
+            for (let k = 0; k < 6; k++) {
+              const a = this.animTime * 6 + (k * Math.PI) / 3;
+              ag.lineStyle(2, 0xff8787, 0.9).lineBetween(e.x + Math.cos(a) * rad, cy + Math.sin(a) * rad, e.x + Math.cos(a) * (rad + 7), cy + Math.sin(a) * (rad + 7));
+            }
+          } else if (e.eliteAffix === 'armored') {
+            const r = 24;
+            ag.lineStyle(2.5, e.armorHp > 0 ? 0x74c0fc : 0x5c6670, e.armorHp > 0 ? 0.88 : 0.35).beginPath();
+            for (let k = 0; k < 6; k++) {
+              const a = -Math.PI / 2 + (k * Math.PI) / 3;
+              const hx = e.x + Math.cos(a) * r;
+              const hy = cy + Math.sin(a) * r;
+              if (k === 0) ag.moveTo(hx, hy);
+              else ag.lineTo(hx, hy);
+            }
+            ag.closePath().strokePath();
+          } else if (e.eliteAffix === 'explosive') {
+            const ep = 0.5 + 0.5 * Math.sin(this.animTime * 18);
+            ag.fillStyle(0xff6b35, 0.16 + 0.14 * ep).fillCircle(e.x, cy, 18 + 4 * ep);
+            ag.lineStyle(2, 0xffa94d, 0.85).strokeCircle(e.x, cy, 16 + 5 * ep);
+          } else if (e.eliteAffix === 'leech') {
+            for (let k = 0; k < 3; k++) {
+              const a = this.animTime * 4.5 + (k * Math.PI * 2) / 3;
+              ag.fillStyle(0x51cf66, 0.95).fillCircle(e.x + Math.cos(a) * 23, cy + Math.sin(a) * 14, 3.5);
+            }
+          }
+        }
+
+        // Mini HP bar + Posture bar + Armored elite bar
+        const bw = e.kind === 'brute' || e.isMiniBoss || e.eliteAffix ? 48 : 34;
         const bx = e.x - bw / 2;
         const by = e.y - e.h - 14;
         ag.fillStyle(0x0a0d19, 0.85).fillRect(bx - 1, by - 1, bw + 2, 6);
         ag.fillStyle(e.isMiniBoss ? 0xff922b : 0xe03131).fillRect(bx, by, bw * Math.max(0, e.hp / e.maxHp), 4);
-        if (e.maxPosture >= 40 || e.posture > 0) {
+        let extraTop = by - 3;
+        if (e.armorMax > 0) {
+          ag.fillStyle(0x101c28, 0.9).fillRect(bx - 1, by + 6, bw + 2, 3.5);
+          ag.fillStyle(0x74c0fc).fillRect(bx, by + 6.5, bw * Math.max(0, Math.min(1, e.armorHp / e.armorMax)), 2.5);
+        } else if (e.maxPosture >= 40 || e.posture > 0) {
           ag.fillStyle(0x161b26, 0.85).fillRect(bx - 1, by + 6, bw + 2, 3);
           ag.fillStyle(e.canExecute ? 0xffe066 : 0xffa94d).fillRect(bx, by + 6.5, bw * Math.min(1, e.posture / Math.max(1, e.maxPosture)), 2);
+        }
+
+        if (e.eliteAffix && tagIdx < this.eliteTagPool.length) {
+          const tag = this.eliteTagPool[tagIdx++];
+          const label =
+            e.eliteAffix === 'frenzy'
+              ? 'CUỒNG'
+              : e.eliteAffix === 'armored'
+                ? 'GIÁP'
+                : e.eliteAffix === 'explosive'
+                  ? 'NỔ'
+                  : 'HỒI';
+          const col =
+            e.eliteAffix === 'frenzy'
+              ? '#ff8787'
+              : e.eliteAffix === 'armored'
+                ? '#74c0fc'
+                : e.eliteAffix === 'explosive'
+                  ? '#ffa94d'
+                  : '#69db7c';
+          tag.setText(label).setColor(col).setPosition(e.x, extraTop).setVisible(true);
+          extraTop -= 12;
         }
 
         // Dualblades marks pips
         if (e.marks > 0) {
           for (let m = 0; m < Math.min(5, e.marks); m++) {
-            ag.fillStyle(0xe599f7).fillCircle(bx + 4 + m * 7, by - 6, 2.5);
+            ag.fillStyle(0xe599f7).fillCircle(bx + 4 + m * 7, extraTop - 3, 2.5);
           }
         }
 
@@ -2793,30 +3042,89 @@ class Fight extends Phaser.Scene {
         ag.lineStyle(4, 0xffe066, pulse).strokeCircle(b.x, b.y - b.h * 0.52, 34);
       }
 
-      if (b.phase === 'windup') {
+      const mv = getBossMove(b.id, b.moveId);
+      if (b.phase === 'feint') {
+        const fp = 0.4 + 0.4 * Math.sin(this.animTime * 36);
+        tg.lineStyle(2.5, 0xffe066, fp).strokeCircle(b.x, b.y - b.h * 0.55, 36 + 10 * fp);
+        tg.lineStyle(2, 0xffffff, fp).lineBetween(b.x - 18, b.y - b.h - 14, b.x + 18, b.y - b.h - 14);
+      } else if (b.phase === 'windup') {
         const pulse = 0.24 + 0.16 * Math.sin(this.animTime * 28);
         const fillCol = b.unblockable ? 0xff1e1e : 0xff4d4f;
         const lineCol = b.unblockable ? 0xff6b6b : 0xffd43b;
+        const ratio = Math.max(0.2, Math.min(1, b.t / Math.max(0.01, b.windupMax)));
         tg.fillStyle(fillCol, pulse).lineStyle(2.5, lineCol, 0.85);
-        if (b.attack === 'swipe') {
-          const r = swipeBox(this.g);
-          tg.fillRect(r.x, r.y, r.w, r.h).strokeRect(r.x, r.y, r.w, r.h);
-        } else if (b.attack === 'charge') {
-          const br = bossBodyBox(this.g);
-          const lx = b.dir > 0 ? b.x : 0;
-          const lw = b.dir > 0 ? W - b.x : b.x;
-          tg.fillRect(lx, FLOOR - b.chargeH, lw, b.chargeH).strokeRect(lx, FLOOR - br.h, lw, b.chargeH);
-        } else if (b.attack === 'slam') {
-          const ratio = Math.max(0.25, b.t / Math.max(0.01, b.windupMax));
-          tg.fillEllipse(b.toX, FLOOR + 2, b.w * (1.2 + ratio * 0.6), 24);
-          tg.strokeEllipse(b.toX, FLOOR + 2, b.w * 1.1, 18);
+        switch (mv.telegraph) {
+          case 'arc': {
+            const r = swipeBox(this.g);
+            const cx = b.x + b.dir * 22;
+            const cy = FLOOR - 42;
+            tg.beginPath();
+            tg.arc(cx, cy, Math.max(46, r.w * 0.72), b.dir > 0 ? -1.15 : Math.PI - 0.85, b.dir > 0 ? 0.85 : Math.PI + 1.15, false);
+            tg.strokePath();
+            tg.fillStyle(fillCol, pulse * 0.75).fillRect(r.x, r.y, r.w, r.h);
+            break;
+          }
+          case 'overhead': {
+            const r = swipeBox(this.g);
+            tg.fillStyle(fillCol, pulse).fillRect(r.x, r.y - 36, r.w, r.h + 36);
+            tg.lineStyle(3, lineCol, 0.92).strokeRect(r.x, r.y - 36, r.w, r.h + 36);
+            tg.lineStyle(3, 0xffffff, 0.85).lineBetween(r.x + r.w * 0.5, r.y - 54, r.x + r.w * 0.5, FLOOR - 4);
+            break;
+          }
+          case 'lane': {
+            const br = bossBodyBox(this.g);
+            const lx = b.dir > 0 ? b.x : 0;
+            const lw = b.dir > 0 ? W - b.x : b.x;
+            tg.fillRect(lx, FLOOR - b.chargeH, lw, b.chargeH).strokeRect(lx, FLOOR - br.h, lw, b.chargeH);
+            for (let ax = lx + 30; ax < lx + lw - 12; ax += 48) {
+              tg.lineStyle(2, lineCol, 0.72).lineBetween(ax, FLOOR - b.chargeH * 0.5, ax + b.dir * 16, FLOOR - b.chargeH * 0.5);
+            }
+            break;
+          }
+          case 'ring': {
+            tg.fillEllipse(b.toX, FLOOR + 2, b.w * (1.2 + ratio * 0.8), 24);
+            tg.strokeEllipse(b.toX, FLOOR + 2, b.w * (1.1 + (1 - ratio) * 0.8), 20);
+            break;
+          }
+          case 'pillars': {
+            for (const ox of [-120, 0, 120]) {
+              const px = Math.max(40, Math.min(W - 40, b.toX + ox));
+              tg.fillStyle(fillCol, pulse * 0.75).fillRect(px - 18, FLOOR - 120, 36, 120);
+              tg.lineStyle(2, lineCol, 0.85).strokeRect(px - 18, FLOOR - 120, 36, 120);
+            }
+            break;
+          }
+          case 'feint': {
+            tg.lineStyle(2.5, 0xffe066, 0.8).strokeCircle(b.x, b.y - b.h * 0.55, 34 + ratio * 22);
+            const r = swipeBox(this.g);
+            tg.lineStyle(2, 0xffe066, 0.55).strokeRect(r.x, r.y, r.w, r.h);
+            break;
+          }
+          case 'clone': {
+            tg.lineStyle(2.5, 0xda77f2, 0.85).strokeEllipse(b.x, FLOOR + 2, b.w * 1.6, 22);
+            tg.lineStyle(2, 0xe599f7, 0.72).strokeCircle(b.x, b.y - b.h * 0.5, 32 + (1 - ratio) * 24);
+            break;
+          }
+          case 'guard': {
+            tg.lineStyle(3.5, 0x74c0fc, 0.9).strokeCircle(b.x, b.y - b.h * 0.5, 42);
+            tg.lineStyle(4, 0xa5f3fc, 0.95).lineBetween(b.x + b.dir * 34, b.y - b.h, b.x + b.dir * 34, b.y - 4);
+            break;
+          }
+          case 'radial': {
+            const cy = b.y - b.h * 0.5;
+            for (let k = 0; k < 6; k++) {
+              const a = (k * Math.PI) / 3 + (1 - ratio) * 0.5;
+              tg.lineStyle(2.5, lineCol, 0.82).lineBetween(b.x + Math.cos(a) * 18, cy + Math.sin(a) * 18, b.x + Math.cos(a) * 62, cy + Math.sin(a) * 62);
+            }
+            break;
+          }
         }
         if (b.unblockable) {
           const gx = b.x;
           const gy = b.y - b.h - 28;
           tg.lineStyle(4, 0xff3b3b, 0.98).lineBetween(gx - 11, gy - 11, gx + 11, gy + 11).lineBetween(gx + 11, gy - 11, gx - 11, gy + 11);
         }
-      } else if (b.phase === 'attack' && b.attack === 'swipe') {
+      } else if (b.phase === 'attack' && b.attack === 'swipe' && !mv.rangedOnly && mv.dmg > 0) {
         const r = swipeBox(this.g);
         tg.fillStyle(0xff5a4f, 0.52).fillRect(r.x, r.y, r.w, r.h);
       }
@@ -3074,8 +3382,17 @@ class Fight extends Phaser.Scene {
       );
     }
 
+    let totemHpSum = 0;
+    let totemMaxSum = 0;
+    for (let i = 0; i < this.g.totems.length; i++) {
+      totemHpSum += this.g.totems[i].hp;
+      totemMaxSum += this.g.totems[i].maxHp;
+    }
+
     const key = [
       stageIndex, this.g.segmentIndex, this.g.bossActive, this.g.state, this.g.enemies.length, this.g.mode,
+      this.g.waveObjective, this.g.objectiveTimer.toFixed(1), this.g.totems.length, Math.ceil(totemHpSum),
+      this.g.pendingSpawns.length, this.g.reinforcementsLeft,
       this.g.skinId, this.g.weaponId, this.g.weaponLevel, p.hp, p.maxHp, this.playerHpTrail, p.guard, p.maxGuard,
       p.stunT > 0, p.blocking && p.parryT > 0, p.charge, p.riposteT > 0, p.bloodSeals,
       b.id, b.hp, b.maxHp, b.posture, b.armorHp, b.phase, b.phaseIdx, this.bossHpTrail, this.touchUiVisible, this.touchMove,
@@ -3125,9 +3442,19 @@ class Fight extends Phaser.Scene {
     const centerX = 248;
     const centerW = 304;
     const accent = this.g.state === 'gate' ? 0x80c6ad : this.g.bossActive ? 0xdb8375 : 0xc29b65;
-    this.drawPanelFrame(h, centerX, 10, centerW, this.g.bossActive ? 60 : 54, 0x505961, accent);
+    const hasWaveBar = !this.g.bossActive && this.g.state !== 'gate' && (this.g.waveObjective === 'survive' || this.g.waveObjective === 'destroyTotem');
+    this.drawPanelFrame(h, centerX, 10, centerW, this.g.bossActive ? 60 : hasWaveBar ? 58 : 54, 0x505961, accent);
     if (!this.g.bossActive) {
       this.setTextIfChanged(this.bossNameTxt, this.g.mode === 'training' ? 'Phòng Luyện Tập' : `Ải ${st.index + 1} · ${st.name}`);
+      if (hasWaveBar && this.g.waveObjective === 'survive') {
+        const sRatio = Math.max(0, Math.min(1, this.g.objectiveTimer / Math.max(1, this.g.objectiveDuration)));
+        h.fillStyle(0x1f2530).fillRect(centerX + 17, 30, centerW - 34, 4);
+        h.fillStyle(this.g.objectiveTimer <= 8 ? 0xffe066 : 0x76bba6).fillRect(centerX + 17, 30, (centerW - 34) * sRatio, 4);
+      } else if (hasWaveBar && this.g.waveObjective === 'destroyTotem') {
+        const tRatio = totemMaxSum > 0 ? Math.max(0, Math.min(1, totemHpSum / totemMaxSum)) : 0;
+        h.fillStyle(0x1f2530).fillRect(centerX + 17, 30, centerW - 34, 4);
+        h.fillStyle(0xda77f2).fillRect(centerX + 17, 30, (centerW - 34) * tRatio, 4);
+      }
       const segCount = st.segments.length;
       const gap = 4;
       const segmentWidth = (centerW - 34 - (segCount - 1) * gap) / segCount;
@@ -3136,15 +3463,25 @@ class Fight extends Phaser.Scene {
         h.fillStyle(done ? 0x76bba6 : i === this.g.segmentIndex ? 0xd4ad72 : 0x34434b)
           .fillRect(centerX + 17 + i * (segmentWidth + gap), 36, segmentWidth, 3);
       }
-      this.setTextIfChanged(
-        this.bossSubTxt,
+      const subText =
         this.g.state === 'gate'
           ? 'Qua cổng bên phải ›'
           : this.g.mode === 'training'
             ? 'Thử combo, Parry & phá thế'
-            : `Đợt ${this.g.segmentIndex + 1}/${waveCount} · Còn ${this.g.enemies.length} quái`,
-        this.g.state === 'gate' ? '#98dbca' : '#bfc9c1'
-      );
+            : this.g.waveObjective === 'survive'
+              ? `SỐNG SÓT: ${this.g.objectiveTimer.toFixed(1)}s · Quái: ${this.g.enemies.length}`
+              : this.g.waveObjective === 'destroyTotem'
+                ? `PHÁ TRỤ TRIỆU HỒI (${this.g.totems.length}/${this.g.totalTotems})`
+                : `Đợt ${this.g.segmentIndex + 1}/${waveCount} · Còn ${this.g.enemies.length + this.g.pendingSpawns.length} quái${this.g.reinforcementsLeft > 0 ? ` · +${this.g.reinforcementsLeft} vb` : ''}`;
+      const subCol =
+        this.g.state === 'gate'
+          ? '#98dbca'
+          : this.g.waveObjective === 'survive' && this.g.objectiveTimer <= 8
+            ? '#ffe066'
+            : this.g.waveObjective === 'destroyTotem'
+              ? '#e599f7'
+              : '#bfc9c1';
+      this.setTextIfChanged(this.bossSubTxt, subText, subCol);
     } else {
       const totalPhases = bCfg.phaseThresholds.length + 1;
       const trail = Math.max(0, Math.min(1, this.bossHpTrail / Math.max(1, b.maxHp)));
