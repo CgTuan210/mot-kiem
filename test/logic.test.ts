@@ -1,263 +1,443 @@
 import { describe, it, expect } from 'vitest';
+import { ENEMIES } from '../src/enemies';
 import {
+  BASE_PARRY_WINDOW,
   FLOOR,
-  PLAYER_MAX_HP,
-  STAGES,
-  getStageConfig,
+  GATE_TRIGGER_X,
+  SAVEPOINT_X,
+  bossBodyBox,
   newGame,
-  nextStage,
   step,
   swipeBox,
+  type GameEvent,
   type Input,
 } from '../src/logic';
+import { computeStars } from '../src/progress';
+import { SKINS } from '../src/skins';
+import { STAGES } from '../src/stages';
+import { WEAPONS } from '../src/weapons';
 
 const none: Input = { move: 0, jump: false, dash: 0, slash: false, block: false };
 
-const withWave = (stage = 1) => {
-  const g = newGame(() => 0, stage);
-  g.b.t = 99;
-  g.waves = [
-    {
-      x: g.p.x,
-      dir: -1,
-      dmg: getStageConfig(stage).atkDmg.wave,
-      speed: 360,
-      reflected: false,
-    },
-  ];
-  return g;
+const advanceFrames = (
+  g: ReturnType<typeof newGame>,
+  count: number,
+  input: Input = none,
+  dt = 0.016
+): GameEvent[] => {
+  const all: GameEvent[] = [];
+  for (let i = 0; i < count; i++) {
+    g.freeze = 0;
+    all.push(...step(g, input, dt));
+  }
+  return all;
 };
 
-describe('một kiếm — combat & progression', () => {
-  it('đứng yên trúng sóng thì mất đúng sát thương theo màn', () => {
-    const g = withWave(1);
-    const dmg = getStageConfig(1).atkDmg.wave;
-    step(g, none, 0.016);
-    expect(g.p.hp).toBe(PLAYER_MAX_HP - dmg);
+describe('một kiếm — vũ khí, skin, quái theo đợt, savepoint & world map', () => {
+  it('thông số 3 vũ khí: dmg, tốc độ chạy, dash cd, range, hitstop', () => {
+    expect(WEAPONS.sword.comboDmg).toEqual([1, 1, 2]);
+    expect(WEAPONS.sword.slashCd).toBe(0.28);
+    expect(WEAPONS.sword.range).toBe(70);
+    expect(WEAPONS.sword.hitstop).toBe(0.05);
+    expect(WEAPONS.sword.moveSpeed).toBe(260);
+    expect(WEAPONS.sword.dashCd).toBe(0.45);
+
+    expect(WEAPONS.greatsword.comboDmg).toEqual([2, 2, 4]);
+    expect(WEAPONS.greatsword.slashCd).toBe(0.48);
+    expect(WEAPONS.greatsword.range).toBe(98);
+    expect(WEAPONS.greatsword.hitstop).toBe(0.11);
+    expect(WEAPONS.greatsword.moveSpeed).toBe(210);
+    expect(WEAPONS.greatsword.dashCd).toBe(0.65);
+
+    expect(WEAPONS.dualblades.comboDmg).toEqual([0.6, 0.6, 1.2]);
+    expect(WEAPONS.dualblades.slashCd).toBe(0.15);
+    expect(WEAPONS.dualblades.range).toBe(52);
+    expect(WEAPONS.dualblades.hitstop).toBe(0.025);
+    expect(WEAPONS.dualblades.moveSpeed).toBe(305);
+    expect(WEAPONS.dualblades.dashCd).toBe(0.3);
   });
 
-  it('lướt xuyên đòn thì không mất máu và được nạp chiêu', () => {
-    const g = withWave(1);
-    const ev = step(g, { ...none, dash: 1 }, 0.016);
-    expect(g.p.hp).toBe(PLAYER_MAX_HP);
-    expect(g.p.charge).toBe(1);
-    expect(ev.some((e) => e.type === 'perfect')).toBe(true);
-  });
-
-  it('đỡ thường (giữ qua cửa sổ perfect block) giảm 75% sát thương và tụt thế thủ', () => {
-    const g = newGame(() => 0, 1);
+  it('combo 3 nhịp Trường Kiếm (1 -> 1 -> 2), phát đủ sự kiện VFX & bộ đếm xN HIT', () => {
+    const g = newGame({ weapon: 'sword', skin: 'knight', stageIndex: 0, segmentIndex: 2, rng: () => 0 });
     g.b.t = 99;
-    // Start holding block and advance past 0.22s perfect-block window
-    step(g, { ...none, block: true }, 0.016);
-    for (let k = 0; k < 16; k++) step(g, { ...none, block: true }, 0.016);
-    expect(g.p.blocking).toBe(true);
-    expect(g.p.perfectBlockT).toBe(0);
+    g.b.x = g.p.x + 56;
+    const startHp = g.b.hp;
 
-    const waveDmg = getStageConfig(1).atkDmg.wave;
-    g.waves = [{ x: g.p.x, dir: -1, dmg: waveDmg, speed: 360, reflected: false }];
-    const ev = step(g, { ...none, block: true }, 0.016);
+    const e1 = step(g, { ...none, slash: true }, 0.016);
+    expect(e1.some((e) => e.type === 'slash' && e.slashKind === 'combo1' && e.weaponId === 'sword')).toBe(true);
+    expect(g.b.hp).toBe(startHp - 1);
+    expect(g.comboHits).toBe(1);
 
-    const expectedChip = Math.max(1, Math.round(waveDmg * 0.25));
-    expect(g.p.hp).toBe(PLAYER_MAX_HP - expectedChip);
-    expect(g.p.guard).toBeLessThan(100);
-    expect(ev.some((e) => e.type === 'block' && e.dmg === expectedChip)).toBe(true);
+    advanceFrames(g, 20);
+    const e2 = step(g, { ...none, slash: true }, 0.016);
+    expect(e2.some((e) => e.type === 'slash' && e.slashKind === 'combo2')).toBe(true);
+    expect(g.b.hp).toBe(startHp - 2);
+    expect(g.comboHits).toBe(2);
+
+    advanceFrames(g, 20);
+    const e3 = step(g, { ...none, slash: true }, 0.016);
+    expect(e3.some((e) => e.type === 'slash' && e.slashKind === 'combo3')).toBe(true);
+    expect(g.b.hp).toBe(startHp - 4);
+    expect(g.comboHits).toBe(3);
   });
 
-  it('perfect block đòn cận chiến: 0 dmg nhận, phản 100% dmg thẳng vào boss và làm choáng', () => {
-    const g = newGame(() => 0, 2);
-    const cfg = getStageConfig(2);
-    // Position boss mid-swipe overlapping player
+  it('Đại Đao nhát 3 có hyper-armor giảm 30% sát thương nhận vào', () => {
+    const g = newGame({ weapon: 'greatsword', skin: 'knight', stageIndex: 0, segmentIndex: 2, rng: () => 0 });
+    g.p.x = 300;
+    g.p.slashT = 0.2;
+    g.p.slashKind = 'combo3';
     g.b.phase = 'attack';
     g.b.attack = 'swipe';
     g.b.dir = -1;
     g.b.t = 0.2;
-    g.b.x = 300;
     const sb = swipeBox(g);
     g.p.x = sb.x + sb.w / 2;
-    g.p.y = FLOOR;
 
-    const initialBossHp = g.b.hp;
+    const raw = STAGES[0].atkDmg.swipe;
+    const ev = step(g, none, 0.016);
+    expect(g.p.hp).toBe(SKINS.knight.maxHp - Math.round(raw * 0.7));
+    expect(ev.some((e) => e.type === 'hurt' && e.hyperArmor)).toBe(true);
+  });
+
+  it('Song Đao nhát 3 đánh đòn kép (+2 combo)', () => {
+    const g = newGame({ weapon: 'dualblades', skin: 'rogue', stageIndex: 0, segmentIndex: 2, rng: () => 0 });
+    g.b.t = 99;
+    g.b.x = g.p.x + 42;
+    const startHp = g.b.hp;
+
+    g.p.comboStep = 2;
+    g.p.comboWindowT = 0.5;
+    step(g, { ...none, slash: true }, 0.016);
+    expect(g.b.hp).toBe(Number((startHp - 1.2).toFixed(2)));
+    expect(g.comboHits).toBe(2);
+  });
+
+  it('chiêu 3/3 của cả 3 vũ khí: Trảm Nguyệt (5), Địa Chấn (8), Ảo Ảnh Trảm (3 x 1.5 = 4.5)', () => {
+    // 1. Sword: Trảm Nguyệt projectile (5 dmg)
+    const gs = newGame({ weapon: 'sword', stageIndex: 0, segmentIndex: 2, rng: () => 0 });
+    gs.b.t = 99;
+    gs.b.x = gs.p.x + 150;
+    gs.p.charge = 3;
+    const hs = gs.b.hp;
+    const es = step(gs, { ...none, slash: true }, 0.016);
+    expect(es.some((e) => e.type === 'ulti' && e.slashKind === 'ulti')).toBe(true);
+    expect(gs.p.charge).toBe(0);
+    expect(gs.projs.some((p) => p.kind === 'moonwave' && p.dmg === 5)).toBe(true);
+    advanceFrames(gs, 30);
+    expect(gs.b.hp).toBe(hs - 5);
+
+    // 2. Greatsword: Địa Chấn twin earth pillars (8 dmg total, shared castId)
+    const gg = newGame({ weapon: 'greatsword', stageIndex: 0, segmentIndex: 2, rng: () => 0 });
+    gg.b.t = 99;
+    gg.b.x = gg.p.x + 90;
+    gg.p.charge = 3;
+    const hg = gg.b.hp;
+    const eg = step(gg, { ...none, slash: true }, 0.016);
+    expect(eg.some((e) => e.type === 'ulti' && e.weaponId === 'greatsword')).toBe(true);
+    expect(gg.projs.filter((p) => p.kind === 'quake').length).toBe(2);
+    advanceFrames(gg, 25);
+    expect(gg.b.hp).toBe(hg - 8);
+
+    // 3. Dualblades: Ảo Ảnh Trảm (3 x 1.5 = 4.5 dmg + invulnerable)
+    const gd = newGame({ weapon: 'dualblades', stageIndex: 0, segmentIndex: 2, rng: () => 0 });
+    gd.b.t = 99;
+    gd.b.x = gd.p.x + 120;
+    gd.p.charge = 3;
+    const hd = gd.b.hp;
+    const ed = step(gd, { ...none, slash: true }, 0.016);
+    expect(ed.some((e) => e.type === 'ulti' && e.weaponId === 'dualblades')).toBe(true);
+    expect(gd.p.inv).toBeGreaterThan(0);
+    advanceFrames(gd, 20);
+    expect(gd.b.hp).toBe(Number((hd - 4.5).toFixed(2)));
+    expect(gd.comboHits).toBe(3);
+  });
+
+  it('air slash hãm rơi trên không và dash thrust tăng tầm khi đang lướt (+ VFX events)', () => {
+    const g = newGame({ weapon: 'sword', segmentIndex: 2, rng: () => 0 });
+    g.b.t = 99;
+    g.p.y = FLOOR - 55;
+    g.p.vy = 220;
+    const ea = step(g, { ...none, slash: true }, 0.016);
+    expect(g.p.slashKind).toBe('air');
+    expect(ea.some((e) => e.type === 'slash' && e.slashKind === 'air')).toBe(true);
+    expect(g.p.vy).toBeLessThan(0);
+
+    const g2 = newGame({ weapon: 'sword', segmentIndex: 2, rng: () => 0 });
+    g2.b.t = 99;
+    g2.b.x = g2.p.x + 88;
+    g2.p.dashT = 0.1;
+    const h2 = g2.b.hp;
+    const ed = step(g2, { ...none, slash: true }, 0.016);
+    expect(g2.p.slashKind).toBe('dashThrust');
+    expect(ed.some((e) => e.type === 'slash' && e.slashKind === 'dashThrust')).toBe(true);
+    expect(g2.b.hp).toBe(h2 - WEAPONS.sword.dashThrustDmg);
+  });
+
+  it('chặn thường giảm 70% sát thương (82% với skin ironclad) & parry đúng cửa sổ phản dame', () => {
+    const raw = STAGES[0].atkDmg.proj;
+
+    const gk = newGame({ skin: 'knight', stageIndex: 0, segmentIndex: 2, rng: () => 0 });
+    gk.b.t = 99;
+    step(gk, { ...none, block: true }, 0.016);
+    advanceFrames(gk, 18, { ...none, block: true });
+    expect(gk.p.parryT).toBe(0);
+    gk.projs = [{ id: 1, owner: 'boss', kind: 'ironwave', x: gk.p.x, y: FLOOR, vx: -300, vy: 0, w: 26, h: 30, dmg: raw, life: 1, hit: false, reflected: false }];
+    step(gk, { ...none, block: true }, 0.016);
+    expect(gk.p.hp).toBe(SKINS.knight.maxHp - Math.max(1, Math.round(raw * 0.3)));
+
+    const gi = newGame({ skin: 'ironclad', stageIndex: 0, segmentIndex: 2, rng: () => 0 });
+    gi.b.t = 99;
+    step(gi, { ...none, block: true }, 0.016);
+    advanceFrames(gi, 22, { ...none, block: true });
+    gi.projs = [{ id: 2, owner: 'boss', kind: 'ironwave', x: gi.p.x, y: FLOOR, vx: -300, vy: 0, w: 26, h: 30, dmg: raw, life: 1, hit: false, reflected: false }];
+    step(gi, { ...none, block: true }, 0.016);
+    expect(gi.p.hp).toBe(SKINS.ironclad.maxHp - Math.max(1, Math.round(raw * 0.18)));
+
+    const gBase = newGame({ weapon: 'sword', skin: 'knight', stageIndex: 0, segmentIndex: 2, rng: () => 0 });
+    gBase.b.t = 99;
+    step(gBase, { ...none, block: true }, 0.001);
+    expect(gBase.p.parryT).toBeCloseTo(BASE_PARRY_WINDOW, 2);
+
+    const gWide = newGame({ weapon: 'greatsword', skin: 'ironclad', stageIndex: 0, segmentIndex: 2, rng: () => 0 });
+    gWide.b.t = 99;
+    step(gWide, { ...none, block: true }, 0.001);
+    expect(gWide.p.parryT).toBeGreaterThan(BASE_PARRY_WINDOW + 0.08);
+
+    const g = newGame({ weapon: 'dualblades', skin: 'knight', stageIndex: 0, segmentIndex: 2, rng: () => 0 });
+    g.b.phase = 'attack';
+    g.b.attack = 'swipe';
+    g.b.dir = -1;
+    g.b.t = 0.2;
+    const sb = swipeBox(g);
+    g.p.x = sb.x + sb.w / 2;
+    const bHp = g.b.hp;
+
     const ev = step(g, { ...none, block: true }, 0.016);
-
-    expect(g.p.hp).toBe(PLAYER_MAX_HP);
-    expect(g.b.hp).toBe(initialBossHp - cfg.atkDmg.swipe);
+    expect(ev.some((e) => e.type === 'parry')).toBe(true);
+    expect(g.p.hp).toBe(SKINS.knight.maxHp);
+    expect(g.b.hp).toBe(bHp - STAGES[0].reflectDmg);
     expect(g.b.phase).toBe('stagger');
     expect(g.p.charge).toBe(1);
     expect(g.p.riposteT).toBeGreaterThan(0);
-    expect(g.perfectBlocks).toBe(1);
-    expect(ev.some((e) => e.type === 'perfectBlock' && e.dmg === cfg.atkDmg.swipe)).toBe(true);
-  });
 
-  it('perfect block sóng năng lượng: 0 dmg nhận, sóng đảo chiều phản 100% dmg trúng boss', () => {
-    const g = withWave(3);
-    const cfg = getStageConfig(3);
-    g.p.x = 400;
-    g.b.x = 520;
-    g.waves = [{ x: 400, dir: -1, dmg: cfg.atkDmg.wave, speed: 360, reflected: false }];
-    const initialBossHp = g.b.hp;
-
-    const ev1 = step(g, { ...none, block: true }, 0.016);
-    expect(g.p.hp).toBe(PLAYER_MAX_HP);
-    expect(g.waves[0].reflected).toBe(true);
-    expect(g.waves[0].dir).toBe(1);
-    expect(ev1.some((e) => e.type === 'perfectBlock')).toBe(true);
-
-    // Clear hitstop freeze and advance until reflected wave strikes boss
     g.freeze = 0;
-    let reflected = false;
-    for (let k = 0; k < 40; k++) {
-      const ev = step(g, none, 0.016);
-      if (ev.some((e) => e.type === 'reflectHit' && e.dmg === cfg.atkDmg.wave)) {
-        reflected = true;
-        break;
-      }
-    }
-    expect(reflected).toBe(true);
-    expect(g.b.hp).toBe(initialBossHp - cfg.atkDmg.wave);
-  });
-
-  it('parry riposte sau perfect block gây 2.5x sát thương, tăng bộ đếm parry và giữ nguyên charge', () => {
-    const g = newGame(() => 0, 2);
-    const cfg = getStageConfig(2);
-    g.b.t = 99;
-    g.b.x = g.p.x + 80;
-    g.p.charge = 2;
-    g.p.riposteT = 0.6;
-    const initialBossHp = g.b.hp;
-
-    const ev = step(g, { ...none, slash: true }, 0.016);
-    expect(g.b.hp).toBe(initialBossHp - Math.round(cfg.playerDmg * 2.5));
-    expect(g.parries).toBe(1);
+    const evC = step(g, { ...none, slash: true }, 0.016);
+    expect(evC.some((e) => e.type === 'parryCounter' && e.dmg === 2.5)).toBe(true);
     expect(g.p.charge).toBe(2);
-    expect(ev.some((e) => e.type === 'parry')).toBe(true);
+    expect(g.b.hp).toBe(Number((bHp - STAGES[0].reflectDmg - 2.5).toFixed(2)));
   });
 
-  it('đủ 3 nạp thì chém tuyệt chiêu gây 4x sát thương và reset nạp về 0', () => {
-    const g = newGame(() => 0, 1);
-    const cfg = getStageConfig(1);
-    g.b.t = 99;
-    g.b.x = g.p.x + 60;
-    g.p.charge = 3;
+  it('khóa cổng khi còn quái trong đợt, dọn hết mới mở cổng qua phân đoạn tiếp theo', () => {
+    const g = newGame({ weapon: 'sword', skin: 'knight', stageIndex: 0, segmentIndex: 0, rng: () => 0 });
+    expect(g.bossActive).toBe(false);
+    expect(g.enemies.length).toBe(3);
 
-    const ev = step(g, { ...none, slash: true }, 0.016);
-    expect(g.b.hp).toBe(cfg.bossHp - cfg.playerDmg * 4);
-    expect(g.p.charge).toBe(0);
-    expect(ev.some((e) => e.type === 'big')).toBe(true);
-  });
+    // Walking right while enemies alive must NOT open gate or transition segment
+    g.p.x = GATE_TRIGGER_X;
+    step(g, { ...none, move: 1 }, 0.016);
+    expect(g.state).toBe('play');
+    expect(g.segmentIndex).toBe(0);
 
-  it('tiến trình 5 màn: lực đánh người chơi và sức mạnh/kích thước boss tăng dần mỗi màn', () => {
-    for (let i = 0; i < STAGES.length - 1; i++) {
-      const a = STAGES[i];
-      const b = STAGES[i + 1];
-      expect(b.playerDmg).toBeGreaterThan(a.playerDmg);
-      expect(b.playerRange).toBeGreaterThan(a.playerRange);
-      expect(b.hitstop).toBeGreaterThan(a.hitstop);
-      expect(b.bossHp).toBeGreaterThan(a.bossHp);
-      expect(b.bossW * b.bossH).toBeGreaterThan(a.bossW * a.bossH);
-      expect(b.atkDmg.swipe).toBeGreaterThan(a.atkDmg.swipe);
-      expect(b.atkDmg.slam).toBeGreaterThan(a.atkDmg.slam);
+    // Defeat all wave 1 enemies
+    for (const e of g.enemies) {
+      e.hp = 0;
+      e.t = 99;
     }
+    const evGate = step(g, none, 0.016);
+    expect(g.state).toBe('gate');
+    expect(evGate.some((e) => e.type === 'gateOpen')).toBe(true);
 
-    // Hạ boss màn 1 -> stageClear, nextStage -> màn 2, hạ boss màn 5 -> won
-    const g = newGame(() => 0, 1);
+    // Walk through right edge portal -> advances to segment 1 (wave 2)
+    g.p.x = GATE_TRIGGER_X - 2;
+    const evSeg = step(g, { ...none, move: 1 }, 0.016);
+    expect(evSeg.some((e) => e.type === 'segmentTransition')).toBe(true);
+    expect(g.segmentIndex).toBe(1);
+    expect(g.state).toBe('play');
+  });
+
+  it('quái shield: giảm 75% dame trước mặt, đủ dame sau lưng, và phá giáp bằng Đại Đao', () => {
+    // 1. Sword frontal attack -> shieldBlocked (0.25x dmg)
+    const gFront = newGame({ weapon: 'sword', stageIndex: 0, segmentIndex: 1, rng: () => 0 });
+    const sh = gFront.enemies.find((e) => e.kind === 'shield')!;
+    gFront.enemies = [sh];
+    sh.t = 99;
+    sh.dir = -1;
+    sh.x = 300;
+    gFront.p.x = sh.x - 45;
+    const startHp = sh.hp;
+
+    const evBlock = step(gFront, { ...none, slash: true }, 0.016);
+    expect(evBlock.some((e) => e.type === 'shieldBlocked')).toBe(true);
+    expect(sh.hp).toBe(Number((startHp - 0.25).toFixed(2)));
+
+    // 2. Sword backstab -> full dmg & backstab flag
+    const gBack = newGame({ weapon: 'sword', stageIndex: 0, segmentIndex: 1, rng: () => 0 });
+    const shB = gBack.enemies.find((e) => e.kind === 'shield')!;
+    gBack.enemies = [shB];
+    shB.t = 99;
+    shB.dir = -1;
+    shB.x = 300;
+    gBack.p.x = shB.x + 45; // behind facing direction -1!
+    const hpB = shB.hp;
+
+    const evBack = step(gBack, { ...none, slash: true }, 0.016);
+    expect(evBack.some((e) => e.type === 'hit' && e.backstab === true)).toBe(true);
+    expect(shB.hp).toBe(hpB - 1);
+
+    // 3. Greatsword frontal -> shieldBreak + full dmg + stagger
+    const gHeavy = newGame({ weapon: 'greatsword', stageIndex: 0, segmentIndex: 1, rng: () => 0 });
+    const shH = gHeavy.enemies.find((e) => e.kind === 'shield')!;
+    gHeavy.enemies = [shH];
+    shH.t = 99;
+    shH.dir = -1;
+    shH.x = 300;
+    gHeavy.p.x = shH.x - 60;
+    const hpH = shH.hp;
+
+    const evBreak = step(gHeavy, { ...none, slash: true }, 0.016);
+    expect(evBreak.some((e) => e.type === 'shieldBreak')).toBe(true);
+    expect(shH.shieldBrokenT).toBeGreaterThan(0);
+    expect(shH.phase).toBe('stagger');
+    expect(shH.hp).toBe(hpH - WEAPONS.greatsword.comboDmg[0]);
+  });
+
+  it('quái archer bắn bolt & parry phản lại, dasher lao nhanh, brute vượt trội chỉ số', () => {
+    expect(ENEMIES.brute.hp).toBeGreaterThan(ENEMIES.grunt.hp);
+    expect(ENEMIES.brute.dmg).toBeGreaterThan(ENEMIES.grunt.dmg);
+
+    const g = newGame({ weapon: 'sword', stageIndex: 0, segmentIndex: 1, rng: () => 0 });
+    const ar = g.enemies.find((e) => e.kind === 'archer')!;
+    g.enemies = [ar];
+    ar.x = 420;
+    ar.dir = -1;
+    ar.phase = 'windup';
+    ar.t = 0.01;
+    g.p.x = 120;
+
+    const evShot = step(g, none, 0.016);
+    expect(evShot.some((e) => e.type === 'boltShot')).toBe(true);
+    expect(g.projs.some((p) => p.kind === 'bolt' && p.owner === 'boss')).toBe(true);
+
+    const bolt = g.projs[0];
+    bolt.x = g.p.x;
+    const evParry = step(g, { ...none, block: true }, 0.016);
+    expect(evParry.some((e) => e.type === 'parry')).toBe(true);
+    expect(bolt.owner).toBe('player');
+    expect(bolt.reflected).toBe(true);
+
+    // Dasher lunge test
+    const gd = newGame({ weapon: 'sword', stageIndex: 0, segmentIndex: 0, rng: () => 0 });
+    const ds = gd.enemies.find((e) => e.kind === 'dasher')!;
+    gd.enemies = [ds];
+    ds.x = 500;
+    ds.dir = -1;
+    ds.phase = 'attack';
+    ds.t = 0.3;
+    step(gd, none, 0.05);
+    expect(ds.x).toBeLessThan(480);
+  });
+
+  it('savepoint kích hoạt checkpoint + hồi 30% HP; chết tự hồi sinh tại savepoint thay vì reset về segment 0', () => {
+    const g = newGame({ weapon: 'sword', skin: 'knight', stageIndex: 0, segmentIndex: 1, rng: () => 0 });
+    expect(g.savepoint).not.toBeNull();
+    expect(g.savepoint!.activated).toBe(false);
+    g.enemies.forEach((e) => (e.t = 99));
+    g.p.hp = 40;
+    g.p.x = SAVEPOINT_X - 10;
+
+    const evCp = step(g, { ...none, move: 1 }, 0.016);
+    expect(evCp.some((e) => e.type === 'checkpoint')).toBe(true);
+    expect(g.savepoint!.activated).toBe(true);
+    expect(g.p.hp).toBe(40 + Math.round(SKINS.knight.maxHp * 0.3));
+    expect(g.checkpoint?.segmentIndex).toBe(1);
+    expect(g.checkpoint?.x).toBe(SAVEPOINT_X);
+
+    // Kill player with an incoming projectile -> enters 'respawn' (0.8s)
+    g.projs = [
+      { id: 9, owner: 'boss', kind: 'bolt', x: g.p.x, y: FLOOR - 24, vx: -100, vy: 0, w: 20, h: 12, dmg: 999, life: 1, hit: false, reflected: false },
+    ];
+    const evDie = step(g, none, 0.016);
+    expect(evDie.some((e) => e.type === 'respawnStart')).toBe(true);
+    expect(g.state).toBe('respawn');
+    expect(g.deaths).toBe(1);
+
+    // Advance past 0.8s respawn delay -> respawns at segment 1, x=SAVEPOINT_X, full HP!
+    const evRespawn = advanceFrames(g, 55);
+    expect(evRespawn.some((e) => e.type === 'respawned')).toBe(true);
+    expect(g.state).toBe('play');
+    expect(g.segmentIndex).toBe(1);
+    expect(g.p.x).toBe(SAVEPOINT_X);
+    expect(g.p.hp).toBe(SKINS.knight.maxHp);
+    expect(g.savepoint?.activated).toBe(true);
+  });
+
+  it('luồng đầy đủ wave -> boss -> stageClear -> chuyển ải tiếp & hạ boss cuối (ải 6) thắng', () => {
+    const g = newGame({ skin: 'knight', weapon: 'sword', stageIndex: 0, segmentIndex: 0, rng: () => 0 });
+    // Clear wave 1 -> wave 2 -> boss
+    g.enemies.forEach((e) => (e.hp = 0));
+    step(g, none, 0.016);
+    g.p.x = GATE_TRIGGER_X - 2;
+    step(g, { ...none, move: 1 }, 0.016);
+    expect(g.segmentIndex).toBe(1);
+
+    g.enemies.forEach((e) => (e.hp = 0));
+    step(g, none, 0.016);
+    g.p.x = GATE_TRIGGER_X - 2;
+    step(g, { ...none, move: 1 }, 0.016);
+    expect(g.segmentIndex).toBe(2);
+    expect(g.bossActive).toBe(true);
+
+    // Defeat stage 0 boss -> stageClear
     g.b.t = 99;
     g.b.x = g.p.x + 56;
     g.b.hp = 1;
+    g.p.hp = 40;
     const evClear = step(g, { ...none, slash: true }, 0.016);
     expect(g.state).toBe('stageClear');
-    expect(evClear.some((e) => e.type === 'stageClear')).toBe(true);
+    expect(evClear.some((e) => e.type === 'stageComplete')).toBe(true);
+    expect(evClear.some((e) => e.type === 'gateOpen')).toBe(true);
 
-    nextStage(g);
-    expect(g.stage).toBe(2);
-    expect(g.state).toBe('play');
-    expect(g.b.hp).toBe(getStageConfig(2).bossHp);
+    // Advance past hitstop, walk through portal -> stage 1 + skin heal
+    advanceFrames(g, 5);
+    g.p.x = GATE_TRIGGER_X - 2;
+    const evNext = step(g, { ...none, move: 1 }, 0.016);
+    expect(evNext.some((e) => e.type === 'stageTransition')).toBe(true);
+    expect(g.stageIndex).toBe(1);
+    expect(g.segmentIndex).toBe(0);
+    expect(g.p.hp).toBe(40 + SKINS.knight.healOnStage);
 
-    const gFinal = newGame(() => 0, 5);
-    gFinal.b.t = 99;
-    gFinal.b.x = gFinal.p.x + 65;
-    gFinal.b.hp = 1;
-    const evWon = step(gFinal, { ...none, slash: true }, 0.016);
-    expect(gFinal.state).toBe('won');
-    expect(evWon.some((e) => e.type === 'won')).toBe(true);
+    // Final stage (index 5) boss kill -> won
+    const gEnd = newGame({ skin: 'rogue', weapon: 'greatsword', stageIndex: 5, segmentIndex: 3, rng: () => 0 });
+    gEnd.b.t = 99;
+    gEnd.b.x = gEnd.p.x + 70;
+    gEnd.b.hp = 1;
+    const evWin = step(gEnd, { ...none, slash: true }, 0.016);
+    expect(gEnd.state).toBe('won');
+    expect(evWin.some((e) => e.type === 'won')).toBe(true);
+
+    // Stars computation
+    expect(computeStars(40, 60, 0)).toBe(3);
+    expect(computeStars(70, 60, 1)).toBe(2);
+    expect(computeStars(120, 60, 2)).toBe(1);
   });
 
-  it('bug #1: chain perfect block được ngay sau khi nhả đỡ nếu đòn trước là perfect block', () => {
-    const g = newGame(() => 0, 1);
-    g.b.t = 99;
-    g.b.x = 620;
-    g.p.x = 220;
-    const dmg = getStageConfig(1).atkDmg.wave;
-    g.waves = [{ x: 220, dir: -1, dmg, speed: 360, reflected: false }];
+  it('cân bằng nhảy: đứng yên nhảy qua được hitbox húc của boss cả 6 ải và không bay quá cao', () => {
+    for (let s = 0; s < STAGES.length; s++) {
+      const bossSeg = STAGES[s].segments.length - 1;
+      const g = newGame({ stageIndex: s, segmentIndex: bossSeg, rng: () => 0 });
+      g.b.t = 99;
+      g.b.phase = 'attack';
+      g.b.attack = 'charge';
+      const chargeTop = bossBodyBox(g).y;
 
-    // Wave #1: Perfect Block
-    const ev1 = step(g, { ...none, block: true }, 0.016);
-    expect(ev1.some((e) => e.type === 'perfectBlock')).toBe(true);
-    expect(g.perfectBlocks).toBe(1);
-    expect(g.p.hp).toBe(PLAYER_MAX_HP);
-
-    // Clear hitstop and release block for 1 frame
-    g.freeze = 0;
-    step(g, none, 0.016);
-    expect(g.p.blockCd).toBe(0);
-
-    // Wave #2 arrives 0.05s later -> must chain Perfect Block cleanly
-    step(g, none, 0.016);
-    step(g, none, 0.016);
-    g.p.inv = 0;
-    g.waves = [{ x: 220, dir: -1, dmg, speed: 360, reflected: false }];
-    const ev2 = step(g, { ...none, block: true }, 0.016);
-    expect(ev2.some((e) => e.type === 'perfectBlock')).toBe(true);
-    expect(g.perfectBlocks).toBe(2);
-    expect(g.p.hp).toBe(PLAYER_MAX_HP);
-  });
-
-  it('bug #3a: perfect block cùng lúc phản toàn bộ sóng đang chồng lên người chơi', () => {
-    const g = newGame(() => 0, 3);
-    g.b.t = 99;
-    g.b.x = 620;
-    g.p.x = 300;
-    const dmg = getStageConfig(3).atkDmg.wave;
-    g.waves = [
-      { x: 298, dir: -1, dmg, speed: 360, reflected: false },
-      { x: 304, dir: -1, dmg, speed: 280, reflected: false },
-    ];
-
-    const ev = step(g, { ...none, block: true }, 0.016);
-    expect(ev.some((e) => e.type === 'perfectBlock' && e.dmg === dmg * 2)).toBe(true);
-    expect(g.p.hp).toBe(PLAYER_MAX_HP);
-    expect(g.waves.length).toBe(2);
-    expect(g.waves.every((w) => w.reflected && w.dir === 1)).toBe(true);
-    // Reflected waves should NOT teleport +24px forward before sweeping
-    expect(g.waves[0].x).toBeLessThan(304);
-  });
-
-  it('bug #3b: sóng phản tốc độ cao ở dt=1/30 không bị xuyên qua boss (anti-tunneling)', () => {
-    const g = newGame(() => 0, 1);
-    const dmg = getStageConfig(1).atkDmg.wave;
-    g.b.t = 99;
-    g.b.x = 400;
-    g.b.w = 16; // thin boss hitbox to force tunneling without swept check
-    const initialBossHp = g.b.hp;
-    g.waves = [{ x: 370, dir: 1, dmg, speed: 1800, reflected: true }];
-
-    const ev = step(g, none, 1 / 30);
-    expect(ev.some((e) => e.type === 'reflectHit' && e.dmg === dmg)).toBe(true);
-    expect(g.b.hp).toBe(initialBossHp - dmg);
-    expect(g.waves.length).toBe(0);
-  });
-
-  it('bug #4: boss màn 5 ở sát mép phải húc sang trái không bị hủy đòn ngay frame 1', () => {
-    const g = newGame(() => 0, 5);
-    g.p.x = 120;
-    g.b.x = 800 - 56; // inside old non-directional edge pad (58)
-    g.b.dir = -1;
-    g.b.phase = 'attack';
-    g.b.attack = 'charge';
-    g.b.t = 1.9;
-
-    const startX = g.b.x;
-    step(g, none, 0.002);
-    expect(g.b.phase).toBe('attack');
-    expect(g.b.x).toBeLessThan(startX);
+      let minY = FLOOR;
+      step(g, { ...none, jump: true }, 0.016);
+      for (let i = 0; i < 60; i++) {
+        step(g, none, 0.016);
+        if (g.p.y < minY) minY = g.p.y;
+      }
+      expect(minY).toBeGreaterThan(220);
+      expect(minY).toBeLessThan(chargeTop);
+    }
   });
 });

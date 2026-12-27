@@ -1,59 +1,104 @@
 import Phaser from 'phaser';
 import {
-  ACTION_BUTTONS,
+  ACTION_BUTTON_LIST,
   DPAD_LEFT,
   DPAD_RIGHT,
+  resolveActionButton,
   resolveDpadDirection,
+  type ActionBtnId,
   type TouchButtonDef,
 } from './controls';
+import { ENEMIES } from './enemies';
 import { HapticFeedback, initIosSystemUi } from './haptics';
 import {
   FLOOR,
   H,
-  PLAYER_MAX_GUARD,
-  PLAYER_MAX_HP,
-  STAGES,
   W,
-  getStageConfig,
+  bossBodyBox,
+  enemyAttackBox,
   newGame,
-  nextStage,
   retryStage,
   step,
   swipeBox,
+  type Enemy,
   type GameEvent,
   type Input,
 } from './logic';
+import {
+  computeStars,
+  loadProgress,
+  recordStageClear,
+  saveCheckpointData,
+  type ProgressData,
+} from './progress';
 import { Sfx } from './sfx';
+import { SKIN_LIST, SKINS, type SkinId } from './skins';
 import {
   ATLAS_KEY,
-  BOSS_SCALES,
   PLAYER_SCALE,
-  TIER_COLORS_NUM,
-  TIER_PALETTES,
   generateAllSprites,
   type BossPose,
+  type EnemyPose,
   type PlayerPose,
 } from './sprites';
+import { STAGES, getStageConfig } from './stages';
 import { VfxManager } from './vfx';
+import { WEAPON_LIST, WEAPONS, type WeaponId } from './weapons';
 
-const BEST_KEY = 'motkiem_best_v2';
-const loadBest = () => {
-  try {
-    return Number(localStorage.getItem(BEST_KEY)) || 0;
-  } catch {
-    return 0;
+// ---- Global Error Boundary (prevents black screen on runtime failures) ----
+function showFatalError(err: unknown) {
+  if (typeof document === 'undefined') return;
+  let el = document.getElementById('fatal-error-overlay');
+  if (!el) {
+    el = document.createElement('div');
+    el.id = 'fatal-error-overlay';
+    el.style.cssText =
+      'position:fixed;inset:0;z-index:99999;background:#12080d;color:#ffe3e3;padding:24px;font-family:system-ui,sans-serif;overflow:auto;display:flex;flex-direction:column;justify-content:center;align-items:center;text-align:center;gap:12px;';
+    document.body.appendChild(el);
   }
-};
-const saveBest = (t: number) => {
-  try {
-    localStorage.setItem(BEST_KEY, String(t));
-  } catch {
-    /* ignore */
-  }
-};
+  const msg = err instanceof Error ? `${err.name}: ${err.message}` : String(err);
+  const stack = err instanceof Error && err.stack ? err.stack.split('\n').slice(0, 6).join('\n') : '';
+  el.innerHTML = '';
+  const h = document.createElement('div');
+  h.textContent = 'Đã xảy ra lỗi khi chạy game';
+  h.style.cssText = 'font-size:20px;font-weight:700;color:#ff8787;';
+  const pre = document.createElement('pre');
+  pre.textContent = `${msg}\n\n${stack}`.trim();
+  pre.style.cssText =
+    'max-width:92vw;max-height:55vh;overflow:auto;background:#1f0f17;border:1px solid #ff5a4f;border-radius:8px;padding:12px;font-size:12px;text-align:left;white-space:pre-wrap;color:#ffd8a8;';
+  const btn = document.createElement('button');
+  btn.textContent = 'Tải lại game';
+  btn.style.cssText =
+    'padding:10px 22px;border-radius:8px;border:2px solid #ffe066;background:#6e1a24;color:#fff;font-weight:700;font-size:14px;cursor:pointer;';
+  btn.onclick = () => window.location.reload();
+  el.append(h, pre, btn);
+}
+
+if (typeof window !== 'undefined') {
+  window.addEventListener('error', (ev) => showFatalError(ev.error ?? ev.message));
+  window.addEventListener('unhandledrejection', (ev) => showFatalError(ev.reason));
+}
+
+const FONT = 'system-ui, -apple-system, "Segoe UI", "DejaVu Sans", sans-serif';
+const fmtHp = (v: number) => (Number.isInteger(v) ? String(v) : v.toFixed(1));
+const MAP_WORLD_W = 1120;
+const MAP_NODE_POS: { x: number; y: number }[] = [
+  { x: 130, y: 222 },
+  { x: 305, y: 162 },
+  { x: 495, y: 218 },
+  { x: 665, y: 152 },
+  { x: 845, y: 214 },
+  { x: 1005, y: 150 },
+];
 
 class Fight extends Phaser.Scene {
-  g = newGame();
+  uiMode: 'menu' | 'map' | 'play' = 'menu';
+  selectedSkin: SkinId = 'knight';
+  selectedWeapon: WeaponId = 'sword';
+  selectedStage = 0;
+
+  progress: ProgressData = loadProgress();
+  g = newGame({ weapon: 'sword', skin: 'knight', stageIndex: 0 });
   sfx = new Sfx();
   haptics = new HapticFeedback();
   vfx!: VfxManager;
@@ -61,19 +106,26 @@ class Fight extends Phaser.Scene {
   auraGfx!: Phaser.GameObjects.Graphics;
   teleGfx!: Phaser.GameObjects.Graphics;
   hudGfx!: Phaser.GameObjects.Graphics;
+  respawnVeil!: Phaser.GameObjects.Rectangle;
+  respawnTxt!: Phaser.GameObjects.Text;
 
   playerSprite!: Phaser.GameObjects.Sprite;
   bossSprite!: Phaser.GameObjects.Sprite;
-  waveSprites: Phaser.GameObjects.Sprite[] = [];
+  savepointSprite!: Phaser.GameObjects.Sprite;
+  enemySprites: Phaser.GameObjects.Sprite[] = [];
+  projSprites: Phaser.GameObjects.Sprite[] = [];
 
-  // HUD text elements + dirty cache (prevents redundant GPU canvas text uploads)
+  // HUD text elements + dirty cache
   pHpTxt!: Phaser.GameObjects.Text;
   pGuardTxt!: Phaser.GameObjects.Text;
   pChargeTxt!: Phaser.GameObjects.Text;
-  tierTxt!: Phaser.GameObjects.Text;
+  pMetaTxt!: Phaser.GameObjects.Text;
+  comboTxt!: Phaser.GameObjects.Text;
   bossNameTxt!: Phaser.GameObjects.Text;
   bossSubTxt!: Phaser.GameObjects.Text;
   statsTxt!: Phaser.GameObjects.Text;
+  mapBtnTxt!: Phaser.GameObjects.Text;
+  menuBtnTxt!: Phaser.GameObjects.Text;
   muteTxt!: Phaser.GameObjects.Text;
   uiBtnTxt!: Phaser.GameObjects.Text;
   hintTxt!: Phaser.GameObjects.Text;
@@ -83,7 +135,54 @@ class Fight extends Phaser.Scene {
   bannerSub!: Phaser.GameObjects.Text;
   private textCache = new Map<Phaser.GameObjects.Text, { text: string; color: string }>();
 
-  // Input state & buffers (zero dropped taps during hitstop / cooldowns)
+  // Main Menu elements
+  menuContainer!: Phaser.GameObjects.Container;
+  menuSkinName!: Phaser.GameObjects.Text;
+  menuSkinDesc!: Phaser.GameObjects.Text;
+  menuWeaponCards: {
+    id: WeaponId;
+    bg: Phaser.GameObjects.Rectangle;
+    title: Phaser.GameObjects.Text;
+    desc: Phaser.GameObjects.Text;
+  }[] = [];
+  menuContinueBg!: Phaser.GameObjects.Rectangle;
+  menuContinueTxt!: Phaser.GameObjects.Text;
+
+  // World Map elements
+  mapContainer!: Phaser.GameObjects.Container;
+  mapScrollContainer!: Phaser.GameObjects.Container;
+  mapBgGfx!: Phaser.GameObjects.Graphics;
+  mapHeroSprite!: Phaser.GameObjects.Sprite;
+  mapNodes: {
+    idx: number;
+    ring: Phaser.GameObjects.Arc;
+    core: Phaser.GameObjects.Arc;
+    numTxt: Phaser.GameObjects.Text;
+    metaTxt: Phaser.GameObjects.Text;
+    labelTxt: Phaser.GameObjects.Text;
+  }[] = [];
+  mapScrollX = 0;
+  mapDragActive = false;
+  mapDragStartX = 0;
+  mapDragScrollStart = 0;
+  mapDragMoved = false;
+  mapCardTitle!: Phaser.GameObjects.Text;
+  mapCardSub!: Phaser.GameObjects.Text;
+  mapCardRecord!: Phaser.GameObjects.Text;
+  mapPlayBg!: Phaser.GameObjects.Rectangle;
+  mapPlayTxt!: Phaser.GameObjects.Text;
+  mapContBg!: Phaser.GameObjects.Rectangle;
+  mapContTxt!: Phaser.GameObjects.Text;
+  mapMuteTxt!: Phaser.GameObjects.Text;
+
+  // Quick Hero/Weapon Picker modal on World Map
+  pickerContainer!: Phaser.GameObjects.Container;
+  pickerHeroSprite!: Phaser.GameObjects.Sprite;
+  pickerSkinName!: Phaser.GameObjects.Text;
+  pickerSkinDesc!: Phaser.GameObjects.Text;
+  pickerWeaponCards: { id: WeaponId; bg: Phaser.GameObjects.Rectangle }[] = [];
+
+  // Input state & buffers
   keys!: Record<string, Phaser.Input.Keyboard.Key>;
   slashBufT = 0;
   jumpBufT = 0;
@@ -91,13 +190,11 @@ class Fight extends Phaser.Scene {
   queuedDash: -1 | 0 | 1 = 0;
   touchMove: -1 | 0 | 1 = 0;
   lastMove: -1 | 0 | 1 = 0;
-  touchBlock = false;
   movePointerId: number | null = null;
-  blockPointerId: number | null = null;
+  actionPointers = new Map<number, ActionBtnId | null>();
   touchUiVisible = false;
   touchBtnVisuals: {
     def: TouchButtonDef;
-    hit: Phaser.GameObjects.Arc;
     gfx: Phaser.GameObjects.Graphics;
     label: Phaser.GameObjects.Text;
     pressed: boolean;
@@ -106,11 +203,10 @@ class Fight extends Phaser.Scene {
   private lifecycleBound = false;
 
   // Visual / spring animation state
-  best = loadBest();
   animTime = 0;
   bossHpTrail = STAGES[0].bossHp;
   bossTrailHold = 0;
-  playerHpTrail = PLAYER_MAX_HP;
+  playerHpTrail = SKINS.knight.maxHp;
   playerTrailHold = 0;
   pSquashX = 1;
   pSquashY = 1;
@@ -119,37 +215,76 @@ class Fight extends Phaser.Scene {
   wasGrounded = true;
   ghostTimer = 0;
   bossGhostTimer = 0;
+  crashed = false;
 
   create() {
-    this.sfx.init();
-    initIosSystemUi();
-    generateAllSprites(this);
-    this.vfx = new VfxManager(this);
+    try {
+      this.sfx.init();
+      initIosSystemUi();
+      generateAllSprites(this);
+      this.vfx = new VfxManager(this);
 
-    this.teleGfx = this.add.graphics().setDepth(6);
-    this.auraGfx = this.add.graphics().setDepth(8);
+      this.teleGfx = this.add.graphics().setDepth(6);
+      this.auraGfx = this.add.graphics().setDepth(8);
 
-    this.bossSprite = this.add
-      .sprite(this.g.b.x, this.g.b.y, ATLAS_KEY, 'boss_1_idle0')
-      .setOrigin(0.5, 0.96)
-      .setScale(BOSS_SCALES[1])
-      .setDepth(12);
+      this.savepointSprite = this.add
+        .sprite(180, FLOOR + 2, ATLAS_KEY, 'savepoint_off')
+        .setOrigin(0.5, 0.95)
+        .setScale(1.42)
+        .setDepth(10)
+        .setVisible(false);
 
-    this.playerSprite = this.add
-      .sprite(this.g.p.x, this.g.p.y, ATLAS_KEY, 'p_t1_idle0')
-      .setOrigin(0.5, 0.96)
-      .setScale(PLAYER_SCALE)
-      .setDepth(15);
+      this.bossSprite = this.add
+        .sprite(this.g.b.x, this.g.b.y, ATLAS_KEY, 'boss_forest_idle0')
+        .setOrigin(0.5, 0.94)
+        .setScale(STAGES[0].bossScale)
+        .setDepth(12)
+        .setVisible(false);
 
-    this.hudGfx = this.add.graphics().setDepth(50).setScrollFactor(0);
-    this.buildHud();
-    this.buildInput();
-    this.buildTouchControls();
-    this.bindLifecycleCleanup();
+      this.playerSprite = this.add
+        .sprite(this.g.p.x, this.g.p.y, ATLAS_KEY, 'p_knight_sword_idle0')
+        .setOrigin(0.5, 0.94)
+        .setScale(PLAYER_SCALE)
+        .setDepth(15);
 
-    this.vfx.resetStage(this.g.stage);
-    this.bossHpTrail = this.g.b.maxHp;
-    this.showStageIntro();
+      this.respawnVeil = this.add
+        .rectangle(W / 2, H / 2, W + 80, H + 80, 0x060812, 0)
+        .setDepth(80)
+        .setScrollFactor(0)
+        .setVisible(false);
+      this.respawnTxt = this.add
+        .text(W / 2, H / 2, 'HỒI SINH TẠI ĐIỂM LƯU...', {
+          fontFamily: FONT,
+          fontSize: '20px',
+          fontStyle: 'bold',
+          color: '#ffe066',
+          stroke: '#090912',
+          strokeThickness: 5,
+        })
+        .setOrigin(0.5)
+        .setDepth(81)
+        .setScrollFactor(0)
+        .setVisible(false);
+
+      this.hudGfx = this.add.graphics().setDepth(50).setScrollFactor(0);
+      this.buildHud();
+      this.buildMenu();
+      this.buildWorldMap();
+      this.buildQuickPicker();
+      this.buildInput();
+      this.buildTouchControls();
+      this.bindLifecycleCleanup();
+
+      if (this.progress.checkpoint) {
+        this.selectedSkin = this.progress.checkpoint.skinId;
+        this.selectedWeapon = this.progress.checkpoint.weaponId;
+        this.selectedStage = Math.min(STAGES.length - 1, this.progress.checkpoint.stageIndex);
+      }
+      this.enterMenu();
+    } catch (err) {
+      this.crashed = true;
+      showFatalError(err);
+    }
   }
 
   private setTextIfChanged(obj: Phaser.GameObjects.Text, text: string, color?: string) {
@@ -162,111 +297,105 @@ class Fight extends Phaser.Scene {
   }
 
   private buildHud() {
-    const font = { fontFamily: 'system-ui, -apple-system, "Segoe UI", "DejaVu Sans", sans-serif' };
+    const base = { fontFamily: FONT, stroke: '#090912' };
 
     this.pHpTxt = this.add
-      .text(16, 10, '', { ...font, fontSize: '12px', fontStyle: 'bold', color: '#f8f0dc', stroke: '#0b0a14', strokeThickness: 3 })
+      .text(18, 10, '', { ...base, fontSize: '11px', fontStyle: 'bold', color: '#f8f0dc', strokeThickness: 3 })
       .setDepth(52)
       .setScrollFactor(0);
 
     this.pGuardTxt = this.add
-      .text(16, 40, '', { ...font, fontSize: '10px', fontStyle: 'bold', color: '#a5f3fc', stroke: '#0b0a14', strokeThickness: 3 })
+      .text(18, 40, '', { ...base, fontSize: '10px', fontStyle: 'bold', color: '#a5f3fc', strokeThickness: 3 })
       .setDepth(52)
       .setScrollFactor(0);
 
     this.pChargeTxt = this.add
-      .text(72, 65, '', { ...font, fontSize: '10px', fontStyle: 'bold', color: '#ffe066', stroke: '#0b0a14', strokeThickness: 3 })
+      .text(74, 65, '', { ...base, fontSize: '10px', fontStyle: 'bold', color: '#ffe066', strokeThickness: 3 })
       .setDepth(52)
       .setScrollFactor(0);
 
-    this.tierTxt = this.add
-      .text(16, 82, '', { ...font, fontSize: '11px', fontStyle: 'bold', color: '#d8dee9', stroke: '#0b0a14', strokeThickness: 3 })
+    this.pMetaTxt = this.add
+      .text(18, 82, '', { ...base, fontSize: '10px', fontStyle: 'bold', color: '#d8dee9', strokeThickness: 3 })
+      .setDepth(52)
+      .setScrollFactor(0);
+
+    this.comboTxt = this.add
+      .text(18, 110, '', { ...base, fontSize: '20px', fontStyle: 'bold', color: '#ffe066', strokeThickness: 4 })
       .setDepth(52)
       .setScrollFactor(0);
 
     this.bossNameTxt = this.add
-      .text(W / 2, 11, '', { ...font, fontSize: '14px', fontStyle: 'bold', color: '#ffe6d6', stroke: '#0b0a14', strokeThickness: 4 })
+      .text(W / 2, 11, '', { ...base, fontSize: '13px', fontStyle: 'bold', color: '#ffe6d6', strokeThickness: 4 })
       .setOrigin(0.5, 0)
       .setDepth(52)
       .setScrollFactor(0);
 
     this.bossSubTxt = this.add
-      .text(W / 2, 46, '', { ...font, fontSize: '11px', fontStyle: 'bold', color: '#ffd43b', stroke: '#0b0a14', strokeThickness: 3 })
+      .text(W / 2, 46, '', { ...base, fontSize: '11px', fontStyle: 'bold', color: '#ffd43b', strokeThickness: 3 })
       .setOrigin(0.5, 0)
       .setDepth(52)
       .setScrollFactor(0);
 
     this.statsTxt = this.add
-      .text(W - 16, 10, '', { ...font, fontSize: '11px', fontStyle: 'bold', color: '#f3e9d2', align: 'right', stroke: '#0b0a14', strokeThickness: 3 })
+      .text(W - 14, 10, '', { ...base, fontSize: '11px', fontStyle: 'bold', color: '#f3e9d2', align: 'right', strokeThickness: 3 })
       .setOrigin(1, 0)
       .setDepth(52)
       .setScrollFactor(0);
 
-    this.muteTxt = this.add
-      .text(W - 14, 57, '[M] ÂM: BẬT', {
-        ...font,
-        fontSize: '10px',
-        fontStyle: 'bold',
-        color: '#e6d8b5',
-        backgroundColor: '#12182add',
-        padding: { x: 7, y: 4 },
-      })
-      .setOrigin(1, 0)
-      .setDepth(54)
-      .setScrollFactor(0)
-      .setInteractive({ useHandCursor: true });
+    const makePill = (x: number, y: number, label: string, color: string, onClick: () => void) => {
+      const t = this.add
+        .text(x, y, label, {
+          fontFamily: FONT,
+          fontSize: '10px',
+          fontStyle: 'bold',
+          color,
+          backgroundColor: '#12182add',
+          padding: { x: 6, y: 4 },
+        })
+        .setOrigin(1, 0)
+        .setDepth(54)
+        .setScrollFactor(0)
+        .setInteractive({ useHandCursor: true });
+      t.on('pointerdown', (p: Phaser.Input.Pointer) => {
+        p.event.stopPropagation();
+        this.sfx.unlock();
+        onClick();
+      });
+      return t;
+    };
 
-    this.muteTxt.on('pointerdown', (p: Phaser.Input.Pointer) => {
-      p.event.stopPropagation();
-      this.sfx.unlock();
-      this.toggleMute();
-    });
-
-    this.uiBtnTxt = this.add
-      .text(W - 104, 57, 'NÚT: TẮT', {
-        ...font,
-        fontSize: '10px',
-        fontStyle: 'bold',
-        color: '#b8c4db',
-        backgroundColor: '#12182add',
-        padding: { x: 7, y: 4 },
-      })
-      .setOrigin(1, 0)
-      .setDepth(54)
-      .setScrollFactor(0)
-      .setInteractive({ useHandCursor: true });
-
-    this.uiBtnTxt.on('pointerdown', (p: Phaser.Input.Pointer) => {
-      p.event.stopPropagation();
-      this.sfx.unlock();
-      this.setTouchUiVisible(!this.touchUiVisible);
-    });
+    this.muteTxt = makePill(W - 12, 56, 'ÂM: BẬT', '#e6d8b5', () => this.toggleMute());
+    this.uiBtnTxt = makePill(W - 72, 56, 'NÚT: TẮT', '#b8c4db', () =>
+      this.setTouchUiVisible(!this.touchUiVisible)
+    );
+    this.mapBtnTxt = makePill(W - 134, 56, 'MAP', '#5ef2ff', () => this.enterWorldMap());
+    this.menuBtnTxt = makePill(W - 174, 56, 'MENU', '#ffe066', () => this.enterMenu());
 
     this.hintTxt = this.add
-      .text(
-        W / 2,
-        H - 18,
-        'A/D Đi • Space Nhảy • J Chém • K Lướt • L/Shift Đỡ & Perfect Block (Phản 100%) • M Âm • R Chơi lại',
-        { ...font, fontSize: '10px', color: '#cfd6e6', stroke: '#090912', strokeThickness: 2 }
-      )
+      .text(W / 2, H - 18, '', {
+        fontFamily: FONT,
+        fontSize: '10px',
+        color: '#cfd6e6',
+        stroke: '#090912',
+        strokeThickness: 2,
+      })
       .setOrigin(0.5)
       .setDepth(52)
       .setScrollFactor(0);
 
     this.bannerBg = this.add
-      .rectangle(W / 2, 185, 440, 114, 0x0b0e1a, 0.86)
+      .rectangle(W / 2, 185, 470, 134, 0x0b0e1a, 0.9)
       .setDepth(60)
       .setScrollFactor(0)
       .setVisible(false);
     this.bannerBorder = this.add.graphics().setDepth(61).setScrollFactor(0).setVisible(false);
     this.bannerTitle = this.add
-      .text(W / 2, 162, '', {
-        ...font,
-        fontSize: '24px',
+      .text(W / 2, 152, '', {
+        ...base,
+        fontSize: '23px',
         fontStyle: 'bold',
         color: '#ffe066',
         align: 'center',
-        stroke: '#090912',
         strokeThickness: 5,
       })
       .setOrigin(0.5)
@@ -275,12 +404,11 @@ class Fight extends Phaser.Scene {
       .setVisible(false);
     this.bannerSub = this.add
       .text(W / 2, 206, '', {
-        ...font,
+        ...base,
         fontSize: '13px',
         fontStyle: 'bold',
         color: '#f3e9d2',
         align: 'center',
-        stroke: '#090912',
         strokeThickness: 3,
       })
       .setOrigin(0.5)
@@ -289,12 +417,743 @@ class Fight extends Phaser.Scene {
       .setVisible(false);
   }
 
+  private buildMenu() {
+    this.menuContainer = this.add.container(0, 0).setDepth(70).setScrollFactor(0);
+
+    const cardX = 528;
+    const cardY = 225;
+    const cardW = 472;
+    const cardH = 384;
+    const cardBg = this.add
+      .rectangle(cardX, cardY, cardW, cardH, 0x0a0d19, 0.84)
+      .setStrokeStyle(2, 0xe6c87a, 0.85);
+    const title = this.add
+      .text(cardX, 66, 'MỘT KIẾM', {
+        fontFamily: FONT,
+        fontSize: '36px',
+        fontStyle: 'bold',
+        color: '#ffe066',
+        stroke: '#090912',
+        strokeThickness: 6,
+      })
+      .setOrigin(0.5);
+    const subtitle = this.add
+      .text(cardX, 100, '6 Ải • 5 Quái • 3 Boss • Parry • Savepoint', {
+        fontFamily: FONT,
+        fontSize: '11px',
+        color: '#cbd5e1',
+      })
+      .setOrigin(0.5);
+
+    this.menuContainer.add([cardBg, title, subtitle]);
+
+    const skinLbl = this.add
+      .text(cardX, 130, 'NHÂN VẬT', { fontFamily: FONT, fontSize: '10px', fontStyle: 'bold', color: '#e6c87a' })
+      .setOrigin(0.5);
+    const skinPrev = this.add
+      .text(cardX - 150, 156, '◀', {
+        fontFamily: FONT,
+        fontSize: '20px',
+        color: '#ffe066',
+        backgroundColor: '#1a223a',
+        padding: { x: 12, y: 4 },
+      })
+      .setOrigin(0.5)
+      .setInteractive({ useHandCursor: true });
+    const skinNext = this.add
+      .text(cardX + 150, 156, '▶', {
+        fontFamily: FONT,
+        fontSize: '20px',
+        color: '#ffe066',
+        backgroundColor: '#1a223a',
+        padding: { x: 12, y: 4 },
+      })
+      .setOrigin(0.5)
+      .setInteractive({ useHandCursor: true });
+
+    this.menuSkinName = this.add
+      .text(cardX, 150, '', { fontFamily: FONT, fontSize: '16px', fontStyle: 'bold', color: '#ffffff' })
+      .setOrigin(0.5);
+    this.menuSkinDesc = this.add
+      .text(cardX, 173, '', { fontFamily: FONT, fontSize: '10px', color: '#a5f3fc' })
+      .setOrigin(0.5);
+
+    skinPrev.on('pointerdown', (p: Phaser.Input.Pointer) => {
+      p.event.stopPropagation();
+      this.sfx.unlock();
+      this.cycleSkin(-1);
+    });
+    skinNext.on('pointerdown', (p: Phaser.Input.Pointer) => {
+      p.event.stopPropagation();
+      this.sfx.unlock();
+      this.cycleSkin(1);
+    });
+
+    this.menuContainer.add([skinLbl, skinPrev, skinNext, this.menuSkinName, this.menuSkinDesc]);
+
+    const wLbl = this.add
+      .text(cardX, 206, 'CHỌN VŨ KHÍ', { fontFamily: FONT, fontSize: '10px', fontStyle: 'bold', color: '#e6c87a' })
+      .setOrigin(0.5);
+    this.menuContainer.add(wLbl);
+
+    WEAPON_LIST.forEach((w, idx) => {
+      const wx = cardX + (idx - 1) * 149;
+      const wy = 256;
+      const bg = this.add
+        .rectangle(wx, wy, 140, 74, 0x161e33, 0.92)
+        .setStrokeStyle(2, 0x4b5b7e, 0.8)
+        .setInteractive({ useHandCursor: true });
+      const wt = this.add
+        .text(wx, wy - 18, w.name, { fontFamily: FONT, fontSize: '13px', fontStyle: 'bold', color: w.accentHex })
+        .setOrigin(0.5);
+      const wd = this.add
+        .text(wx, wy + 10, `${w.comboDmg.join('/')} dmg • ${w.slashCd}s\n3/3: ${w.ultiName}`, {
+          fontFamily: FONT,
+          fontSize: '10px',
+          color: '#dbe4f5',
+          align: 'center',
+        })
+        .setOrigin(0.5);
+      bg.on('pointerdown', (p: Phaser.Input.Pointer) => {
+        p.event.stopPropagation();
+        this.sfx.unlock();
+        this.selectedWeapon = w.id;
+        this.refreshMenu();
+      });
+      this.menuWeaponCards.push({ id: w.id, bg, title: wt, desc: wd });
+      this.menuContainer.add([bg, wt, wd]);
+    });
+
+    // Primary CTA: BẢN ĐỒ ẢI (World Map)
+    const mapBg = this.add
+      .rectangle(cardX, 340, 240, 46, 0x8a1c24, 0.96)
+      .setStrokeStyle(2.5, 0xffe066, 1)
+      .setInteractive({ useHandCursor: true });
+    const mapTxt = this.add
+      .text(cardX, 340, 'BẢN ĐỒ ẢI', {
+        fontFamily: FONT,
+        fontSize: '19px',
+        fontStyle: 'bold',
+        color: '#ffe066',
+        stroke: '#090912',
+        strokeThickness: 4,
+      })
+      .setOrigin(0.5);
+    mapBg.on('pointerdown', (p: Phaser.Input.Pointer) => {
+      p.event.stopPropagation();
+      this.sfx.unlock();
+      this.enterWorldMap();
+    });
+
+    // Secondary CTA: TIẾP TỤC checkpoint if present
+    this.menuContinueBg = this.add
+      .rectangle(cardX, 392, 240, 32, 0x103845, 0.94)
+      .setStrokeStyle(1.8, 0x5ef2ff, 0.95)
+      .setInteractive({ useHandCursor: true });
+    this.menuContinueTxt = this.add
+      .text(cardX, 392, '', {
+        fontFamily: FONT,
+        fontSize: '12px',
+        fontStyle: 'bold',
+        color: '#5ef2ff',
+        stroke: '#090912',
+        strokeThickness: 3,
+      })
+      .setOrigin(0.5);
+    this.menuContinueBg.on('pointerdown', (p: Phaser.Input.Pointer) => {
+      p.event.stopPropagation();
+      this.sfx.unlock();
+      if (this.progress.checkpoint) this.startMatch(this.progress.checkpoint.stageIndex, true);
+    });
+
+    this.menuContainer.add([mapBg, mapTxt, this.menuContinueBg, this.menuContinueTxt]);
+  }
+
+  private buildWorldMap() {
+    this.mapContainer = this.add.container(0, 0).setDepth(72).setScrollFactor(0).setVisible(false);
+    this.mapScrollContainer = this.add.container(0, 0);
+    this.mapBgGfx = this.add.graphics();
+    this.mapScrollContainer.add(this.mapBgGfx);
+    this.drawWorldMapArt();
+
+    // Create 6 interactive stage nodes along the golden route
+    STAGES.forEach((st, idx) => {
+      const pos = MAP_NODE_POS[idx];
+      const ring = this.add.circle(pos.x, pos.y, 26, 0x090d1a, 0.45).setStrokeStyle(2.5, 0xe6c87a, 0.85);
+      const core = this.add
+        .circle(pos.x, pos.y, 19, 0x1a223a, 1)
+        .setStrokeStyle(2, Phaser.Display.Color.HexStringToColor(st.themeColor).color, 1)
+        .setInteractive({ useHandCursor: true });
+      const numTxt = this.add
+        .text(pos.x, pos.y, String(idx + 1), {
+          fontFamily: FONT,
+          fontSize: '14px',
+          fontStyle: 'bold',
+          color: '#ffffff',
+          stroke: '#090912',
+          strokeThickness: 3,
+        })
+        .setOrigin(0.5);
+      const labelTxt = this.add
+        .text(pos.x, pos.y + 34, st.name, {
+          fontFamily: FONT,
+          fontSize: '10px',
+          fontStyle: 'bold',
+          color: '#f3e9d2',
+          stroke: '#090912',
+          strokeThickness: 3,
+        })
+        .setOrigin(0.5);
+      const metaTxt = this.add
+        .text(pos.x, pos.y + 49, '', {
+          fontFamily: FONT,
+          fontSize: '10px',
+          fontStyle: 'bold',
+          color: '#ffe066',
+          stroke: '#090912',
+          strokeThickness: 3,
+        })
+        .setOrigin(0.5);
+
+      core.on('pointerup', () => {
+        if (this.mapDragMoved) return;
+        this.sfx.unlock();
+        this.selectedStage = idx;
+        this.refreshWorldMap();
+      });
+
+      this.mapNodes.push({ idx, ring, core, numTxt, metaTxt, labelTxt });
+      this.mapScrollContainer.add([ring, core, numTxt, labelTxt, metaTxt]);
+    });
+
+    this.mapHeroSprite = this.add
+      .sprite(MAP_NODE_POS[0].x, MAP_NODE_POS[0].y - 16, ATLAS_KEY, 'p_knight_sword_idle0')
+      .setOrigin(0.5, 0.94)
+      .setScale(PLAYER_SCALE * 0.85);
+    this.mapScrollContainer.add(this.mapHeroSprite);
+    this.mapContainer.add(this.mapScrollContainer);
+
+    // Drag / scroll arrows for mobile horizontal map
+    const dragZone = this.add
+      .rectangle(W / 2, 190, W, 240, 0x000000, 0)
+      .setInteractive();
+    dragZone.on('pointerdown', (p: Phaser.Input.Pointer) => {
+      this.mapDragActive = true;
+      this.mapDragStartX = p.x;
+      this.mapDragScrollStart = this.mapScrollX;
+      this.mapDragMoved = false;
+    });
+    this.mapContainer.addAt(dragZone, 0);
+
+    const arrowL = this.add
+      .text(16, 190, '◀', {
+        fontFamily: FONT,
+        fontSize: '15px',
+        color: '#ffe066',
+        backgroundColor: '#0b0e1add',
+        padding: { x: 6, y: 7 },
+      })
+      .setOrigin(0.5)
+      .setInteractive({ useHandCursor: true });
+    const arrowR = this.add
+      .text(W - 16, 190, '▶', {
+        fontFamily: FONT,
+        fontSize: '15px',
+        color: '#ffe066',
+        backgroundColor: '#0b0e1add',
+        padding: { x: 6, y: 7 },
+      })
+      .setOrigin(0.5)
+      .setInteractive({ useHandCursor: true });
+    arrowL.on('pointerdown', (p: Phaser.Input.Pointer) => {
+      p.event.stopPropagation();
+      this.mapScrollX = Math.max(0, this.mapScrollX - 240);
+    });
+    arrowR.on('pointerdown', (p: Phaser.Input.Pointer) => {
+      p.event.stopPropagation();
+      this.mapScrollX = Math.min(MAP_WORLD_W - W, this.mapScrollX + 240);
+    });
+
+    // Top Map Bar
+    const topBar = this.add.rectangle(W / 2, 26, W, 52, 0x070a14, 0.86);
+    const mapTitle = this.add
+      .text(20, 26, 'BẢN ĐỒ THẾ GIỚI — 6 ẢI', {
+        fontFamily: FONT,
+        fontSize: '16px',
+        fontStyle: 'bold',
+        color: '#ffe066',
+        stroke: '#090912',
+        strokeThickness: 3,
+      })
+      .setOrigin(0, 0.5);
+
+    const makeMapPill = (x: number, label: string, color: string, onClick: () => void) => {
+      const t = this.add
+        .text(x, 26, label, {
+          fontFamily: FONT,
+          fontSize: '11px',
+          fontStyle: 'bold',
+          color,
+          backgroundColor: '#1a233d',
+          padding: { x: 10, y: 6 },
+        })
+        .setOrigin(1, 0.5)
+        .setInteractive({ useHandCursor: true });
+      t.on('pointerdown', (p: Phaser.Input.Pointer) => {
+        p.event.stopPropagation();
+        this.sfx.unlock();
+        onClick();
+      });
+      return t;
+    };
+
+    this.mapMuteTxt = makeMapPill(W - 14, 'ÂM: BẬT', '#e6d8b5', () => this.toggleMute());
+    const backMenu = makeMapPill(W - 88, 'MENU', '#ffe066', () => this.enterMenu());
+    const openPicker = makeMapPill(W - 152, 'ĐỔI TƯỚNG / VŨ KHÍ', '#5ef2ff', () => {
+      this.refreshQuickPicker();
+      this.pickerContainer.setVisible(true);
+    });
+
+    // Bottom Stage Info Card
+    const cardBg = this.add
+      .rectangle(W / 2, 376, 720, 114, 0x0a0d19, 0.92)
+      .setStrokeStyle(2, 0xe6c87a, 0.85);
+    this.mapCardTitle = this.add
+      .text(62, 338, '', { fontFamily: FONT, fontSize: '18px', fontStyle: 'bold', color: '#ffe066' })
+      .setOrigin(0, 0.5);
+    this.mapCardSub = this.add
+      .text(62, 366, '', { fontFamily: FONT, fontSize: '12px', color: '#dbe4f5' })
+      .setOrigin(0, 0.5);
+    this.mapCardRecord = this.add
+      .text(62, 396, '', { fontFamily: FONT, fontSize: '11px', fontStyle: 'bold', color: '#a5f3fc' })
+      .setOrigin(0, 0.5);
+
+    this.mapPlayBg = this.add
+      .rectangle(W - 130, 376, 152, 48, 0x8a1c24, 0.96)
+      .setStrokeStyle(2.5, 0xffe066, 1)
+      .setInteractive({ useHandCursor: true });
+    this.mapPlayTxt = this.add
+      .text(W - 130, 376, 'VÀO ẢI', {
+        fontFamily: FONT,
+        fontSize: '16px',
+        fontStyle: 'bold',
+        color: '#ffe066',
+        stroke: '#090912',
+        strokeThickness: 3,
+      })
+      .setOrigin(0.5);
+    this.mapPlayBg.on('pointerdown', (p: Phaser.Input.Pointer) => {
+      p.event.stopPropagation();
+      this.sfx.unlock();
+      if (this.selectedStage <= this.progress.unlockedStage) this.startMatch(this.selectedStage, false);
+    });
+
+    this.mapContBg = this.add
+      .rectangle(W - 294, 376, 146, 44, 0x103845, 0.96)
+      .setStrokeStyle(2, 0x5ef2ff, 1)
+      .setInteractive({ useHandCursor: true });
+    this.mapContTxt = this.add
+      .text(W - 294, 376, 'TIẾP TỤC', {
+        fontFamily: FONT,
+        fontSize: '13px',
+        fontStyle: 'bold',
+        color: '#5ef2ff',
+        stroke: '#090912',
+        strokeThickness: 3,
+      })
+      .setOrigin(0.5);
+    this.mapContBg.on('pointerdown', (p: Phaser.Input.Pointer) => {
+      p.event.stopPropagation();
+      this.sfx.unlock();
+      if (this.progress.checkpoint) this.startMatch(this.progress.checkpoint.stageIndex, true);
+    });
+
+    this.mapContainer.add([
+      arrowL,
+      arrowR,
+      topBar,
+      mapTitle,
+      this.mapMuteTxt,
+      backMenu,
+      openPicker,
+      cardBg,
+      this.mapCardTitle,
+      this.mapCardSub,
+      this.mapCardRecord,
+      this.mapPlayBg,
+      this.mapPlayTxt,
+      this.mapContBg,
+      this.mapContTxt,
+    ]);
+  }
+
+  private drawWorldMapArt() {
+    const g = this.mapBgGfx;
+    g.clear();
+
+    // 3 seamless illustrated biome territories across MAP_WORLD_W (1120px)
+    // Region 1: Forest (0..390)
+    g.fillStyle(0x0f1a2d).fillRect(0, 0, 390, H);
+    g.fillStyle(0x182b44).fillRect(0, 120, 390, 220);
+    g.fillStyle(0xeef5fc, 0.85).fillCircle(170, 96, 28);
+    g.fillStyle(0x0f1a2d).fillCircle(180, 90, 24);
+    g.fillStyle(0x12242c);
+    for (let x = 0; x < 390; x += 38) g.fillTriangle(x, 320, x + 20, 200 + (x % 3) * 18, x + 40, 320);
+
+    // Region 2: Temple (390..750)
+    g.fillStyle(0x260d0a).fillRect(390, 0, 360, H);
+    g.fillStyle(0x45160f).fillRect(390, 130, 360, 210);
+    g.fillStyle(0xff6b35, 0.25).fillCircle(575, 112, 68);
+    g.fillStyle(0x30120d);
+    for (const ax of [440, 580, 690]) {
+      g.fillRect(ax - 22, 160, 10, 150);
+      g.fillRect(ax + 12, 160, 10, 150);
+      g.fillRect(ax - 26, 154, 52, 10);
+    }
+
+    // Region 3: Citadel (750..1120)
+    g.fillStyle(0x140821).fillRect(750, 0, 370, H);
+    g.fillStyle(0x290e3d).fillRect(750, 130, 370, 210);
+    g.fillStyle(0xe03131, 0.85).fillCircle(940, 92, 34);
+    g.fillStyle(0x11061c);
+    for (const sx of [800, 880, 960, 1045]) {
+      g.fillRect(sx - 18, 155, 36, 165);
+      g.fillTriangle(sx - 22, 155, sx, 108 + (sx % 2) * 16, sx + 22, 155);
+    }
+
+    // Soft atmospheric transitions between Forest/Temple (390) and Temple/Citadel (750)
+    for (let i = 0; i < 6; i++) {
+      const a = 0.22 - i * 0.032;
+      const w = 14 + i * 16;
+      g.fillStyle(0x16121b, a).fillRect(390 - w / 2, 0, w, 312);
+      g.fillStyle(0x1c0c20, a).fillRect(750 - w / 2, 0, w, 312);
+    }
+
+    // Terrain ground band
+    g.fillStyle(0x0b0d17).fillRect(0, 310, MAP_WORLD_W, 140);
+    g.fillStyle(0x3b4d66, 0.35).fillRect(0, 310, MAP_WORLD_W, 3);
+
+    // Golden dashed route connecting nodes 0 -> 5
+    for (let i = 0; i < MAP_NODE_POS.length - 1; i++) {
+      const a = MAP_NODE_POS[i];
+      const b = MAP_NODE_POS[i + 1];
+      const steps = 14;
+      for (let s = 0; s < steps; s += 2) {
+        const u0 = s / steps;
+        const u1 = Math.min(1, (s + 1) / steps);
+        const x0 = a.x + (b.x - a.x) * u0;
+        const y0 = a.y + (b.y - a.y) * u0 - Math.sin(u0 * Math.PI) * 18;
+        const x1 = a.x + (b.x - a.x) * u1;
+        const y1 = a.y + (b.y - a.y) * u1 - Math.sin(u1 * Math.PI) * 18;
+        g.lineStyle(4, 0xe6c87a, 0.72).lineBetween(x0, y0, x1, y1);
+      }
+    }
+  }
+
+  private buildQuickPicker() {
+    this.pickerContainer = this.add.container(0, 0).setDepth(82).setScrollFactor(0).setVisible(false);
+    const dim = this.add.rectangle(W / 2, H / 2, W, H, 0x05060c, 0.72).setInteractive();
+    const card = this.add
+      .rectangle(W / 2, H / 2, 540, 316, 0x0c1020, 0.96)
+      .setStrokeStyle(2, 0xe6c87a, 0.95);
+    const heading = this.add
+      .text(W / 2, 92, 'ĐỔI NHÂN VẬT & VŨ KHÍ', {
+        fontFamily: FONT,
+        fontSize: '18px',
+        fontStyle: 'bold',
+        color: '#ffe066',
+      })
+      .setOrigin(0.5);
+
+    this.pickerHeroSprite = this.add
+      .sprite(W / 2 - 165, 198, ATLAS_KEY, 'p_knight_sword_idle0')
+      .setOrigin(0.5, 0.94)
+      .setScale(PLAYER_SCALE * 1.15);
+
+    const prevBtn = this.add
+      .text(W / 2 - 20, 146, '◀', {
+        fontFamily: FONT,
+        fontSize: '18px',
+        color: '#ffe066',
+        backgroundColor: '#1a223a',
+        padding: { x: 10, y: 4 },
+      })
+      .setOrigin(0.5)
+      .setInteractive({ useHandCursor: true });
+    const nextBtn = this.add
+      .text(W / 2 + 205, 146, '▶', {
+        fontFamily: FONT,
+        fontSize: '18px',
+        color: '#ffe066',
+        backgroundColor: '#1a223a',
+        padding: { x: 10, y: 4 },
+      })
+      .setOrigin(0.5)
+      .setInteractive({ useHandCursor: true });
+    this.pickerSkinName = this.add
+      .text(W / 2 + 92, 140, '', { fontFamily: FONT, fontSize: '15px', fontStyle: 'bold', color: '#ffffff' })
+      .setOrigin(0.5);
+    this.pickerSkinDesc = this.add
+      .text(W / 2 + 92, 162, '', { fontFamily: FONT, fontSize: '10px', color: '#a5f3fc' })
+      .setOrigin(0.5);
+
+    prevBtn.on('pointerdown', (p: Phaser.Input.Pointer) => {
+      p.event.stopPropagation();
+      this.sfx.unlock();
+      this.cycleSkin(-1);
+      this.refreshQuickPicker();
+      this.refreshWorldMap();
+    });
+    nextBtn.on('pointerdown', (p: Phaser.Input.Pointer) => {
+      p.event.stopPropagation();
+      this.sfx.unlock();
+      this.cycleSkin(1);
+      this.refreshQuickPicker();
+      this.refreshWorldMap();
+    });
+
+    this.pickerContainer.add([dim, card, heading, this.pickerHeroSprite, prevBtn, nextBtn, this.pickerSkinName, this.pickerSkinDesc]);
+
+    WEAPON_LIST.forEach((w, idx) => {
+      const wx = W / 2 + (idx - 1) * 140 + 48;
+      const wy = 236;
+      const bg = this.add
+        .rectangle(wx, wy, 130, 62, 0x161e33, 0.94)
+        .setStrokeStyle(2, 0x4b5b7e, 0.85)
+        .setInteractive({ useHandCursor: true });
+      const wt = this.add
+        .text(wx, wy - 14, w.name, { fontFamily: FONT, fontSize: '12px', fontStyle: 'bold', color: w.accentHex })
+        .setOrigin(0.5);
+      const wd = this.add
+        .text(wx, wy + 11, `${w.comboDmg.join('/')} • ${w.ultiName}`, { fontFamily: FONT, fontSize: '9px', color: '#dbe4f5' })
+        .setOrigin(0.5);
+      bg.on('pointerdown', (p: Phaser.Input.Pointer) => {
+        p.event.stopPropagation();
+        this.sfx.unlock();
+        this.selectedWeapon = w.id;
+        this.refreshQuickPicker();
+        this.refreshWorldMap();
+      });
+      this.pickerWeaponCards.push({ id: w.id, bg });
+      this.pickerContainer.add([bg, wt, wd]);
+    });
+
+    const closeBg = this.add
+      .rectangle(W / 2, 326, 156, 38, 0x1b5e43, 0.96)
+      .setStrokeStyle(2, 0x8ce99a, 1)
+      .setInteractive({ useHandCursor: true });
+    const closeTxt = this.add
+      .text(W / 2, 326, 'XONG', { fontFamily: FONT, fontSize: '14px', fontStyle: 'bold', color: '#ffffff' })
+      .setOrigin(0.5);
+    closeBg.on('pointerdown', (p: Phaser.Input.Pointer) => {
+      p.event.stopPropagation();
+      this.sfx.unlock();
+      this.pickerContainer.setVisible(false);
+    });
+    this.pickerContainer.add([closeBg, closeTxt]);
+  }
+
+  private refreshQuickPicker() {
+    const skin = SKINS[this.selectedSkin];
+    this.pickerSkinName.setText(skin.name);
+    this.pickerSkinDesc.setText(skin.passiveDesc);
+    this.pickerHeroSprite.setFrame(`p_${this.selectedSkin}_${this.selectedWeapon}_idle0`);
+    for (const c of this.pickerWeaponCards) {
+      const active = c.id === this.selectedWeapon;
+      c.bg.setFillStyle(active ? 0x243356 : 0x12182a, 0.95);
+      c.bg.setStrokeStyle(active ? 2.5 : 1.5, active ? 0xffe066 : 0x4b5b7e, active ? 1 : 0.7);
+    }
+  }
+
+  private cycleSkin(delta: number) {
+    const idx = SKIN_LIST.findIndex((s) => s.id === this.selectedSkin);
+    const next = (idx + delta + SKIN_LIST.length) % SKIN_LIST.length;
+    this.selectedSkin = SKIN_LIST[next].id;
+    this.refreshMenu();
+  }
+
+  private refreshMenu() {
+    const skin = SKINS[this.selectedSkin];
+    this.menuSkinName.setText(skin.name);
+    this.menuSkinDesc.setText(skin.passiveDesc);
+
+    for (const c of this.menuWeaponCards) {
+      const active = c.id === this.selectedWeapon;
+      c.bg.setFillStyle(active ? 0x243356 : 0x12182a, 0.95);
+      c.bg.setStrokeStyle(active ? 2.5 : 1.5, active ? 0xffe066 : 0x4b5b7e, active ? 1 : 0.7);
+    }
+
+    const cp = this.progress.checkpoint;
+    const hasCp = Boolean(cp);
+    this.menuContinueBg.setVisible(hasCp);
+    this.menuContinueTxt.setVisible(hasCp);
+    if (cp) {
+      this.menuContinueTxt.setText(`TIẾP TỤC Ải ${cp.stageIndex + 1} (Điểm lưu)`);
+    }
+  }
+
+  private refreshWorldMap() {
+    this.progress = loadProgress();
+    const unlocked = this.progress.unlockedStage;
+
+    this.mapNodes.forEach((n) => {
+      const isUnlocked = n.idx <= unlocked;
+      const isSel = n.idx === this.selectedStage;
+      const rec = this.progress.records[n.idx];
+      const st = STAGES[n.idx];
+
+      n.core.setFillStyle(isUnlocked ? (rec ? 0x1b5e43 : 0x1a2645) : 0x161822, 1);
+      n.ring.setStrokeStyle(isSel ? 3.5 : 2, isSel ? 0xffe066 : isUnlocked ? 0xe6c87a : 0x475069, isSel ? 1 : 0.7);
+      n.numTxt.setText(isUnlocked ? String(n.idx + 1) : '🔒');
+      n.labelTxt.setText(st.name).setColor(isUnlocked ? '#f3e9d2' : '#cbd5e1');
+      if (rec) {
+        n.metaTxt.setText(`${'★'.repeat(rec.stars)}${'☆'.repeat(3 - rec.stars)} ${rec.bestTime.toFixed(0)}s`).setColor('#ffe066');
+      } else if (isUnlocked) {
+        n.metaTxt.setText('MỞ').setColor('#5ef2ff');
+      } else {
+        n.metaTxt.setText('KHÓA').setColor('#adb5bd');
+      }
+    });
+
+    const selPos = MAP_NODE_POS[this.selectedStage];
+    this.mapHeroSprite
+      .setPosition(selPos.x, selPos.y - 16)
+      .setFrame(`p_${this.selectedSkin}_${this.selectedWeapon}_idle0`);
+
+    // Center scroll nicely on selected node
+    const targetScroll = Math.max(0, Math.min(MAP_WORLD_W - W, selPos.x - W / 2));
+    this.mapScrollX = targetScroll;
+
+    const st = STAGES[this.selectedStage];
+    const waveCount = st.segments.filter((s) => s.kind === 'wave').length;
+    const isUnlocked = this.selectedStage <= unlocked;
+    const rec = this.progress.records[this.selectedStage];
+
+    this.mapCardTitle.setText(`Ải ${st.index + 1}: ${st.name} — ${st.subtitle}`);
+    this.mapCardSub.setText(`${waveCount} Đợt quái • Boss: ${st.bossName} • Chuẩn 3★: ≤${st.parTime}s`);
+    this.mapCardRecord.setText(
+      !isUnlocked
+        ? '🔒 Hoàn thành ải trước để mở khóa'
+        : rec
+          ? `Kỷ lục: ${'★'.repeat(rec.stars)}${'☆'.repeat(3 - rec.stars)} • ${rec.bestTime.toFixed(1)}s`
+          : 'Chưa hoàn thành • Sẵn sàng xuất trận!'
+    );
+    this.mapCardRecord.setColor(!isUnlocked ? '#ff8787' : rec ? '#ffe066' : '#a5f3fc');
+
+    this.mapPlayBg.setFillStyle(isUnlocked ? 0x8a1c24 : 0x262936, 0.96);
+    this.mapPlayBg.setStrokeStyle(2.5, isUnlocked ? 0xffe066 : 0x4b5563, 1);
+    this.mapPlayTxt.setText(isUnlocked ? 'VÀO ẢI' : 'KHÓA').setColor(isUnlocked ? '#ffe066' : '#8d96a8');
+
+    const cp = this.progress.checkpoint;
+    const showCont = Boolean(cp && cp.stageIndex === this.selectedStage && isUnlocked);
+    this.mapContBg.setVisible(showCont);
+    this.mapContTxt.setVisible(showCont);
+  }
+
+  private enterMenu() {
+    this.uiMode = 'menu';
+    this.progress = loadProgress();
+    this.clearActiveTouches();
+    this.hideBanner();
+    this.vfx.clearTransient();
+    this.vfx.resetStage('forest');
+    this.menuContainer.setVisible(true);
+    this.mapContainer.setVisible(false);
+    this.pickerContainer.setVisible(false);
+    this.setHudVisible(false);
+    this.bossSprite.setVisible(false);
+    this.savepointSprite.setVisible(false);
+    this.respawnVeil.setVisible(false);
+    this.respawnTxt.setVisible(false);
+    this.forAllEnemySprites((sp) => sp.setVisible(false));
+    this.forAllProjSprites((sp) => sp.setVisible(false));
+    this.playerSprite.setVisible(true).setPosition(185, FLOOR + 2).setFlipX(false).setAlpha(1);
+    this.refreshMenu();
+  }
+
+  private enterWorldMap() {
+    this.uiMode = 'map';
+    this.clearActiveTouches();
+    this.hideBanner();
+    this.vfx.clearTransient();
+    this.menuContainer.setVisible(false);
+    this.mapContainer.setVisible(true);
+    this.pickerContainer.setVisible(false);
+    this.setHudVisible(false);
+    this.bossSprite.setVisible(false);
+    this.playerSprite.setVisible(false);
+    this.savepointSprite.setVisible(false);
+    this.respawnVeil.setVisible(false);
+    this.respawnTxt.setVisible(false);
+    this.forAllEnemySprites((sp) => sp.setVisible(false));
+    this.forAllProjSprites((sp) => sp.setVisible(false));
+    this.auraGfx.clear();
+    this.teleGfx.clear();
+    this.refreshWorldMap();
+  }
+
+  private startMatch(stageIdx = this.selectedStage, resumeCheckpoint = false) {
+    this.uiMode = 'play';
+    const cp = resumeCheckpoint ? this.progress.checkpoint : null;
+    this.selectedStage = cp ? cp.stageIndex : stageIdx;
+    this.g = newGame({
+      weapon: this.selectedWeapon,
+      skin: this.selectedSkin,
+      stageIndex: this.selectedStage,
+      checkpoint: cp,
+    });
+    this.syncTrailsToCurrent();
+    this.resetBuffers();
+    this.clearActiveTouches();
+    this.hideBanner();
+    this.vfx.clearTransient();
+    this.vfx.resetStage(STAGES[this.g.stageIndex].biome);
+    this.menuContainer.setVisible(false);
+    this.mapContainer.setVisible(false);
+    this.pickerContainer.setVisible(false);
+    this.respawnVeil.setVisible(false);
+    this.respawnTxt.setVisible(false);
+    this.setHudVisible(true);
+    this.playerSprite.setVisible(true);
+    this.showStageIntro();
+  }
+
+  private setHudVisible(v: boolean) {
+    const objs = [
+      this.pHpTxt,
+      this.pGuardTxt,
+      this.pChargeTxt,
+      this.pMetaTxt,
+      this.comboTxt,
+      this.bossNameTxt,
+      this.bossSubTxt,
+      this.statsTxt,
+      this.mapBtnTxt,
+      this.menuBtnTxt,
+      this.muteTxt,
+      this.uiBtnTxt,
+      this.hintTxt,
+      this.hudGfx,
+    ];
+    for (const o of objs) o.setVisible(v);
+    for (const entry of this.touchBtnVisuals) {
+      entry.gfx.setVisible(v && this.touchUiVisible);
+      entry.label.setVisible(v && this.touchUiVisible);
+    }
+  }
+
+  private forAllEnemySprites(fn: (s: Phaser.GameObjects.Sprite) => void) {
+    for (const sp of this.enemySprites) fn(sp);
+  }
+  private forAllProjSprites(fn: (s: Phaser.GameObjects.Sprite) => void) {
+    for (const sp of this.projSprites) fn(sp);
+  }
+
   private clearActiveTouches() {
     this.movePointerId = null;
-    this.blockPointerId = null;
     this.touchMove = 0;
-    this.touchBlock = false;
-    this.blockTapT = 0;
+    this.actionPointers.clear();
+    for (const entry of this.touchBtnVisuals) entry.pressed = false;
   }
 
   private bindLifecycleCleanup() {
@@ -305,10 +1164,27 @@ class Fight extends Phaser.Scene {
     window.addEventListener('pagehide', onLost);
     window.addEventListener('touchcancel', onLost, { passive: true });
     document.addEventListener('visibilitychange', () => {
-      if (document.visibilityState !== 'visible') {
-        this.clearActiveTouches();
-      }
+      if (document.visibilityState !== 'visible') this.clearActiveTouches();
     });
+  }
+
+  private isBlockingByTouch(): boolean {
+    for (const id of this.actionPointers.values()) {
+      if (id === 'block') return true;
+    }
+    return false;
+  }
+
+  private fireActionEnter(btnId: ActionBtnId) {
+    if (this.uiMode !== 'play') return;
+    if (this.g.state === 'won' || this.g.state === 'lost') {
+      this.tryAdvanceEndState();
+      return;
+    }
+    if (btnId === 'slash') this.slashBufT = 0.1;
+    else if (btnId === 'block') this.blockTapT = 0.12;
+    else if (btnId === 'jump') this.jumpBufT = 0.1;
+    else if (btnId === 'dash') this.queuedDash = this.touchMove || this.g.p.face;
   }
 
   private buildInput() {
@@ -321,40 +1197,71 @@ class Fight extends Phaser.Scene {
     this.input.keyboard!.on('keydown', (e: KeyboardEvent) => {
       unlock();
       if (e.code === 'KeyM') this.toggleMute();
-      if (e.code === 'KeyR') this.fullRestart();
+      if (e.code === 'KeyR' && this.uiMode === 'play') this.restartCurrentStage();
+      if (this.uiMode === 'menu' && (e.code === 'Enter' || e.code === 'Space')) {
+        this.enterWorldMap();
+      } else if (this.uiMode === 'map' && !this.pickerContainer.visible && (e.code === 'Enter' || e.code === 'Space')) {
+        if (this.selectedStage <= this.progress.unlockedStage) this.startMatch(this.selectedStage, false);
+      }
     });
 
     this.input.on('pointerdown', (p: Phaser.Input.Pointer) => {
       unlock();
-      if (this.g.state !== 'play') {
-        this.tryAdvanceState();
+      if (this.uiMode !== 'play') return;
+      if (this.g.state === 'won' || this.g.state === 'lost') {
+        this.tryAdvanceEndState();
         return;
       }
       if (p.wasTouch) this.setTouchUiVisible(true);
+
       const dir = resolveDpadDirection(p.x, p.y, true);
       if (dir !== 0 && this.movePointerId === null) {
         this.movePointerId = p.id;
         this.touchMove = dir;
+        return;
+      }
+
+      if (this.touchUiVisible) {
+        const btn = resolveActionButton(p.x, p.y, 10);
+        if (btn) {
+          this.actionPointers.set(p.id, btn);
+          this.fireActionEnter(btn);
+        }
       }
     });
 
     this.input.on('pointermove', (p: Phaser.Input.Pointer) => {
+      if (this.uiMode === 'map' && this.mapDragActive) {
+        const dx = p.x - this.mapDragStartX;
+        if (Math.abs(dx) > 8) this.mapDragMoved = true;
+        this.mapScrollX = Math.max(0, Math.min(MAP_WORLD_W - W, this.mapDragScrollStart - dx));
+        return;
+      }
+      if (this.uiMode !== 'play') return;
       if (p.id === this.movePointerId) {
         const dir = resolveDpadDirection(p.x, p.y, true);
         if (dir !== 0) this.touchMove = dir;
+        return;
+      }
+      if (this.actionPointers.has(p.id)) {
+        const prev = this.actionPointers.get(p.id);
+        const next = resolveActionButton(p.x, p.y, 10);
+        if (next !== prev) {
+          this.actionPointers.set(p.id, next);
+          if (next) this.fireActionEnter(next);
+        }
       }
     });
 
     const release = (p: Phaser.Input.Pointer) => {
+      if (this.mapDragActive) {
+        this.mapDragActive = false;
+      }
       if (p.id === this.movePointerId) {
         this.movePointerId = null;
         this.touchMove = 0;
       }
-      // Only release block when the owning finger lifts (drift-safe on iPhone!)
-      if (p.id === this.blockPointerId) {
-        this.blockPointerId = null;
-        this.touchBlock = false;
-      }
+      this.actionPointers.delete(p.id);
     };
     this.input.on('pointerup', release);
     this.input.on('pointerupoutside', release);
@@ -362,19 +1269,11 @@ class Fight extends Phaser.Scene {
   }
 
   private buildTouchControls() {
-    const makeBtn = (
-      def: TouchButtonDef,
-      onDown: (p: Phaser.Input.Pointer) => void
-    ) => {
+    for (const def of ACTION_BUTTON_LIST) {
       const gfx = this.add.graphics().setDepth(55).setScrollFactor(0);
-      const hit = this.add
-        .circle(def.cx, def.cy, def.r + 4, 0x000000, 0.001)
-        .setDepth(57)
-        .setScrollFactor(0)
-        .setInteractive();
       const label = this.add
         .text(def.cx, def.cy + (def.r >= 30 ? 15 : 10), def.label, {
-          fontFamily: 'system-ui, -apple-system, "Segoe UI", "DejaVu Sans", sans-serif',
+          fontFamily: FONT,
           fontSize: def.r >= 34 ? '11px' : def.r >= 30 ? '10px' : '9px',
           fontStyle: 'bold',
           color: '#f7efd8',
@@ -384,42 +1283,8 @@ class Fight extends Phaser.Scene {
         .setOrigin(0.5)
         .setDepth(56)
         .setScrollFactor(0);
-
-      const entry = { def, hit, gfx, label, pressed: false, scale: 1 };
-      hit.on('pointerdown', (p: Phaser.Input.Pointer) => {
-        p.event.stopPropagation();
-        this.sfx.unlock();
-        entry.pressed = true;
-        entry.scale = 0.88;
-        onDown(p);
-      });
-      const releaseVisual = () => {
-        entry.pressed = false;
-      };
-      hit.on('pointerup', releaseVisual);
-      hit.on('pointerupoutside', releaseVisual);
-      hit.on('pointercancel', releaseVisual);
-      if (def.id !== 'block') {
-        hit.on('pointerout', releaseVisual);
-      }
-      this.touchBtnVisuals.push(entry);
-    };
-
-    makeBtn(ACTION_BUTTONS.slash, () => {
-      if (this.g.state === 'play') this.slashBufT = 0.1;
-      else this.tryAdvanceState();
-    });
-    makeBtn(ACTION_BUTTONS.block, (p) => {
-      this.blockPointerId = p.id;
-      this.touchBlock = true;
-      this.blockTapT = 0.12;
-    });
-    makeBtn(ACTION_BUTTONS.jump, () => {
-      this.jumpBufT = 0.1;
-    });
-    makeBtn(ACTION_BUTTONS.dash, () => {
-      this.queuedDash = this.touchMove || this.g.p.face;
-    });
+      this.touchBtnVisuals.push({ def, gfx, label, pressed: false, scale: 1 });
+    }
 
     const isTouchCapable =
       typeof window !== 'undefined' &&
@@ -429,27 +1294,26 @@ class Fight extends Phaser.Scene {
 
   private setTouchUiVisible(v: boolean) {
     this.touchUiVisible = v;
+    const show = v && this.uiMode === 'play';
     for (const entry of this.touchBtnVisuals) {
-      entry.hit.setVisible(v);
-      entry.gfx.setVisible(v);
-      entry.label.setVisible(v);
+      entry.gfx.setVisible(show);
+      entry.label.setVisible(show);
     }
-    if (this.uiBtnTxt) {
-      this.setTextIfChanged(this.uiBtnTxt, v ? 'NÚT: BẬT' : 'NÚT: TẮT', v ? '#ffe066' : '#b8c4db');
-    }
-    if (v) {
-      this.setTextIfChanged(this.hintTxt, 'Chạm trái/phải để đi • ĐỠ đúng lúc để Perfect Block (Phản 100%)');
-    } else {
-      this.setTextIfChanged(
-        this.hintTxt,
-        'A/D Đi • Space Nhảy • J Chém • K Lướt • L/Shift Đỡ & Perfect Block (Phản 100%) • M Âm • R Chơi lại'
-      );
-    }
+    this.setTextIfChanged(this.uiBtnTxt, v ? 'NÚT: BẬT' : 'NÚT: TẮT', v ? '#ffe066' : '#b8c4db');
+    this.setTextIfChanged(
+      this.hintTxt,
+      v
+        ? 'Trượt D-pad để đi • Trượt qua CHÉM / CHẶN / LƯỚT / NHẢY'
+        : 'A/D Đi • Space Nhảy • J Chém • K Lướt • S/L Chặn & Parry • M Âm • R Chơi lại'
+    );
   }
 
   private toggleMute() {
     const m = this.sfx.toggleMute();
-    this.setTextIfChanged(this.muteTxt, m ? '[M] ÂM: TẮT' : '[M] ÂM: BẬT', m ? '#ff8787' : '#b8c4db');
+    const label = m ? 'ÂM: TẮT' : 'ÂM: BẬT';
+    const col = m ? '#ff8787' : '#e6d8b5';
+    this.setTextIfChanged(this.muteTxt, label, col);
+    this.setTextIfChanged(this.mapMuteTxt, label, col);
   }
 
   private resetBuffers() {
@@ -459,67 +1323,52 @@ class Fight extends Phaser.Scene {
     this.queuedDash = 0;
   }
 
-  private fullRestart() {
-    this.g = newGame();
-    this.bossHpTrail = this.g.b.maxHp;
+  private syncTrailsToCurrent() {
+    this.bossHpTrail = this.g.b.hp;
     this.bossTrailHold = 0;
-    this.playerHpTrail = PLAYER_MAX_HP;
+    this.playerHpTrail = this.g.p.hp;
     this.playerTrailHold = 0;
-    this.resetBuffers();
-    this.vfx.clearTransient();
-    this.vfx.resetStage(this.g.stage);
-    this.hideBanner();
-    this.showStageIntro();
-  }
-
-  private advanceToNextStage() {
-    nextStage(this.g);
-    this.bossHpTrail = this.g.b.maxHp;
-    this.bossTrailHold = 0;
-    this.playerHpTrail = PLAYER_MAX_HP;
-    this.playerTrailHold = 0;
-    this.resetBuffers();
-    this.vfx.clearTransient();
-    this.vfx.resetStage(this.g.stage);
-    this.hideBanner();
-    this.showStageIntro();
   }
 
   private restartCurrentStage() {
     retryStage(this.g);
-    this.bossHpTrail = this.g.b.maxHp;
-    this.bossTrailHold = 0;
-    this.playerHpTrail = PLAYER_MAX_HP;
-    this.playerTrailHold = 0;
+    this.syncTrailsToCurrent();
     this.resetBuffers();
     this.vfx.clearTransient();
-    this.vfx.resetStage(this.g.stage);
+    this.vfx.resetStage(STAGES[this.g.stageIndex].biome);
     this.hideBanner();
     this.showStageIntro();
   }
 
-  private tryAdvanceState() {
-    if (this.g.state === 'stageClear' && this.g.over > 0.7) {
-      this.advanceToNextStage();
-    } else if (this.g.state === 'won' && this.g.over > 0.7) {
-      this.fullRestart();
+  private tryAdvanceEndState() {
+    if (this.g.state === 'won' && this.g.over > 0.7) {
+      this.enterWorldMap();
     } else if (this.g.state === 'lost' && this.g.over > 0.6) {
       this.restartCurrentStage();
     }
   }
 
   private showStageIntro() {
-    const cfg = getStageConfig(this.g.stage);
-    this.vfx.spawnText(W / 2, 132, `MÀN ${cfg.stage} / ${STAGES.length}`, '#ffe066', 24, true, 1.35);
-    this.vfx.spawnText(W / 2, 162, cfg.bossName.toUpperCase(), '#ff8787', 16, false, 1.35);
-    this.vfx.spawnText(W / 2, 186, `Kiếm: ${cfg.tierName} (Lực +${cfg.playerDmg})`, '#a5f3fc', 12, false, 1.35);
+    const st = getStageConfig(this.g.stageIndex);
+    const waveCount = st.segments.filter((s) => s.kind === 'wave').length;
+    this.vfx.spawnText(W / 2, 134, `Ải ${st.index + 1} / ${STAGES.length}`, '#ffe066', 24, true, 1.35);
+    this.vfx.spawnText(W / 2, 164, st.name.toUpperCase(), st.themeColor, 16, false, 1.35);
+    this.vfx.spawnText(
+      W / 2,
+      188,
+      this.g.bossActive ? `Boss: ${st.bossName}` : `Đợt ${this.g.segmentIndex + 1}/${waveCount} • Dọn sạch quái!`,
+      this.g.bossActive ? '#ff8787' : '#a5f3fc',
+      13,
+      false,
+      1.35
+    );
   }
 
   private showBanner(title: string, sub: string, borderColor: number, titleColor: string) {
     this.bannerBg.setVisible(true);
     this.bannerBorder.setVisible(true).clear();
-    this.bannerBorder.lineStyle(3, borderColor, 1).strokeRect(W / 2 - 220, 128, 440, 114);
-    this.bannerBorder.lineStyle(1, 0xffffff, 0.35).strokeRect(W / 2 - 214, 134, 428, 102);
+    this.bannerBorder.lineStyle(3, borderColor, 1).strokeRect(W / 2 - 235, 118, 470, 134);
+    this.bannerBorder.lineStyle(1, 0xffffff, 0.35).strokeRect(W / 2 - 229, 124, 458, 122);
     this.bannerTitle.setText(title).setColor(titleColor).setVisible(true);
     this.bannerSub.setText(sub).setVisible(true);
   }
@@ -542,11 +1391,7 @@ class Fight extends Phaser.Scene {
     }
 
     const move: -1 | 0 | 1 =
-      k.A.isDown || k.LEFT.isDown
-        ? -1
-        : k.D.isDown || k.RIGHT.isDown
-          ? 1
-          : this.touchMove;
+      k.A.isDown || k.LEFT.isDown ? -1 : k.D.isDown || k.RIGHT.isDown ? 1 : this.touchMove;
     this.lastMove = move;
 
     if (just(k.SPACE) || just(k.W) || just(k.UP)) this.jumpBufT = 0.1;
@@ -559,14 +1404,11 @@ class Fight extends Phaser.Scene {
       k.S.isDown ||
       k.DOWN.isDown ||
       k.SHIFT.isDown ||
-      this.touchBlock ||
+      this.isBlockingByTouch() ||
       this.blockTapT > 0;
 
-    if (
-      this.g.state !== 'play' &&
-      (just(k.ENTER) || just(k.SPACE) || just(k.J) || just(k.Z))
-    ) {
-      this.tryAdvanceState();
+    if ((this.g.state === 'won' || this.g.state === 'lost') && (just(k.ENTER) || just(k.SPACE) || just(k.J))) {
+      this.tryAdvanceEndState();
     }
 
     return {
@@ -580,159 +1422,161 @@ class Fight extends Phaser.Scene {
 
   private handleEvents(events: GameEvent[]) {
     const { p, b } = this.g;
-    for (let idx = 0; idx < events.length; idx++) {
-      const e = events[idx];
-      const stage = e.stage ?? this.g.stage;
+    const skin = SKINS[this.g.skinId];
+    const weapon = WEAPONS[this.g.weaponId];
+
+    for (let i = 0; i < events.length; i++) {
+      const e = events[i];
       const ex = e.x ?? b.x;
       const ey = e.y ?? b.y - b.h * 0.5;
       const dir = e.dir ?? p.face;
 
       switch (e.type) {
         case 'slash': {
-          this.sfx.slash(stage, p.slashKind);
-          this.vfx.spawnSlash(p.x + p.face * 10, p.y - 30, p.face, p.combo, stage, p.slashKind);
-          this.pSquashX = p.slashKind === 'parry' ? 1.32 : 1.18 + stage * 0.02;
-          this.pSquashY = p.slashKind === 'parry' ? 0.78 : 0.88 - stage * 0.015;
-          if (stage >= 3 || p.slashKind !== 'normal') {
-            this.vfx.spawnGhost(
-              this.playerSprite,
-              p.slashKind === 'parry' ? 0x5ef2ff : TIER_COLORS_NUM[stage].blade,
-              0.42,
-              0.16
-            );
+          this.sfx.slash(this.g.weaponId, e.slashKind ?? 'combo1');
+          this.vfx.spawnSlash(p.x + p.face * 12, p.y - 30, p.face, this.g.weaponId, e.slashKind ?? 'combo1', skin);
+          this.pSquashX = e.slashKind === 'parryCounter' || e.slashKind === 'dashThrust' ? 1.3 : 1.16;
+          this.pSquashY = e.slashKind === 'parryCounter' || e.slashKind === 'dashThrust' ? 0.8 : 0.88;
+          if (e.slashKind === 'dashThrust' || e.slashKind === 'parryCounter' || e.slashKind === 'combo3') {
+            this.vfx.spawnGhost(this.playerSprite, skin.trailNum, 0.45, 0.16);
           }
           break;
         }
         case 'hit': {
-          this.sfx.hit(stage, 'normal');
-          this.haptics.hit(stage, 'normal');
-          this.vfx.spawnHitSparks(ex, ey, dir, stage, 6 + stage * 4);
-          if (stage >= 2) {
-            this.vfx.spawnRing(ex, ey, 28 + stage * 11, TIER_COLORS_NUM[stage].blade, 2 + stage * 0.6, 0.22);
+          const sk = e.slashKind ?? 'combo1';
+          this.sfx.hit(this.g.weaponId, sk);
+          this.haptics.hit(this.g.stageIndex, sk);
+          this.vfx.spawnHitSparks(ex, ey, dir, sk === 'combo3' ? 20 : 12, skin.slashMidNum, true);
+          this.vfx.spawnCutLine(ex, ey, (Math.random() - 0.5) * 1.1, sk === 'combo3' ? 115 : 74, skin.slashMidNum);
+          if (sk === 'combo3' || sk === 'ulti' || this.g.weaponId === 'greatsword') {
+            this.vfx.spawnRing(ex, ey, 54 * weapon.slashScale, skin.slashMidNum, 3.5, 0.24);
           }
-          if (stage >= 4) {
-            this.vfx.spawnCutLine(ex, ey, (p.combo === 0 ? 0.5 : -0.45) * dir, 120 + stage * 18, TIER_COLORS_NUM[stage].blade);
-            this.vfx.flashScreen(0xffffff, 0.14);
+          const shakeMag = this.g.weaponId === 'greatsword' ? 0.46 : this.g.weaponId === 'dualblades' ? 0.14 : 0.26;
+          this.vfx.addCameraPunch(dir * (this.g.weaponId === 'greatsword' ? 7 : 3), 0, shakeMag, sk === 'combo3' ? 0.02 : 0);
+          if (this.g.bossActive) {
+            this.bSquashX = 0.86;
+            this.bSquashY = 1.12;
+            this.bossTrailHold = 0.22;
           }
-          this.vfx.addCameraPunch(dir * (2 + stage * 1.4), (Math.random() - 0.5) * stage, 0.16 + stage * 0.075, stage >= 3 ? 0.012 * (stage - 2) : 0);
-          this.bSquashX = 0.86 - stage * 0.015;
-          this.bSquashY = 1.12 + stage * 0.012;
-          this.bossTrailHold = 0.22;
-          this.vfx.spawnText(ex, ey - 18, `-${e.dmg}`, stage >= 4 ? '#ffe066' : '#ffffff', 15 + stage * 2, true, 0.62);
+          const lbl = e.backstab ? `SAU LƯNG -${e.dmg}` : `-${e.dmg}`;
+          this.vfx.spawnText(ex, ey - 18, lbl, e.backstab ? '#5ef2ff' : sk === 'combo3' ? '#ffe066' : '#ffffff', sk === 'combo3' ? 20 : 16, true, 0.62);
           break;
         }
-        case 'big': {
-          this.sfx.hit(stage, 'big');
-          this.haptics.hit(stage, 'big');
-          this.vfx.spawnHitSparks(ex, ey, dir, stage, 20 + stage * 4, 0xffe066);
-          this.vfx.spawnRing(ex, ey, 95 + stage * 12, 0xffe066, 6, 0.32);
-          this.vfx.spawnCutLine(ex, ey, -0.42 * dir, 220, TIER_PALETTES[stage].bladeGlow === '#7e8896' ? 0x5ac8be : TIER_COLORS_NUM[stage].blade, 0xffffff);
-          this.vfx.spawnCutLine(ex, ey, 0.55 * dir, 160, 0xffe066, 0xffffff);
-          this.vfx.flashScreen(0xfff3bf, 0.34);
-          this.vfx.addCameraPunch(dir * 12, -3, 0.72, 0.042);
-          this.bSquashX = 0.76;
-          this.bSquashY = 1.24;
-          this.bossTrailHold = 0.32;
-          this.vfx.spawnText(ex, ey - 28, `TUYỆT CHIÊU -${e.dmg}!`, '#ffe066', 22, true, 0.88);
+        case 'shieldBlocked': {
+          this.sfx.shieldClank();
+          this.vfx.spawnHitSparks(ex, ey, -dir, 14, 0xa5f3fc, true);
+          this.vfx.spawnRing(ex, ey, 28, 0xa5f3fc, 2.5, 0.16);
+          this.vfx.spawnText(ex, ey - 24, `KHIÊN -${e.dmg}`, '#a5f3fc', 13, false, 0.55);
+          break;
+        }
+        case 'shieldBreak': {
+          this.sfx.shieldBreak();
+          this.haptics.guardBreak();
+          this.vfx.spawnHitSparks(ex, ey, dir, 22, 0xffe066, true);
+          this.vfx.spawnRing(ex, ey, 68, 0xffe066, 5, 0.32);
+          this.vfx.addCameraPunch(dir * 9, 0, 0.5, 0.025);
+          this.vfx.spawnText(ex, ey - 32, 'PHÁ KHIÊN!', '#ffe066', 18, true, 0.85);
+          break;
+        }
+        case 'enemyDead': {
+          this.vfx.spawnHitSparks(ex, ey, 0, 18, 0xff922b, true);
+          this.vfx.spawnRing(ex, ey, 46, 0xffe066, 3, 0.26);
+          break;
+        }
+        case 'boltShot': {
+          this.sfx.boltShot();
+          this.vfx.spawnHitSparks(ex, ey, dir, 6, 0xff922b, true);
+          break;
+        }
+        case 'ulti': {
+          this.sfx.ulti(this.g.weaponId);
+          this.haptics.hit(2, 'ulti');
+          this.vfx.spawnRing(ex, ey, 118, 0xffe066, 6, 0.36);
+          this.vfx.flashScreen(skin.slashMidNum, 0.32);
+          this.vfx.addCameraPunch(dir * 11, -3, 0.68, 0.04);
+          this.vfx.spawnText(p.x, p.y - 68, `${weapon.ultiName.toUpperCase()}!`, '#ffe066', 20, true, 0.9);
           break;
         }
         case 'parry': {
-          this.sfx.parryRiposte();
-          this.haptics.hit(5, 'parry');
-          this.vfx.spawnHitSparks(ex, ey, dir, 5, 28, 0x5ef2ff);
-          this.vfx.spawnStarburst(ex, ey, 68, 0x5ef2ff, 0xffffff, 8);
-          this.vfx.spawnRing(ex, ey, 118, 0xffe066, 6, 0.34);
-          this.vfx.spawnCutLine(ex, ey, -0.35 * dir, 260, 0x3bc9db, 0xffffff);
-          this.vfx.flashScreen(0x99e9f2, 0.36);
-          this.vfx.addCameraPunch(dir * 14, -4, 0.78, 0.048);
-          this.bSquashX = 0.74;
-          this.bSquashY = 1.26;
-          this.bossTrailHold = 0.36;
-          this.vfx.spawnText(ex, ey - 32, `PARRY PHẢN KIẾM! -${e.dmg}`, '#5ef2ff', 21, true, 0.96);
-          break;
-        }
-        case 'perfectBlock': {
-          this.sfx.perfectBlock();
+          this.sfx.parry();
           this.haptics.perfectBlock();
-          this.vfx.spawnHitSparks(ex, ey, -dir, 5, 24, 0xffe066);
-          this.vfx.spawnStarburst(ex, ey, 62, 0xffe066, 0xffffff, 8);
-          this.vfx.spawnRing(ex, ey, 90, 0x5ef2ff, 5, 0.28);
-          this.vfx.flashScreen(0xfff9db, 0.38);
-          this.vfx.addCameraPunch(-dir * 8, 0, 0.62, 0.036);
-          this.pSquashX = 0.86;
-          this.pSquashY = 1.15;
-          if (e.source !== 'wave') {
-            this.vfx.spawnReflectBolt(ex, ey, b.x, b.y - b.h * 0.52, 0x5ef2ff);
-            this.bSquashX = 1.22;
-            this.bSquashY = 0.84;
-            this.bossTrailHold = 0.36;
-            this.vfx.spawnText(ex, ey - 42, 'PERFECT BLOCK!', '#ffe066', 18, true, 0.95);
-            this.vfx.spawnText(b.x, b.y - b.h - 8, `PHẢN 100%! -${e.dmg}`, '#5ef2ff', 20, true, 0.98);
-          } else {
-            this.vfx.spawnText(ex, ey - 38, 'PHẢN SÓNG 100%!', '#5ef2ff', 18, true, 0.92);
+          this.vfx.spawnHitSparks(ex, ey, -dir, 26, 0xffe066, true);
+          this.vfx.spawnStarburst(ex, ey, 68, 0xffe066, 0xffffff, 8);
+          this.vfx.spawnRing(ex, ey, 96, 0x5ef2ff, 5, 0.3);
+          this.vfx.flashScreen(0xfff9db, 0.36);
+          this.vfx.addCameraPunch(-dir * 8, 0, 0.6, 0.036);
+          if (this.g.bossActive) this.bossTrailHold = 0.32;
+          this.vfx.spawnText(ex, ey - 40, 'PARRY!', '#ffe066', 20, true, 0.92);
+          if (e.source !== 'proj') {
+            const rx = this.g.bossActive ? b.x : ex + dir * 40;
+            const ry = this.g.bossActive ? b.y - b.h - 10 : ey - 16;
+            this.vfx.spawnText(rx, ry, `PHẢN -${e.dmg}`, '#5ef2ff', 17, true, 0.9);
           }
           break;
         }
-        case 'reflectHit': {
-          this.sfx.hit(5, 'parry');
-          this.haptics.hit(5, 'parry');
-          this.vfx.spawnHitSparks(ex, ey, dir, 5, 22, 0x5ef2ff);
-          this.vfx.spawnStarburst(ex, ey, 54, 0x5ef2ff, 0xffffff, 6);
-          this.vfx.spawnRing(ex, ey, 84, 0x5ef2ff, 5, 0.28);
-          this.vfx.addCameraPunch(dir * 9, -2, 0.54, 0.03);
-          this.bossTrailHold = 0.32;
-          this.vfx.spawnText(ex, ey - 26, `PHẢN 100%! -${e.dmg}`, '#5ef2ff', 20, true, 0.9);
+        case 'parryCounter': {
+          this.sfx.parryCounter();
+          this.haptics.hit(2, 'parryCounter');
+          this.vfx.spawnHitSparks(ex, ey, dir, 26, 0x5ef2ff, true);
+          this.vfx.spawnCutLine(ex, ey, -0.35 * dir, 230, 0x5ef2ff, 0xffffff);
+          this.vfx.spawnRing(ex, ey, 114, 0xffe066, 6, 0.32);
+          this.vfx.flashScreen(0x99e9f2, 0.32);
+          this.vfx.addCameraPunch(dir * 12, -3, 0.72, 0.044);
+          if (this.g.bossActive) this.bossTrailHold = 0.34;
+          this.vfx.spawnText(ex, ey - 32, `${weapon.parryCounterName}! -${e.dmg}`, '#5ef2ff', 20, true, 0.95);
+          break;
+        }
+        case 'projHit': {
+          this.sfx.hit(this.g.weaponId, 'ulti');
+          this.vfx.spawnHitSparks(ex, ey, dir, 18, 0x5ef2ff, true);
+          this.vfx.spawnRing(ex, ey, 72, skin.slashMidNum, 4, 0.25);
+          if (this.g.bossActive) this.bossTrailHold = 0.28;
+          this.vfx.spawnText(ex, ey - 22, `-${e.dmg}`, '#5ef2ff', 19, true, 0.8);
           break;
         }
         case 'block': {
           this.sfx.block();
           this.haptics.block();
-          this.playerTrailHold = 0.22;
-          this.vfx.spawnHitSparks(ex, ey, -dir, 2, 10, 0xa5f3fc);
-          this.vfx.spawnRing(ex, ey, 40, 0xa5f3fc, 3, 0.18);
-          this.vfx.addCameraPunch(-dir * 4, 0, 0.22, 0);
-          this.pSquashX = 0.88;
-          this.pSquashY = 1.1;
-          this.vfx.spawnText(ex, ey - 26, `ĐỠ (-${e.dmg})`, '#a5f3fc', 13, false, 0.55);
+          this.playerTrailHold = 0.24;
+          this.vfx.spawnHitSparks(ex, ey, -dir, 10, 0xa5f3fc, true);
+          this.vfx.spawnRing(ex, ey, 38, 0xa5f3fc, 3, 0.18);
+          this.vfx.spawnText(ex, ey - 26, `CHẶN (-${e.dmg})`, '#a5f3fc', 13, false, 0.55);
           break;
         }
         case 'guardBreak': {
           this.sfx.guardBreak();
           this.haptics.guardBreak();
           this.vfx.spawnRing(ex, ey, 68, 0xff5a4f, 5, 0.3);
-          this.vfx.spawnHitSparks(ex, ey, 0, 3, 18, 0xff8787);
-          this.vfx.addCameraPunch(0, 4, 0.55, 0);
-          this.vfx.spawnText(ex, ey - 32, 'VỠ THẾ!', '#ff5a4f', 20, true, 0.88);
+          this.vfx.spawnText(ex, ey - 32, 'VỠ THẾ!', '#ff5a4f', 20, true, 0.85);
           break;
         }
         case 'perfect': {
           this.sfx.perfectDodge();
-          this.haptics.hit(2, 'normal');
-          this.vfx.spawnRing(ex, ey, 56, 0x5ac8be, 4, 0.24);
-          this.vfx.flashScreen(0x5ac8be, 0.16);
-          this.vfx.spawnText(ex, ey - 32, 'NÉ HOÀN HẢO +1', '#5ef2ff', 15, true, 0.72);
+          this.vfx.spawnRing(ex, ey, 54, 0x5ac8be, 4, 0.24);
+          this.vfx.spawnText(ex, ey - 32, 'NÉ HOÀN HẢO +1', '#5ef2ff', 14, true, 0.72);
           break;
         }
         case 'hurt': {
           this.sfx.hurt();
           this.haptics.hurt();
           this.playerTrailHold = 0.28;
-          this.vfx.spawnHitSparks(ex, ey, -dir, 2, 14, 0xff5a4f);
-          this.vfx.flashScreen(0xd9433b, 0.26);
-          this.vfx.addCameraPunch(-dir * 9, 2, 0.58, 0.02);
-          this.pSquashX = 0.78;
-          this.pSquashY = 1.22;
-          this.vfx.spawnText(ex, ey - 24, `-${e.dmg}`, '#ff6b6b', 18, true, 0.72);
+          this.vfx.spawnHitSparks(ex, ey, -dir, 12, 0xff5a4f, true);
+          this.vfx.flashScreen(0xd9433b, e.hyperArmor ? 0.14 : 0.26);
+          this.vfx.addCameraPunch(-dir * (e.hyperArmor ? 4 : 9), 2, e.hyperArmor ? 0.25 : 0.55, 0.015);
+          this.pSquashX = 0.8;
+          this.pSquashY = 1.2;
+          this.vfx.spawnText(ex, ey - 24, e.hyperArmor ? `GIÁP -${e.dmg}` : `-${e.dmg}`, e.hyperArmor ? '#ffd43b' : '#ff6b6b', 18, true, 0.72);
           break;
         }
         case 'slam': {
-          this.sfx.slam(stage);
+          this.sfx.slam();
           this.haptics.slam();
           this.vfx.spawnDust(ex, FLOOR, 16, 0);
-          this.vfx.spawnRing(ex, FLOOR - 4, 72 + stage * 10, 0xff922b, 4, 0.28);
-          this.vfx.addCameraPunch(0, 6, 0.48 + stage * 0.05, 0.015);
-          this.bSquashX = 1.36;
-          this.bSquashY = 0.72;
+          this.vfx.spawnGroundCrack(ex, FLOOR, 96, 0xff922b);
+          this.vfx.spawnRing(ex, FLOOR - 4, 88, 0xff922b, 4, 0.28);
+          this.vfx.addCameraPunch(0, 6, 0.52, 0.015);
+          this.bSquashX = 1.32;
+          this.bSquashY = 0.74;
           break;
         }
         case 'bossWindup': {
@@ -740,36 +1584,81 @@ class Fight extends Phaser.Scene {
           this.vfx.spawnStarburst(ex, ey, 34, 0xffe066, 0xffffff, 4);
           break;
         }
-        case 'stageClear': {
-          this.sfx.stageClear();
+        case 'checkpoint': {
+          this.sfx.checkpoint();
           this.haptics.perfectBlock();
-          this.vfx.spawnHitSparks(ex, ey, 0, 5, 36, 0xffe066);
-          this.vfx.spawnRing(ex, ey, 160, 0xffe066, 7, 0.55);
-          this.vfx.flashScreen(0xffffff, 0.48);
-          this.vfx.addCameraPunch(0, -4, 0.85, 0.05);
-          const next = getStageConfig(this.g.stage + 1);
-          this.showBanner(
-            `VƯỢT MÀN ${this.g.stage}!`,
-            `Nâng cấp: ${next.tierName} (Sát thương ${next.playerDmg} / chém)\nBoss tiếp: ${next.bossName}\nChạm hoặc nhấn Enter/Space để tiếp tục`,
-            0xffe066,
-            '#ffe066'
+          this.vfx.spawnSavepointBurst(ex, FLOOR - 26);
+          this.vfx.spawnText(ex, FLOOR - 84, 'ĐÃ LƯU!', '#ffe066', 18, true, 1.1);
+          this.vfx.spawnText(ex, FLOOR - 62, `+${e.dmg} HP`, '#8ce99a', 14, false, 1.0);
+          if (this.g.checkpoint) {
+            saveCheckpointData(this.g.checkpoint);
+            this.progress = loadProgress();
+          }
+          break;
+        }
+        case 'respawnStart': {
+          this.sfx.guardBreak();
+          this.vfx.flashScreen(0x101326, 0.6);
+          break;
+        }
+        case 'respawned': {
+          this.sfx.respawn();
+          this.vfx.spawnSavepointBurst(p.x, FLOOR - 26);
+          this.syncTrailsToCurrent();
+          this.vfx.spawnText(p.x, FLOOR - 78, 'HỒI SINH!', '#5ef2ff', 17, true, 0.9);
+          break;
+        }
+        case 'gateOpen': {
+          this.sfx.portalOpen();
+          this.haptics.perfectBlock();
+          this.vfx.spawnRing(W - 24, FLOOR - 56, 130, 0x5ef2ff, 6, 0.48);
+          const msg =
+            this.g.state === 'stageClear'
+              ? 'HẠ GỤC BOSS! QUA ẢI TIẾP ▶'
+              : 'SẠCH QUÁI! CHẠY QUA CỔNG ▶';
+          this.vfx.spawnText(W / 2, 165, msg, '#ffe066', 19, true, 1.45);
+          break;
+        }
+        case 'segmentTransition': {
+          this.vfx.triggerTransition();
+          this.vfx.clearTransient();
+          this.syncTrailsToCurrent();
+          const st = getStageConfig(this.g.stageIndex);
+          const waveCount = st.segments.filter((s) => s.kind === 'wave').length;
+          this.vfx.spawnText(
+            W / 2,
+            152,
+            this.g.bossActive ? `BOSS: ${st.bossName.toUpperCase()}` : `ĐỢT ${this.g.segmentIndex + 1} / ${waveCount}`,
+            this.g.bossActive ? '#ff8787' : '#ffe066',
+            22,
+            true,
+            1.35
           );
+          break;
+        }
+        case 'stageComplete': {
+          const st = getStageConfig(this.g.stageIndex);
+          this.progress = recordStageClear(this.g.stageIndex, this.g.stageTime, this.g.deaths, st.parTime, STAGES.length - 1);
+          break;
+        }
+        case 'stageTransition': {
+          this.vfx.triggerTransition();
+          this.vfx.clearTransient();
+          this.vfx.resetStage(STAGES[this.g.stageIndex].biome);
+          this.syncTrailsToCurrent();
+          this.showStageIntro();
           break;
         }
         case 'won': {
           this.sfx.won();
           this.haptics.perfectBlock();
-          this.vfx.spawnHitSparks(ex, ey, 0, 5, 48, 0xe599f7);
-          this.vfx.spawnRing(ex, ey, 200, 0xffe066, 8, 0.7);
-          this.vfx.flashScreen(0xfff3bf, 0.55);
-          this.vfx.addCameraPunch(0, -6, 0.9, 0.06);
-          if (!this.best || this.g.time < this.best) {
-            this.best = this.g.time;
-            saveBest(this.best);
-          }
+          this.vfx.spawnHitSparks(ex, ey, 0, 44, 0xe599f7, true);
+          this.vfx.flashScreen(0xfff3bf, 0.5);
+          const st = getStageConfig(this.g.stageIndex);
+          const stars = computeStars(this.g.stageTime, st.parTime, this.g.deaths);
           this.showBanner(
-            'PHÁ ĐẢO! THIÊN KIẾM ĐẠI THÀNH',
-            `Thời gian: ${this.g.time.toFixed(1)}s  •  Kỷ lục: ${this.best.toFixed(1)}s\nPerfect Block: ${this.g.perfectBlocks}  •  Parry: ${this.g.parries}\nChạm hoặc nhấn Enter/Space để chơi lại`,
+            'PHÁ ĐẢO TOÀN BỘ 6 ẢI!',
+            `${'★'.repeat(stars)}${'☆'.repeat(3 - stars)} • Thời gian: ${this.g.stageTime.toFixed(1)}s\nCombo tối đa: x${this.g.maxCombo} • Parry: ${this.g.parries}\nChạm hoặc Enter để về Bản Đồ`,
             0xe599f7,
             '#ffe066'
           );
@@ -779,11 +1668,10 @@ class Fight extends Phaser.Scene {
           this.sfx.guardBreak();
           this.haptics.guardBreak();
           this.vfx.flashScreen(0x8a0f0f, 0.4);
-          this.vfx.addCameraPunch(0, 6, 0.75, 0);
-          const cfg = getStageConfig(this.g.stage);
+          const st = getStageConfig(this.g.stageIndex);
           this.showBanner(
             'GỤC NGÃ!',
-            `Màn ${cfg.stage}: ${cfg.bossName}\nChạm hoặc nhấn Enter/Space để đánh lại màn này\n(Nhấn R để chơi lại từ Màn 1)`,
+            `Ải ${st.index + 1}: ${st.name}\nChạm hoặc Enter để thử lại từ đầu ải\n(Nhấn R để đánh lại • MAP để đổi ải)`,
             0xff5a4f,
             '#ff8787'
           );
@@ -796,14 +1684,18 @@ class Fight extends Phaser.Scene {
   private getPlayerPose(): PlayerPose {
     const p = this.g.p;
     if (p.stunT > 0 || p.hitFlash > 0) return 'hurt';
+    if (p.ultiT > 0) return 'slash2';
     if (p.slashT > 0) {
-      if (p.slashKind === 'parry') return 'parry';
-      return p.combo === 0 ? 'slash0' : 'slash1';
+      if (p.slashKind === 'parryCounter') return 'parry';
+      if (p.slashKind === 'dashThrust') return 'dashThrust';
+      if (p.slashKind === 'air') return 'air';
+      if (p.slashKind === 'combo2') return 'slash1';
+      if (p.slashKind === 'combo3' || p.slashKind === 'ulti') return 'slash2';
+      return 'slash0';
     }
     if (p.dashT > 0) return 'dash';
     if (p.blocking) return 'block';
     if (p.y < FLOOR - 2) return p.vy < 0 ? 'jump' : 'fall';
-    // Only animate running when player is actively pressing left/right (not knockback slide)
     if (this.lastMove !== 0) {
       const idx = Math.floor(this.animTime * 11) % 4;
       return `run${idx}` as PlayerPose;
@@ -816,156 +1708,247 @@ class Fight extends Phaser.Scene {
     if (b.phase === 'stagger') return 'stagger';
     if (b.phase === 'windup') return 'windup';
     if (b.phase === 'attack') return 'attack';
-    return Math.floor(this.animTime * 2.1) % 2 === 0 ? 'idle0' : 'idle1';
+    return Math.floor(this.animTime * 2.2) % 2 === 0 ? 'idle0' : 'idle1';
+  }
+
+  private getEnemyPose(e: Enemy): EnemyPose {
+    if (e.phase === 'stagger') return 'stagger';
+    if (e.phase === 'windup') return 'windup';
+    if (e.phase === 'attack') return 'attack';
+    return Math.floor(this.animTime * 2.8 + e.id) % 2 === 0 ? 'idle0' : 'idle1';
   }
 
   update(_: number, ms: number) {
-    const rawDt = Math.min(ms / 1000, 1 / 30);
-    const frozen = this.g.freeze > 0;
-    const input = this.readInput(rawDt, frozen);
-    const prevDashT = this.g.p.dashT;
-    const prevVy = this.g.p.vy;
-    const prevSlashCd = this.g.p.slashCd;
-
-    const events = step(this.g, input, rawDt);
-    if (!frozen) {
-      this.queuedDash = 0;
-      if (this.g.p.slashT > 0 && prevSlashCd <= 0) this.slashBufT = 0;
-      if (this.g.p.vy < 0) this.jumpBufT = 0;
+    if (this.crashed) return;
+    try {
+      const rawDt = Math.min(ms / 1000, 1 / 30);
       this.animTime += rawDt;
-    }
 
-    if (!frozen && this.g.state === 'play') {
-      if (prevDashT <= 0 && this.g.p.dashT > 0) {
-        this.pSquashX = 1.32;
-        this.pSquashY = 0.78;
-        this.vfx.spawnDust(this.g.p.x, FLOOR, 6, -this.g.p.dashDir);
+      // Live Animated Menu Background + Breathing Hero
+      if (this.uiMode === 'menu') {
+        const pose = Math.floor(this.animTime * 2.4) % 2 === 0 ? 'idle0' : 'idle1';
+        const frame = `p_${this.selectedSkin}_${this.selectedWeapon}_${pose}`;
+        if (this.playerSprite.frame.name !== frame) this.playerSprite.setFrame(frame);
+        this.playerSprite.setPosition(185, FLOOR + 2).setScale(PLAYER_SCALE * 1.25).setFlipX(false).setAlpha(1);
+        this.auraGfx.clear();
+        this.auraGfx.fillStyle(0x05060c, 0.48).fillEllipse(185, FLOOR + 2, 46, 10);
+        this.teleGfx.clear();
+        this.vfx.update(rawDt, 'forest', this.cameras.main, W / 2, false);
+        return;
       }
-      const grounded = this.g.p.y >= FLOOR;
-      if (this.wasGrounded && !grounded && this.g.p.vy < 0) {
-        this.pSquashX = 0.78;
-        this.pSquashY = 1.26;
-        this.vfx.spawnDust(this.g.p.x, FLOOR, 5, 0);
-      } else if (!this.wasGrounded && grounded && prevVy > 150) {
-        this.pSquashX = 1.26;
-        this.pSquashY = 0.76;
-        this.vfx.spawnDust(this.g.p.x, FLOOR, 7, 0);
+
+      // World Map scrolling & mini hero idle animation
+      if (this.uiMode === 'map') {
+        const targetX = -this.mapScrollX;
+        this.mapScrollContainer.x += (targetX - this.mapScrollContainer.x) * Math.min(1, rawDt * 14);
+        const pose = Math.floor(this.animTime * 2.8) % 2 === 0 ? 'idle0' : 'idle1';
+        const frame = `p_${this.selectedSkin}_${this.selectedWeapon}_${pose}`;
+        if (this.mapHeroSprite.frame.name !== frame) this.mapHeroSprite.setFrame(frame);
+        const selPos = MAP_NODE_POS[this.selectedStage];
+        this.mapHeroSprite.setPosition(selPos.x, selPos.y - 16 + Math.sin(this.animTime * 4) * 2);
+        const pulse = 1 + 0.08 * Math.sin(this.animTime * 6);
+        this.mapNodes[this.selectedStage]?.ring.setScale(pulse);
+        return;
       }
-      this.wasGrounded = grounded;
+
+      const frozen = this.g.freeze > 0;
+      const input = this.readInput(rawDt, frozen);
+      const prevDashT = this.g.p.dashT;
+      const prevVy = this.g.p.vy;
+      const prevSlashCd = this.g.p.slashCd;
+
+      const events = step(this.g, input, rawDt);
+      if (!frozen) {
+        this.queuedDash = 0;
+        if (this.g.p.slashT > 0 && prevSlashCd <= 0) this.slashBufT = 0;
+        if (this.g.p.vy < 0) this.jumpBufT = 0;
+      }
+
+      if (!frozen && (this.g.state === 'play' || this.g.state === 'gate' || this.g.state === 'stageClear')) {
+        if (prevDashT <= 0 && this.g.p.dashT > 0) {
+          this.pSquashX = 1.3;
+          this.pSquashY = 0.78;
+          this.vfx.spawnDust(this.g.p.x, FLOOR, 6, -this.g.p.dashDir);
+        }
+        const grounded = this.g.p.y >= FLOOR;
+        if (this.wasGrounded && !grounded && this.g.p.vy < 0) {
+          this.pSquashX = 0.8;
+          this.pSquashY = 1.24;
+          this.vfx.spawnDust(this.g.p.x, FLOOR, 5, 0);
+        } else if (!this.wasGrounded && grounded && prevVy > 150) {
+          this.pSquashX = 1.24;
+          this.pSquashY = 0.78;
+          this.vfx.spawnDust(this.g.p.x, FLOOR, 7, 0);
+        }
+        this.wasGrounded = grounded;
+      }
+
+      this.handleEvents(events);
+
+      if (this.g.state === 'respawn') {
+        const a = Math.min(0.85, (1 - this.g.respawnT / 0.8) * 1.4);
+        this.respawnVeil.setVisible(true).setFillStyle(0x060812, a);
+        this.respawnTxt.setVisible(true).setAlpha(Math.min(1, a * 1.2));
+      } else {
+        this.respawnVeil.setVisible(false);
+        this.respawnTxt.setVisible(false);
+      }
+
+      if (this.bossTrailHold > 0) this.bossTrailHold -= rawDt;
+      else if (this.bossHpTrail > this.g.b.hp) {
+        this.bossHpTrail = Math.max(this.g.b.hp, this.bossHpTrail - this.g.b.maxHp * 0.65 * rawDt);
+      } else this.bossHpTrail = this.g.b.hp;
+
+      if (this.playerTrailHold > 0) this.playerTrailHold -= rawDt;
+      else if (this.playerHpTrail > this.g.p.hp) {
+        this.playerHpTrail = Math.max(this.g.p.hp, this.playerHpTrail - this.g.p.maxHp * 0.75 * rawDt);
+      } else this.playerHpTrail = this.g.p.hp;
+
+      const pressedSet = new Set<ActionBtnId>();
+      for (const id of this.actionPointers.values()) if (id) pressedSet.add(id);
+      const btnLerp = 1 - Math.exp(-18 * rawDt);
+      for (const entry of this.touchBtnVisuals) {
+        entry.pressed = pressedSet.has(entry.def.id);
+        entry.scale += ((entry.pressed ? 0.9 : 1) - entry.scale) * btnLerp;
+      }
+
+      const sLerp = 1 - Math.exp(-15 * rawDt);
+      this.pSquashX += (1 - this.pSquashX) * sLerp;
+      this.pSquashY += (1 - this.pSquashY) * sLerp;
+      this.bSquashX += (1 - this.bSquashX) * sLerp;
+      this.bSquashY += (1 - this.bSquashY) * sLerp;
+
+      this.syncSprites(rawDt);
+
+      const gateOpen = this.g.state === 'gate' || this.g.state === 'stageClear';
+      const portalText = this.g.state === 'stageClear' ? 'ẢI TIẾP ▶' : 'TIẾP ▶';
+      const vfxDt = frozen ? rawDt * 0.25 : rawDt;
+      this.vfx.update(vfxDt, STAGES[this.g.stageIndex].biome, this.cameras.main, this.g.p.x, gateOpen, portalText);
+
+      this.drawTelegraphsAndAuras();
+      this.drawHud();
+    } catch (err) {
+      this.crashed = true;
+      showFatalError(err);
     }
-
-    this.handleEvents(events);
-
-    if (this.g.state === 'stageClear' && this.g.over > 2.8) {
-      this.advanceToNextStage();
-    } else if (this.g.state === 'lost' && this.g.over > 2.4) {
-      this.restartCurrentStage();
-    }
-
-    if (this.bossTrailHold > 0) {
-      this.bossTrailHold -= rawDt;
-    } else if (this.bossHpTrail > this.g.b.hp) {
-      this.bossHpTrail = Math.max(this.g.b.hp, this.bossHpTrail - this.g.b.maxHp * 0.65 * rawDt);
-    } else {
-      this.bossHpTrail = this.g.b.hp;
-    }
-
-    if (this.playerTrailHold > 0) {
-      this.playerTrailHold -= rawDt;
-    } else if (this.playerHpTrail > this.g.p.hp) {
-      this.playerHpTrail = Math.max(this.g.p.hp, this.playerHpTrail - PLAYER_MAX_HP * 0.75 * rawDt);
-    } else {
-      this.playerHpTrail = this.g.p.hp;
-    }
-
-    const btnLerp = 1 - Math.exp(-18 * rawDt);
-    for (const entry of this.touchBtnVisuals) {
-      const target = entry.pressed ? 0.9 : 1;
-      entry.scale += (target - entry.scale) * btnLerp;
-    }
-
-    const sLerp = 1 - Math.exp(-15 * rawDt);
-    this.pSquashX += (1 - this.pSquashX) * sLerp;
-    this.pSquashY += (1 - this.pSquashY) * sLerp;
-    this.bSquashX += (1 - this.bSquashX) * sLerp;
-    this.bSquashY += (1 - this.bSquashY) * sLerp;
-
-    this.syncSprites(rawDt);
-
-    const vfxDt = frozen ? rawDt * 0.25 : rawDt;
-    this.vfx.update(vfxDt, this.g.stage, this.cameras.main, this.g.b.x, this.g.b.y - this.g.b.h * 0.5);
-
-    this.drawTelegraphsAndAuras();
-    this.drawHud();
   }
 
   private syncSprites(dt: number) {
-    const { p, b, stage } = this.g;
+    const { p, b, stageIndex } = this.g;
+    const st = STAGES[stageIndex];
+    const skin = SKINS[this.g.skinId];
 
-    const pPose = this.getPlayerPose();
-    const pBaseKey = `p_t${stage}_${pPose}`;
-    const pFrame = p.hitFlash > 0 ? `${pBaseKey}_w` : pBaseKey;
-    if (this.playerSprite.frame.name !== pFrame) {
-      this.playerSprite.setFrame(pFrame);
+    // Savepoint shrine sprite + dynamic floor lighting
+    if (this.g.savepoint) {
+      const sp = this.g.savepoint;
+      this.savepointSprite
+        .setVisible(true)
+        .setPosition(sp.x, FLOOR + 2)
+        .setFrame(sp.activated ? 'savepoint_on' : 'savepoint_off');
+      if (sp.activated) {
+        const flick = 0.8 + 0.2 * Math.sin(this.animTime * 11);
+        this.vfx.queueLightPool(sp.x, FLOOR - 42, 74, 74, 0xffe066, 0.22 * flick);
+        this.vfx.queueLightPool(sp.x, FLOOR + 2, 118, 22, 0x5ef2ff, 0.22 * flick);
+      }
+    } else {
+      this.savepointSprite.setVisible(false);
     }
+
+    // Player sprite
+    const pBaseKey = `p_${this.g.skinId}_${this.g.weaponId}_${this.getPlayerPose()}`;
+    const pFrame = p.hitFlash > 0 ? `${pBaseKey}_w` : pBaseKey;
+    if (this.playerSprite.frame.name !== pFrame) this.playerSprite.setFrame(pFrame);
     this.playerSprite
       .setPosition(p.x, p.y + 2)
       .setFlipX(p.face < 0)
-      .setScale(PLAYER_SCALE * this.pSquashX, PLAYER_SCALE * this.pSquashY);
-
-    if (p.inv > 0 && p.hitFlash <= 0 && p.parryFlashT <= 0 && Math.floor(p.inv * 14) % 2 === 1) {
-      this.playerSprite.setAlpha(0.42);
-    } else {
-      this.playerSprite.setAlpha(1);
-    }
-
-    const bPose = this.getBossPose();
-    const bBaseKey = `boss_${stage}_${bPose}`;
-    const bFrame = b.hitFlash > 0 ? `${bBaseKey}_w` : bBaseKey;
-    if (this.bossSprite.frame.name !== bFrame) {
-      this.bossSprite.setFrame(bFrame);
-    }
-    const bScale = BOSS_SCALES[stage] ?? BOSS_SCALES[1];
-    this.bossSprite
-      .setPosition(b.x, b.y + 2)
-      .setFlipX(b.dir < 0)
-      .setScale(bScale * this.bSquashX, bScale * this.bSquashY)
-      .setAngle(
-        b.phase === 'stagger'
-          ? -b.dir * 8
-          : b.phase === 'attack' && b.attack === 'charge'
-            ? b.dir * 6
-            : 0
+      .setScale(PLAYER_SCALE * this.pSquashX, PLAYER_SCALE * this.pSquashY)
+      .setVisible(this.g.state !== 'respawn')
+      .setAlpha(
+        p.inv > 0 && p.hitFlash <= 0 && p.parryFlashT <= 0 && p.ultiT <= 0 && Math.floor(p.inv * 14) % 2 === 1
+          ? 0.44
+          : 1
       );
+
+    // Regular wave enemy sprites
+    while (this.enemySprites.length < this.g.enemies.length) {
+      this.enemySprites.push(
+        this.add.sprite(0, FLOOR, ATLAS_KEY, 'enemy_grunt_idle0').setOrigin(0.5, 0.94).setDepth(13)
+      );
+    }
+    for (let i = 0; i < this.enemySprites.length; i++) {
+      const sp = this.enemySprites[i];
+      if (!this.g.bossActive && i < this.g.enemies.length) {
+        const e = this.g.enemies[i];
+        const cfg = ENEMIES[e.kind];
+        const baseKey = `enemy_${e.kind}_${this.getEnemyPose(e)}`;
+        const frame = e.hitFlash > 0 ? `${baseKey}_w` : baseKey;
+        if (sp.frame.name !== frame) sp.setFrame(frame);
+        sp.setVisible(true)
+          .setPosition(e.x, e.y + 2)
+          .setFlipX(e.dir < 0)
+          .setScale(cfg.scale)
+          .setAngle(e.phase === 'stagger' ? -e.dir * 8 : e.phase === 'attack' && e.kind === 'dasher' ? e.dir * 8 : 0);
+      } else {
+        sp.setVisible(false);
+      }
+    }
+
+    // Boss sprite (visible only during boss segment and not cleared away)
+    if (!this.g.bossActive || this.g.state === 'stageClear') {
+      this.bossSprite.setVisible(false);
+    } else {
+      const bBaseKey = `boss_${st.biome}_${this.getBossPose()}`;
+      const bFrame = b.hitFlash > 0 ? `${bBaseKey}_w` : bBaseKey;
+      if (this.bossSprite.frame.name !== bFrame) this.bossSprite.setFrame(bFrame);
+      this.bossSprite
+        .setVisible(true)
+        .setPosition(b.x, b.y + 2)
+        .setFlipX(b.dir < 0)
+        .setScale(st.bossScale * this.bSquashX, st.bossScale * this.bSquashY)
+        .setAngle(b.phase === 'stagger' ? -b.dir * 8 : b.phase === 'attack' && b.attack === 'charge' ? b.dir * 6 : 0);
+    }
 
     if (this.g.freeze <= 0) {
       this.ghostTimer -= dt;
-      if ((p.dashT > 0 || (p.slashT > 0 && p.slashKind === 'parry')) && this.ghostTimer <= 0) {
-        this.ghostTimer = 0.032;
-        this.vfx.spawnGhost(this.playerSprite, p.slashKind === 'parry' ? 0xffe066 : 0x5ac8be, 0.48, 0.16);
+      if ((p.dashT > 0 || p.ultiT > 0 || (p.slashT > 0 && (p.slashKind === 'parryCounter' || p.slashKind === 'dashThrust'))) && this.ghostTimer <= 0) {
+        this.ghostTimer = 0.03;
+        this.vfx.spawnGhost(this.playerSprite, p.ultiT > 0 ? 0xe599f7 : skin.trailNum, 0.5, 0.16);
       }
       this.bossGhostTimer -= dt;
-      if (b.phase === 'attack' && b.attack === 'charge' && this.bossGhostTimer <= 0) {
+      if (this.g.bossActive && this.g.state === 'play' && b.phase === 'attack' && b.attack === 'charge' && this.bossGhostTimer <= 0) {
         this.bossGhostTimer = 0.04;
-        this.vfx.spawnGhost(this.bossSprite, 0xff4d4f, 0.4, 0.18);
+        this.vfx.spawnGhost(this.bossSprite, st.biome === 'citadel' ? 0xae3ec9 : 0xff4d4f, 0.42, 0.18);
       }
     }
 
-    while (this.waveSprites.length < this.g.waves.length) {
-      this.waveSprites.push(
-        this.add.sprite(0, FLOOR, ATLAS_KEY, 'wave_enemy').setOrigin(0.5, 0.96).setScale(2.1).setDepth(16)
+    // Projectile sprites + dynamic additive floor illumination!
+    while (this.projSprites.length < this.g.projs.length) {
+      this.projSprites.push(
+        this.add.sprite(0, FLOOR, ATLAS_KEY, 'proj_moonwave').setOrigin(0.5, 0.94).setDepth(17)
       );
     }
-    for (let i = 0; i < this.waveSprites.length; i++) {
-      const sp = this.waveSprites[i];
-      if (i < this.g.waves.length) {
-        const w = this.g.waves[i];
-        const wFrame = w.reflected ? 'wave_reflect' : 'wave_enemy';
-        if (sp.frame.name !== wFrame) sp.setFrame(wFrame);
+    for (let i = 0; i < this.projSprites.length; i++) {
+      const sp = this.projSprites[i];
+      if (i < this.g.projs.length) {
+        const pr = this.g.projs[i];
+        const key = `proj_${pr.kind}`;
+        if (sp.frame.name !== key) sp.setFrame(key);
+        const scale = pr.kind === 'quake' ? 1.9 : pr.kind === 'moonwave' ? 1.85 : pr.kind === 'purplewave' ? 1.65 : pr.kind === 'bolt' ? 1.35 : 1.5;
         sp.setVisible(true)
-          .setPosition(w.x, FLOOR + 3)
-          .setFlipX(w.dir < 0)
-          .setScale(w.reflected ? 2.4 : 2.1);
+          .setPosition(pr.x, pr.y + 2)
+          .setFlipX(pr.vx < 0)
+          .setScale(scale)
+          .setTint(pr.reflected ? 0x5ef2ff : 0xffffff);
+
+        const glowCol =
+          pr.reflected || pr.kind === 'moonwave'
+            ? 0x5ef2ff
+            : pr.kind === 'purplewave'
+              ? 0xda77f2
+              : pr.kind === 'ironwave'
+                ? 0xdce4eb
+                : 0xff922b;
+        this.vfx.queueLightPool(pr.x, FLOOR + 2, 48, 14, glowCol, 0.2);
       } else {
         sp.setVisible(false);
       }
@@ -973,68 +1956,118 @@ class Fight extends Phaser.Scene {
   }
 
   private drawTelegraphsAndAuras() {
-    const { p, b, stage } = this.g;
+    const { p, b, stageIndex } = this.g;
+    const st = STAGES[stageIndex];
+    const skin = SKINS[this.g.skinId];
     const tg = this.teleGfx;
     const ag = this.auraGfx;
     tg.clear();
     ag.clear();
 
-    const pShadowScale = Math.max(0.35, 1 - (FLOOR - p.y) / 220);
-    ag.fillStyle(0x05060c, 0.42).fillEllipse(p.x, FLOOR + 2, 34 * pShadowScale, 8 * pShadowScale);
-    const bShadowScale = Math.max(0.35, 1 - (FLOOR - b.y) / 260);
-    ag.fillStyle(0x05060c, 0.48).fillEllipse(b.x, FLOOR + 2, b.w * 0.95 * bShadowScale, 12 * bShadowScale);
+    const pShadow = Math.max(0.35, 1 - (FLOOR - p.y) / 220);
+    ag.fillStyle(0x05060c, 0.44).fillEllipse(p.x, FLOOR + 2, 36 * pShadow, 8 * pShadow);
 
-    if (b.phase === 'windup') {
-      const pulse = 0.22 + 0.14 * Math.sin(this.animTime * 28);
-      tg.fillStyle(0xff4d4f, pulse);
-      tg.lineStyle(2, 0xffd43b, 0.65);
-      if (b.attack === 'swipe') {
-        const r = swipeBox(this.g);
-        tg.fillRect(r.x, r.y, r.w, r.h).strokeRect(r.x, r.y, r.w, r.h);
-      } else if (b.attack === 'charge') {
-        const lx = b.dir > 0 ? b.x : 0;
-        const lw = b.dir > 0 ? W - b.x : b.x;
-        tg.fillRect(lx, FLOOR - b.h, lw, b.h).strokeRect(lx, FLOOR - b.h, lw, b.h);
-      } else if (b.attack === 'slam') {
-        const ratio = Math.max(0.25, b.t / Math.max(0.01, b.windupMax));
-        tg.fillEllipse(b.toX, FLOOR + 2, b.w * (1.2 + ratio * 0.6), 24);
-        tg.strokeEllipse(b.toX, FLOOR + 2, b.w * 1.1, 18);
+    // Regular wave enemy shadows, mini HP bars & unified attack telegraphs
+    if (!this.g.bossActive) {
+      for (const e of this.g.enemies) {
+        ag.fillStyle(0x05060c, 0.44).fillEllipse(e.x, FLOOR + 2, e.w * 1.15, 9);
+
+        // Mini HP bar above enemy head
+        const bw = e.kind === 'brute' ? 48 : 34;
+        const bx = e.x - bw / 2;
+        const by = e.y - e.h - 14;
+        ag.fillStyle(0x0a0d19, 0.85).fillRect(bx - 1, by - 1, bw + 2, 6);
+        ag.fillStyle(0xe03131).fillRect(bx, by, bw * Math.max(0, e.hp / e.maxHp), 4);
+
+        // Shield front glint indicator when intact
+        if (e.kind === 'shield' && e.shieldBrokenT <= 0) {
+          ag.lineStyle(3, 0xa5f3fc, 0.82).lineBetween(e.x + e.dir * 21, e.y - 44, e.x + e.dir * 21, e.y - 8);
+        }
+
+        if (e.phase === 'windup') {
+          const pulse = 0.22 + 0.14 * Math.sin(this.animTime * 28);
+          if (e.kind === 'archer') {
+            // Aim laser telegraph beam
+            const tx = e.dir > 0 ? W : 0;
+            tg.lineStyle(3, 0xff922b, 0.35 + pulse).lineBetween(e.x + e.dir * 16, e.aimY, tx, e.aimY);
+            tg.lineStyle(1, 0xfff9db, 0.9).lineBetween(e.x + e.dir * 16, e.aimY, tx, e.aimY);
+          } else if (e.kind === 'dasher') {
+            const lx = e.dir > 0 ? e.x : Math.max(0, e.x - 280);
+            const lw = e.dir > 0 ? Math.min(W - e.x, 280) : Math.min(e.x, 280);
+            tg.fillStyle(0xff4d4f, pulse).lineStyle(2, 0xffd43b, 0.72);
+            tg.fillRect(lx, FLOOR - e.h, lw, e.h).strokeRect(lx, FLOOR - e.h, lw, e.h);
+          } else {
+            const r = enemyAttackBox(e);
+            tg.fillStyle(0xff4d4f, pulse).lineStyle(2, 0xffd43b, 0.72);
+            tg.fillRect(r.x, r.y, r.w, r.h).strokeRect(r.x, r.y, r.w, r.h);
+          }
+        } else if (e.phase === 'attack' && e.kind !== 'archer') {
+          const r = enemyAttackBox(e);
+          tg.fillStyle(0xff5a4f, 0.45).fillRect(r.x, r.y, r.w, r.h);
+        }
+
+        if (e.phase === 'stagger') {
+          for (let k = 0; k < 3; k++) {
+            const a = this.animTime * 5 + (k * Math.PI * 2) / 3;
+            ag.fillStyle(0xffe066, 0.95).fillRect(e.x + Math.cos(a) * 18 - 2.5, e.y - e.h - 22 + Math.sin(a) * 5 - 2.5, 5, 5);
+          }
+        }
       }
-    } else if (b.phase === 'attack' && b.attack === 'swipe') {
-      const r = swipeBox(this.g);
-      tg.fillStyle(0xff5a4f, 0.55).fillRect(r.x, r.y, r.w, r.h);
-    }
+    } else if (this.g.state !== 'stageClear') {
+      const bShadow = Math.max(0.35, 1 - (FLOOR - b.y) / 260);
+      ag.fillStyle(0x05060c, 0.5).fillEllipse(b.x, FLOOR + 2, b.w * 1.15 * bShadow, 12 * bShadow);
 
-    if (b.phase === 'stagger') {
-      for (let i = 0; i < 3; i++) {
-        const a = this.animTime * 5 + (i * Math.PI * 2) / 3;
-        const sx = b.x + Math.cos(a) * 28;
-        const sy = b.y - b.h - 14 + Math.sin(a) * 7;
-        ag.fillStyle(0xffe066, 0.95).fillRect(sx - 3, sy - 3, 6, 6);
+      if (b.phase === 'windup') {
+        const pulse = 0.22 + 0.14 * Math.sin(this.animTime * 28);
+        tg.fillStyle(0xff4d4f, pulse).lineStyle(2, 0xffd43b, 0.65);
+        if (b.attack === 'swipe') {
+          const r = swipeBox(this.g);
+          tg.fillRect(r.x, r.y, r.w, r.h).strokeRect(r.x, r.y, r.w, r.h);
+        } else if (b.attack === 'charge') {
+          const br = bossBodyBox(this.g);
+          const lx = b.dir > 0 ? b.x : 0;
+          const lw = b.dir > 0 ? W - b.x : b.x;
+          tg.fillRect(lx, FLOOR - b.chargeH, lw, b.chargeH).strokeRect(lx, FLOOR - br.h, lw, b.chargeH);
+        } else if (b.attack === 'slam') {
+          const ratio = Math.max(0.25, b.t / Math.max(0.01, b.windupMax));
+          tg.fillEllipse(b.toX, FLOOR + 2, b.w * (1.2 + ratio * 0.6), 24);
+          tg.strokeEllipse(b.toX, FLOOR + 2, b.w * 1.1, 18);
+        }
+      } else if (b.phase === 'attack' && b.attack === 'swipe') {
+        const r = swipeBox(this.g);
+        tg.fillStyle(0xff5a4f, 0.52).fillRect(r.x, r.y, r.w, r.h);
+      }
+
+      if (b.phase === 'stagger') {
+        for (let i = 0; i < 3; i++) {
+          const a = this.animTime * 5 + (i * Math.PI * 2) / 3;
+          ag.fillStyle(0xffe066, 0.95).fillRect(b.x + Math.cos(a) * 28 - 3, b.y - b.h - 14 + Math.sin(a) * 7 - 3, 6, 6);
+        }
+      }
+
+      if (st.biome === 'citadel' && this.g.state === 'play' && b.phase !== 'stagger') {
+        this.vfx.queueLightPool(b.x, b.y - b.h * 0.5, b.w * 1.3, b.w * 1.3, 0x9c36b5, 0.14);
+      } else if (st.biome === 'temple' && this.g.state === 'play') {
+        this.vfx.queueLightPool(b.x, FLOOR + 2, b.w * 1.2, 18, 0xff6b35, 0.18);
       }
     }
 
     if (p.blocking) {
-      const perfect = p.perfectBlockT > 0;
+      const parry = p.parryT > 0;
       const sx = p.x + p.face * 24;
       const sy = p.y - 28;
-      ag.lineStyle(perfect ? 5 : 3, perfect ? 0xffe066 : 0x66d9e8, perfect ? 0.95 : 0.62);
+      ag.lineStyle(parry ? 5 : 3, parry ? 0xffe066 : 0x66d9e8, parry ? 0.95 : 0.65);
       ag.beginPath();
-      ag.arc(sx - p.face * 10, sy, 26, p.face > 0 ? -0.95 : Math.PI - 0.95, p.face > 0 ? 0.95 : Math.PI + 0.95, false);
+      ag.arc(sx - p.face * 10, sy, 27, p.face > 0 ? -0.95 : Math.PI - 0.95, p.face > 0 ? 0.95 : Math.PI + 0.95, false);
       ag.strokePath();
     }
 
     if (p.riposteT > 0) {
       const r = 28 + Math.sin(this.animTime * 24) * 5;
-      ag.lineStyle(3, 0x5ef2ff, 0.72).strokeCircle(p.x, p.y - 28, r);
+      ag.lineStyle(3, 0x5ef2ff, 0.78).strokeCircle(p.x, p.y - 28, r);
       ag.fillStyle(0xffe066, 0.14).fillCircle(p.x, p.y - 28, r);
     } else if (p.charge >= 3) {
-      ag.lineStyle(2, TIER_COLORS_NUM[stage].blade, 0.5 + 0.3 * Math.sin(this.animTime * 14)).strokeCircle(p.x, p.y - 28, 25);
-    }
-
-    if (stage >= 4 && b.phase !== 'stagger') {
-      const auraCol = stage === 5 ? 0x9c36b5 : 0xe8590c;
-      ag.fillStyle(auraCol, 0.12 + 0.05 * Math.sin(this.animTime * 7)).fillCircle(b.x, b.y - b.h * 0.5, b.w * 0.62);
+      ag.lineStyle(2, skin.slashMidNum, 0.5 + 0.3 * Math.sin(this.animTime * 14)).strokeCircle(p.x, p.y - 28, 26);
     }
   }
 
@@ -1047,30 +2080,21 @@ class Fight extends Phaser.Scene {
     borderColor: number,
     cornerColor = 0xe6c87a
   ) {
-    h.fillStyle(0x0a0d19, 0.82).fillRoundedRect(x, y, w, hg, 5);
+    h.fillStyle(0x0a0d19, 0.84).fillRoundedRect(x, y, w, hg, 5);
     h.lineStyle(1, borderColor, 0.78).strokeRoundedRect(x, y, w, hg, 5);
-    // Top subtle highlight bar
     h.fillStyle(0xffffff, 0.06).fillRect(x + 6, y + 1, w - 12, 2);
-    // Gold filigree corner brackets
     const c = 7;
     h.lineStyle(2, cornerColor, 0.9);
-    // TL
-    h.lineBetween(x - 1, y + c, x - 1, y - 1);
-    h.lineBetween(x - 1, y - 1, x + c, y - 1);
-    // TR
-    h.lineBetween(x + w - c, y - 1, x + w + 1, y - 1);
-    h.lineBetween(x + w + 1, y - 1, x + w + 1, y + c);
-    // BL
-    h.lineBetween(x - 1, y + hg - c, x - 1, y + hg + 1);
-    h.lineBetween(x - 1, y + hg + 1, x + c, y + hg + 1);
-    // BR
-    h.lineBetween(x + w - c, y + hg + 1, x + w + 1, y + hg + 1);
-    h.lineBetween(x + w + 1, y + hg + 1, x + w + 1, y + hg - c);
+    h.lineBetween(x - 1, y + c, x - 1, y - 1).lineBetween(x - 1, y - 1, x + c, y - 1);
+    h.lineBetween(x + w - c, y - 1, x + w + 1, y - 1).lineBetween(x + w + 1, y - 1, x + w + 1, y + c);
+    h.lineBetween(x - 1, y + hg - c, x - 1, y + hg + 1).lineBetween(x - 1, y + hg + 1, x + c, y + hg + 1);
+    h.lineBetween(x + w - c, y + hg + 1, x + w + 1, y + hg + 1).lineBetween(x + w + 1, y + hg + 1, x + w + 1, y + hg - c);
   }
 
   private drawTouchActionButtons() {
     if (!this.touchUiVisible) return;
     const { p } = this.g;
+    const weapon = WEAPONS[this.g.weaponId];
     const pulse = 0.5 + 0.5 * Math.sin(this.animTime * 12);
 
     for (const entry of this.touchBtnVisuals) {
@@ -1089,44 +2113,37 @@ class Fight extends Phaser.Scene {
       if (def.id === 'slash') {
         if (p.riposteT > 0) {
           rim = 0x5ef2ff;
-          glow = 0.36 + 0.25 * pulse;
+          glow = 0.4 + 0.25 * pulse;
           labelText = 'PHẢN!';
         } else if (p.charge >= 3) {
           rim = 0xffe066;
-          glow = 0.32 + 0.24 * pulse;
-          labelText = 'TUYỆT!';
+          glow = 0.36 + 0.25 * pulse;
+          labelText = 'CHIÊU!';
         }
       } else if (def.id === 'block') {
         if (p.stunT > 0) {
           fill = 0x3b1219;
           rim = 0xff5a4f;
-        } else if (p.blocking && p.perfectBlockT > 0) {
+        } else if (p.blocking && p.parryT > 0) {
           rim = 0xffe066;
           glow = 0.45;
-        } else if (p.blocking) {
-          glow = 0.25;
-        }
+        } else if (p.blocking) glow = 0.24;
       } else if (def.id === 'dash' && p.dashCd > 0) {
-        cdFrac = Math.min(1, p.dashCd / 0.44);
+        const fullCd = weapon.dashCd * SKINS[this.g.skinId].dashCdMult;
+        cdFrac = Math.min(1, p.dashCd / Math.max(0.05, fullCd));
       }
 
-      // Soft outer aura glow when active or ready
       if (glow > 0 || pressed) {
-        gfx.fillStyle(rim, pressed ? 0.28 : glow * 0.55).fillCircle(cx, cy, r + 7);
+        gfx.fillStyle(rim, pressed ? 0.3 : glow * 0.55).fillCircle(cx, cy, r + 7);
       }
-
-      // Drop shadow & dark lacquer body
       gfx.fillStyle(0x05060c, 0.55).fillCircle(cx, cy + 3, r + 1);
-      gfx.fillStyle(fill, pressed ? 0.94 : 0.78).fillCircle(cx, cy, r);
-      // Inner bevel shine
+      gfx.fillStyle(fill, pressed ? 0.94 : 0.8).fillCircle(cx, cy, r);
       gfx.fillStyle(0xffffff, pressed ? 0.16 : 0.08).fillCircle(cx - r * 0.18, cy - r * 0.22, r * 0.55);
-      // Outer metallic rim + inner gold hairline
       gfx.lineStyle(pressed ? 3 : 2.5, rim, pressed ? 1 : 0.88).strokeCircle(cx, cy, r);
       gfx.lineStyle(1, 0xf3e9d2, 0.28).strokeCircle(cx, cy, r - 4);
 
-      // Cooldown veil for dash
       if (cdFrac > 0.02) {
-        gfx.fillStyle(0x070912, 0.62);
+        gfx.fillStyle(0x070912, 0.65);
         gfx.beginPath();
         gfx.moveTo(cx, cy);
         gfx.arc(cx, cy, r - 2, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * cdFrac, false);
@@ -1134,19 +2151,12 @@ class Fight extends Phaser.Scene {
         gfx.fillPath();
       }
 
-      // Crisp custom vector icon centered above label
       const iy = cy - (def.r >= 30 ? 8 : 7) * scale;
       const ic = pressed ? 0xffffff : rim;
       if (def.id === 'slash') {
-        // Diagonal katana blade + guard
-        gfx.lineStyle(3 * scale, 0xf8f3e6, 0.96);
-        gfx.lineBetween(cx - 11 * scale, iy + 8 * scale, cx + 11 * scale, iy - 12 * scale);
-        gfx.lineStyle(2 * scale, ic, 0.95);
-        gfx.lineBetween(cx - 9 * scale, iy + 1 * scale, cx - 1 * scale, iy + 9 * scale);
-        gfx.lineStyle(2 * scale, 0xe6c87a, 0.9);
-        gfx.lineBetween(cx - 13 * scale, iy + 10 * scale, cx - 7 * scale, iy + 4 * scale);
+        gfx.lineStyle(3 * scale, 0xf8f3e6, 0.96).lineBetween(cx - 11 * scale, iy + 8 * scale, cx + 11 * scale, iy - 12 * scale);
+        gfx.lineStyle(2 * scale, ic, 0.95).lineBetween(cx - 9 * scale, iy + 1 * scale, cx - 1 * scale, iy + 9 * scale);
       } else if (def.id === 'block') {
-        // Crest shield with gold emblem
         gfx.lineStyle(2.5 * scale, ic, 0.96);
         gfx.beginPath();
         gfx.moveTo(cx, iy - 10 * scale);
@@ -1159,7 +2169,6 @@ class Fight extends Phaser.Scene {
         gfx.strokePath();
         gfx.fillStyle(0xffe066, p.blocking ? 0.95 : 0.6).fillCircle(cx, iy - 1 * scale, 2.5 * scale);
       } else if (def.id === 'dash') {
-        // Double wind chevron >>
         gfx.lineStyle(2.4 * scale, ic, cdFrac > 0 ? 0.45 : 0.95);
         for (const ox of [-5, 3]) {
           gfx.beginPath();
@@ -1169,7 +2178,6 @@ class Fight extends Phaser.Scene {
           gfx.strokePath();
         }
       } else if (def.id === 'jump') {
-        // Upward double chevron ^^
         gfx.lineStyle(2.4 * scale, ic, 0.95);
         for (const oy of [-3, 3]) {
           gfx.beginPath();
@@ -1184,120 +2192,126 @@ class Fight extends Phaser.Scene {
       this.setTextIfChanged(
         label,
         labelText,
-        def.id === 'slash' && p.riposteT > 0
-          ? '#5ef2ff'
-          : def.id === 'slash' && p.charge >= 3
-            ? '#ffe066'
-            : '#f7efd8'
+        def.id === 'slash' && p.riposteT > 0 ? '#5ef2ff' : def.id === 'slash' && p.charge >= 3 ? '#ffe066' : '#f7efd8'
       );
     }
   }
 
   private drawHud() {
-    const { p, b, stage } = this.g;
-    const cfg = getStageConfig(stage);
-    const pal = TIER_PALETTES[stage];
+    const { p, b, stageIndex } = this.g;
+    const st = STAGES[stageIndex];
+    const skin = SKINS[this.g.skinId];
+    const weapon = WEAPONS[this.g.weaponId];
+    const waveCount = st.segments.filter((s) => s.kind === 'wave').length;
     const h = this.hudGfx;
     h.clear();
 
-    // Top-left: Player Lacquer Card
-    this.drawPanelFrame(h, 10, 8, 200, 94, 0x4b5b7e, 0xe6c87a);
+    // Top-left Player Card
+    this.drawPanelFrame(h, 10, 8, 204, 94, 0x4b5b7e, 0xe6c87a);
 
-    const hpW = 184;
-    const hpRatio = Math.max(0, p.hp / PLAYER_MAX_HP);
-    const pTrailRatio = Math.max(hpRatio, Math.min(1, this.playerHpTrail / PLAYER_MAX_HP));
-    h.fillStyle(0x181c2e).fillRect(17, 26, hpW, 11);
-    h.fillStyle(0xfff3bf, 0.85).fillRect(17, 26, hpW * pTrailRatio, 11);
-    h.fillStyle(hpRatio > 0.3 ? 0x37b24d : 0xf03e3e).fillRect(17, 26, hpW * hpRatio, 11);
-    h.fillStyle(0xffffff, 0.25).fillRect(17, 26, hpW * hpRatio, 3);
-    h.lineStyle(1, 0x2c3652, 0.9).strokeRect(17, 26, hpW, 11);
-    this.setTextIfChanged(this.pHpTxt, `MÁU ${Math.ceil(p.hp)}/${PLAYER_MAX_HP}`);
+    const hpW = 186;
+    const hpRatio = Math.max(0, p.hp / p.maxHp);
+    const pTrailRatio = Math.max(hpRatio, Math.min(1, this.playerHpTrail / p.maxHp));
+    h.fillStyle(0x181c2e).fillRect(18, 26, hpW, 11);
+    h.fillStyle(0xfff3bf, 0.85).fillRect(18, 26, hpW * pTrailRatio, 11);
+    h.fillStyle(hpRatio > 0.3 ? 0x37b24d : 0xf03e3e).fillRect(18, 26, hpW * hpRatio, 11);
+    h.fillStyle(0xffffff, 0.28).fillRect(18, 26, hpW * hpRatio, 3);
+    h.lineStyle(1, 0x2c3652, 0.9).strokeRect(18, 26, hpW, 11);
+    this.setTextIfChanged(this.pHpTxt, `${fmtHp(p.hp)}/${p.maxHp} HP`);
 
     const gdW = 160;
-    const gdRatio = Math.max(0, p.guard / PLAYER_MAX_GUARD);
-    h.fillStyle(0x181c2e).fillRect(17, 54, gdW, 7);
+    const gdRatio = Math.max(0, p.guard / p.maxGuard);
+    h.fillStyle(0x181c2e).fillRect(18, 54, gdW, 7);
     const gdCol =
-      p.stunT > 0 ? 0xff4d4f : p.blocking && p.perfectBlockT > 0 ? 0xffe066 : gdRatio < 0.35 ? 0xff922b : 0x3bc9db;
-    h.fillStyle(gdCol).fillRect(17, 54, gdW * gdRatio, 7);
-    h.lineStyle(1, 0x2c3652, 0.85).strokeRect(17, 54, gdW, 7);
+      p.stunT > 0 ? 0xff4d4f : p.blocking && p.parryT > 0 ? 0xffe066 : gdRatio < 0.35 ? 0xff922b : 0x3bc9db;
+    h.fillStyle(gdCol).fillRect(18, 54, gdW * gdRatio, 7);
     this.setTextIfChanged(
       this.pGuardTxt,
-      p.stunT > 0 ? 'THẾ THỦ: VỠ THẾ!' : this.touchUiVisible ? 'THẾ THỦ (ĐỠ)' : 'THẾ THỦ (L/Shift)',
+      p.stunT > 0 ? 'VỠ THẾ!' : this.touchUiVisible ? 'THẾ THỦ (CHẶN)' : 'THẾ THỦ (S/L)',
       p.stunT > 0 ? '#ff6b6b' : '#a5f3fc'
     );
 
-    // Ornate Charge Diamond Gems (3)
     for (let i = 0; i < 3; i++) {
-      const px = 25 + i * 16;
+      const px = 26 + i * 16;
       const py = 72;
       const filled = i < p.charge;
-      const col = filled ? (p.charge >= 3 ? 0xffe066 : 0x5ef2ff) : 0x20273d;
-      h.fillStyle(col);
+      h.fillStyle(filled ? (p.charge >= 3 ? 0xffe066 : 0x5ef2ff) : 0x20273d);
       h.fillTriangle(px, py - 6, px + 6, py, px, py + 6);
       h.fillTriangle(px, py - 6, px - 6, py, px, py + 6);
       h.lineStyle(1, filled ? 0xffffff : 0x627294, filled ? 0.9 : 0.65);
       h.beginPath();
-      h.moveTo(px, py - 6);
-      h.lineTo(px + 6, py);
-      h.lineTo(px, py + 6);
-      h.lineTo(px - 6, py);
+      h.moveTo(px, py - 6).lineTo(px + 6, py).lineTo(px, py + 6).lineTo(px - 6, py);
       h.closePath();
       h.strokePath();
     }
     this.setTextIfChanged(
       this.pChargeTxt,
       p.riposteT > 0
-        ? 'BẤM CHÉM PHẢN!'
+        ? weapon.parryCounterName.toUpperCase() + '!'
         : p.charge >= 3
-          ? 'TUYỆT CHIÊU SẴN SÀNG'
-          : `NẠP ${p.charge}/3`,
+          ? `${weapon.ultiName.toUpperCase()}!`
+          : `NỘI TẠI ${p.charge}/3`,
       p.riposteT > 0 ? '#5ef2ff' : p.charge >= 3 ? '#ffe066' : '#cbd5e1'
     );
+    this.setTextIfChanged(this.pMetaTxt, `${skin.name} • ${weapon.name}`, weapon.accentHex);
 
-    this.setTextIfChanged(this.tierTxt, `MÀN ${stage}/5 • ${cfg.tierName}`, pal.blade);
-
-    // Top-center: Ornate Boss Health Banner
-    const bx = 236;
-    const bw = 328;
-    const by = 30;
-    const enraged = b.hp <= b.maxHp * cfg.rageThreshold && b.hp > 0;
-    this.drawPanelFrame(
-      h,
-      bx - 8,
-      8,
-      bw + 16,
-      54,
-      enraged ? 0xff5a4f : 0x6e4758,
-      enraged ? 0xff8787 : 0xe6c87a
+    this.setTextIfChanged(
+      this.comboTxt,
+      this.g.comboHits >= 2 ? `x${this.g.comboHits} HIT` : '',
+      this.g.comboHits >= 8 ? '#ff8787' : '#ffe066'
     );
 
-    h.fillStyle(0x1b111c).fillRect(bx, by, bw, 13);
-    const trailRatio = Math.max(0, Math.min(1, this.bossHpTrail / b.maxHp));
-    h.fillStyle(0xfff3bf, 0.88).fillRect(bx, by, bw * trailRatio, 13);
-    const bRatio = Math.max(0, Math.min(1, b.hp / b.maxHp));
-    h.fillStyle(b.phase === 'stagger' ? 0xffd43b : enraged ? 0xf03e3e : 0xd9433b).fillRect(bx, by, bw * bRatio, 13);
-    h.fillStyle(0xffffff, 0.24).fillRect(bx, by, bw * bRatio, 3);
-    h.lineStyle(1, 0x523442, 0.9).strokeRect(bx, by, bw, 13);
-
-    this.setTextIfChanged(this.bossNameTxt, cfg.bossName.toUpperCase());
-    if (b.phase === 'stagger') {
-      this.setTextIfChanged(this.bossSubTxt, 'CHOÁNG! CHÉM PHẢN PARRY NGAY!', '#5ef2ff');
-    } else if (enraged) {
-      this.setTextIfChanged(this.bossSubTxt, `CUỒNG NỘ • ${Math.ceil(b.hp)}/${b.maxHp}`, '#ff8787');
+    // Top-center Card: Wave Status vs Boss HP Bar
+    const bx = 238;
+    const bw = 324;
+    if (!this.g.bossActive) {
+      this.drawPanelFrame(h, bx - 8, 8, bw + 16, 54, this.g.state === 'gate' ? 0x5ef2ff : 0x4b5b7e, 0xe6c87a);
+      this.setTextIfChanged(this.bossNameTxt, `Ải ${st.index + 1}: ${st.name.toUpperCase()} • ĐỢT ${this.g.segmentIndex + 1}/${waveCount}`);
+      if (this.g.state === 'gate') {
+        this.setTextIfChanged(this.bossSubTxt, 'SẠCH QUÁI! CHẠY QUA CỔNG PHẢI ▶', '#5ef2ff');
+      } else {
+        this.setTextIfChanged(this.bossSubTxt, `QUÁI: ${this.g.enemies.length}`, '#ff8787');
+      }
+      // Segment progress pips
+      const totalSegs = st.segments.length;
+      for (let i = 0; i < totalSegs; i++) {
+        const px = W / 2 - ((totalSegs - 1) * 18) / 2 + i * 18;
+        const done = i < this.g.segmentIndex || (i === this.g.segmentIndex && this.g.state === 'gate');
+        const cur = i === this.g.segmentIndex;
+        h.fillStyle(done ? 0x5ef2ff : cur ? 0xffe066 : 0x26304d).fillCircle(px, 34, cur ? 5 : 4);
+      }
     } else {
-      this.setTextIfChanged(this.bossSubTxt, `HP ${Math.ceil(b.hp)}/${b.maxHp} • Lực đánh: ${cfg.playerDmg}`, '#ffd43b');
+      const by = 30;
+      const enraged = b.hp <= b.maxHp * st.rageThreshold && b.hp > 0 && this.g.state === 'play';
+      this.drawPanelFrame(h, bx - 8, 8, bw + 16, 54, enraged ? 0xff5a4f : 0x6e4758, enraged ? 0xff8787 : 0xe6c87a);
+
+      h.fillStyle(0x1b111c).fillRect(bx, by, bw, 13);
+      const trailRatio = Math.max(0, Math.min(1, this.bossHpTrail / b.maxHp));
+      h.fillStyle(0xfff3bf, 0.88).fillRect(bx, by, bw * trailRatio, 13);
+      const bRatio = Math.max(0, Math.min(1, b.hp / b.maxHp));
+      h.fillStyle(b.phase === 'stagger' ? 0xffd43b : enraged ? 0xf03e3e : 0xd9433b).fillRect(bx, by, bw * bRatio, 13);
+      h.fillStyle(0xffffff, 0.24).fillRect(bx, by, bw * bRatio, 3);
+      h.lineStyle(1, 0x523442, 0.9).strokeRect(bx, by, bw, 13);
+
+      this.setTextIfChanged(this.bossNameTxt, `${st.bossName.toUpperCase()} (${st.index + 1}/${STAGES.length})`);
+      if (this.g.state === 'stageClear') {
+        this.setTextIfChanged(this.bossSubTxt, 'ĐÃ HẠ! CHẠY QUA CỔNG PHẢI ▶', '#5ef2ff');
+      } else if (b.phase === 'stagger') {
+        this.setTextIfChanged(this.bossSubTxt, 'CHOÁNG! BẤM CHÉM PHẢN CÔNG!', '#5ef2ff');
+      } else if (enraged) {
+        this.setTextIfChanged(this.bossSubTxt, `CUỒNG NỘ • ${fmtHp(b.hp)} / ${b.maxHp}`, '#ff8787');
+      } else {
+        this.setTextIfChanged(this.bossSubTxt, `${fmtHp(b.hp)} / ${b.maxHp}`, '#ffd43b');
+      }
     }
 
-    // Top-right: Stats Card
-    this.drawPanelFrame(h, W - 186, 8, 176, 44, 0x4b5b7e, 0xe6c87a);
+    // Top-right Stats Card
+    this.drawPanelFrame(h, W - 202, 8, 192, 44, 0x4b5b7e, 0xe6c87a);
     this.setTextIfChanged(
       this.statsTxt,
-      `${this.g.time.toFixed(1)}s` +
-        (this.best ? `  Kỷ lục ${this.best.toFixed(1)}s` : '') +
-        `\nPB: ${this.g.perfectBlocks}  •  Parry: ${this.g.parries}`
+      `${this.g.stageTime.toFixed(1)}s • Chết: ${this.g.deaths}\nParry: ${this.g.parries} • Max x${this.g.maxCombo}`
     );
 
-    // Connected dark-lacquer D-pad capsule (exact alignment with controls.ts)
     if (this.touchUiVisible) {
       const leftActive = this.touchMove === -1;
       const rightActive = this.touchMove === 1;
@@ -1309,62 +2323,37 @@ class Fight extends Phaser.Scene {
       h.fillStyle(0x090d1a, 0.72).fillRoundedRect(capX, capY, capW, capH, 16);
       h.lineStyle(1.5, 0xe6c87a, 0.48).strokeRoundedRect(capX, capY, capW, capH, 16);
 
-      // Center hairline divider at exact DPAD_MID_X
       const midX = (DPAD_LEFT.x + DPAD_LEFT.w + DPAD_RIGHT.x) / 2;
       h.lineStyle(1, 0xe6c87a, 0.25).lineBetween(midX, capY + 10, midX, capY + capH - 10);
 
-      // Left pad glow & chevron
-      h.fillStyle(leftActive ? 0x5ef2ff : 0x1a223a, leftActive ? 0.34 : 0.45).fillRoundedRect(
-        DPAD_LEFT.x,
-        DPAD_LEFT.y,
-        DPAD_LEFT.w,
-        DPAD_LEFT.h,
-        12
-      );
-      if (leftActive) {
-        h.lineStyle(2, 0x5ef2ff, 0.9).strokeRoundedRect(DPAD_LEFT.x, DPAD_LEFT.y, DPAD_LEFT.w, DPAD_LEFT.h, 12);
-      }
+      h.fillStyle(leftActive ? 0x5ef2ff : 0x1a223a, leftActive ? 0.34 : 0.45).fillRoundedRect(DPAD_LEFT.x, DPAD_LEFT.y, DPAD_LEFT.w, DPAD_LEFT.h, 12);
+      if (leftActive) h.lineStyle(2, 0x5ef2ff, 0.9).strokeRoundedRect(DPAD_LEFT.x, DPAD_LEFT.y, DPAD_LEFT.w, DPAD_LEFT.h, 12);
       const lcx = DPAD_LEFT.x + DPAD_LEFT.w / 2;
       const lcy = DPAD_LEFT.y + DPAD_LEFT.h / 2;
-      h.lineStyle(3.2, leftActive ? 0xffffff : 0xf3e9d2, leftActive ? 1 : 0.72);
-      h.beginPath();
-      h.moveTo(lcx + 7, lcy - 12);
-      h.lineTo(lcx - 8, lcy);
-      h.lineTo(lcx + 7, lcy + 12);
-      h.strokePath();
+      h.lineStyle(3.2, leftActive ? 0xffffff : 0xf3e9d2, leftActive ? 1 : 0.72).beginPath().moveTo(lcx + 7, lcy - 12).lineTo(lcx - 8, lcy).lineTo(lcx + 7, lcy + 12).strokePath();
 
-      // Right pad glow & chevron
-      h.fillStyle(rightActive ? 0x5ef2ff : 0x1a223a, rightActive ? 0.34 : 0.45).fillRoundedRect(
-        DPAD_RIGHT.x,
-        DPAD_RIGHT.y,
-        DPAD_RIGHT.w,
-        DPAD_RIGHT.h,
-        12
-      );
-      if (rightActive) {
-        h.lineStyle(2, 0x5ef2ff, 0.9).strokeRoundedRect(DPAD_RIGHT.x, DPAD_RIGHT.y, DPAD_RIGHT.w, DPAD_RIGHT.h, 12);
-      }
+      h.fillStyle(rightActive ? 0x5ef2ff : 0x1a223a, rightActive ? 0.34 : 0.45).fillRoundedRect(DPAD_RIGHT.x, DPAD_RIGHT.y, DPAD_RIGHT.w, DPAD_RIGHT.h, 12);
+      if (rightActive) h.lineStyle(2, 0x5ef2ff, 0.9).strokeRoundedRect(DPAD_RIGHT.x, DPAD_RIGHT.y, DPAD_RIGHT.w, DPAD_RIGHT.h, 12);
       const rcx = DPAD_RIGHT.x + DPAD_RIGHT.w / 2;
       const rcy = DPAD_RIGHT.y + DPAD_RIGHT.h / 2;
-      h.lineStyle(3.2, rightActive ? 0xffffff : 0xf3e9d2, rightActive ? 1 : 0.72);
-      h.beginPath();
-      h.moveTo(rcx - 7, rcy - 12);
-      h.lineTo(rcx + 8, rcy);
-      h.lineTo(rcx - 7, rcy + 12);
-      h.strokePath();
+      h.lineStyle(3.2, rightActive ? 0xffffff : 0xf3e9d2, rightActive ? 1 : 0.72).beginPath().moveTo(rcx - 7, rcy - 12).lineTo(rcx + 8, rcy).lineTo(rcx - 7, rcy + 12).strokePath();
     }
 
     this.drawTouchActionButtons();
   }
 }
 
-new Phaser.Game({
-  type: Phaser.AUTO,
-  parent: 'game-root',
-  width: W,
-  height: H,
-  backgroundColor: '#0b0e1a',
-  render: { pixelArt: true, antialias: false, roundPixels: false },
-  scene: Fight,
-  scale: { mode: Phaser.Scale.FIT, autoCenter: Phaser.Scale.NO_CENTER },
-});
+try {
+  new Phaser.Game({
+    type: Phaser.AUTO,
+    parent: 'game-root',
+    width: W,
+    height: H,
+    backgroundColor: '#0b0e1a',
+    render: { pixelArt: true, antialias: false, roundPixels: false },
+    scene: Fight,
+    scale: { mode: Phaser.Scale.FIT, autoCenter: Phaser.Scale.NO_CENTER },
+  });
+} catch (err) {
+  showFatalError(err);
+}

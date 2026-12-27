@@ -4,12 +4,13 @@ import {
   DPAD_LEFT,
   DPAD_MID_X,
   DPAD_RIGHT,
+  resolveActionButton,
   resolveDpadDirection,
 } from '../src/controls';
 import { H, W } from '../src/logic';
 
-describe('controls — iOS touch layout', () => {
-  it('chạm giữa nút trái trả về -1, chạm giữa nút phải trả về +1', () => {
+describe('controls — touch layout & slide/drag', () => {
+  it('D-pad hỗ trợ chạm & trượt trái/phải liên tục khớp chính xác vị trí hình ảnh', () => {
     const leftCx = DPAD_LEFT.x + DPAD_LEFT.w / 2;
     const leftCy = DPAD_LEFT.y + DPAD_LEFT.h / 2;
     const rightCx = DPAD_RIGHT.x + DPAD_RIGHT.w / 2;
@@ -17,14 +18,19 @@ describe('controls — iOS touch layout', () => {
 
     expect(resolveDpadDirection(leftCx, leftCy)).toBe(-1);
     expect(resolveDpadDirection(rightCx, rightCy)).toBe(1);
-    expect(DPAD_MID_X).toBeGreaterThan(DPAD_LEFT.x + DPAD_LEFT.w - 1);
-    expect(DPAD_MID_X).toBeLessThan(DPAD_RIGHT.x + 1);
+    expect(resolveDpadDirection(DPAD_MID_X - 2, leftCy)).toBe(-1);
+    expect(resolveDpadDirection(DPAD_MID_X + 2, rightCy)).toBe(1);
   });
 
-  it('chạm ngoài vùng D-pad trả về 0 và mọi nút hành động nằm gọn trong safe area', () => {
-    expect(resolveDpadDirection(W / 2, 120)).toBe(0);
-    expect(resolveDpadDirection(W - 40, H - 50)).toBe(0);
+  it('trượt ngón tay giữa các nút hành động vòng cung góc phải (CHẶN -> CHÉM / LƯỚT / NHẢY)', () => {
+    expect(resolveActionButton(ACTION_BUTTONS.block.cx, ACTION_BUTTONS.block.cy)).toBe('block');
+    expect(resolveActionButton(ACTION_BUTTONS.slash.cx, ACTION_BUTTONS.slash.cy)).toBe('slash');
+    expect(resolveActionButton(ACTION_BUTTONS.dash.cx, ACTION_BUTTONS.dash.cy)).toBe('dash');
+    expect(resolveActionButton(ACTION_BUTTONS.jump.cx, ACTION_BUTTONS.jump.cy)).toBe('jump');
+    expect(resolveActionButton(W / 2, H / 2)).toBeNull();
+  });
 
+  it('mọi nút nằm trong vùng an toàn safe-area màn hình ngang', () => {
     for (const btn of Object.values(ACTION_BUTTONS)) {
       expect(btn.x).toBeGreaterThanOrEqual(24);
       expect(btn.x + btn.w).toBeLessThanOrEqual(W - 24);

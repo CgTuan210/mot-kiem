@@ -34,10 +34,10 @@ export class HapticFeedback {
     Haptics.notification({ type }).catch(() => {});
   }
 
-  hit(stage: number, kind: SlashKind) {
-    if (kind === 'big' || kind === 'parry' || stage >= 4) {
+  hit(stageIndex: number, kind: SlashKind) {
+    if (kind === 'ulti' || kind === 'parryCounter' || stageIndex >= 2) {
       this.impact(ImpactStyle.Heavy);
-    } else if (stage >= 3) {
+    } else if (kind === 'combo3' || stageIndex >= 1) {
       this.impact(ImpactStyle.Medium);
     } else {
       this.impact(ImpactStyle.Light);

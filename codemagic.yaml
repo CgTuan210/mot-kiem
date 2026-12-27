@@ -1,0 +1,78 @@
+workflows:
+  ios-unsigned-ipa:
+    name: Build iOS IPA (unsigned)
+    max_build_duration: 30
+    instance_type: mac_mini_m2
+    environment:
+      xcode: latest
+      cocoapods: default
+      node: 22
+      vars:
+        XCODE_WORKSPACE: "ios/App/App.xcworkspace"
+        XCODE_SCHEME: "App"
+    triggering:
+      events:
+        - push
+      branch_patterns:
+        - pattern: main
+          include: true
+          source: true
+    scripts:
+      - name: Install npm dependencies
+        script: |
+          set -euo pipefail
+          npm ci
+
+      - name: Run unit tests
+        script: |
+          set -euo pipefail
+          npm test
+
+      - name: Build web assets (TypeScript + Vite)
+        script: |
+          set -euo pipefail
+          npm run build
+
+      - name: Sync Capacitor iOS & install Pods
+        script: |
+          set -euo pipefail
+          npx cap sync ios
+          if [ ! -f "$CM_BUILD_DIR/$XCODE_WORKSPACE/contents.xcworkspacedata" ]; then
+            echo "ERROR: Missing $XCODE_WORKSPACE/contents.xcworkspacedata after cap sync" >&2
+            exit 1
+          fi
+
+      - name: Build unsigned iOS app
+        script: |
+          set -euo pipefail
+          mkdir -p "$CM_BUILD_DIR/build/DerivedData"
+          xcodebuild \
+            -workspace "$CM_BUILD_DIR/$XCODE_WORKSPACE" \
+            -scheme "$XCODE_SCHEME" \
+            -configuration Release \
+            -sdk iphoneos \
+            -derivedDataPath "$CM_BUILD_DIR/build/DerivedData" \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGNING_IDENTITY="" \
+            clean build
+
+      - name: Package MotKiem-unsigned.ipa
+        script: |
+          set -euo pipefail
+          APP_PATH="$CM_BUILD_DIR/build/DerivedData/Build/Products/Release-iphoneos/App.app"
+          if [ ! -d "$APP_PATH" ]; then
+            echo "ERROR: Built app not found at $APP_PATH" >&2
+            exit 1
+          fi
+          OUT_DIR="$CM_BUILD_DIR/build/ios/ipa"
+          STAGE_DIR="$CM_BUILD_DIR/build/ipa_stage"
+          rm -rf "$OUT_DIR" "$STAGE_DIR"
+          mkdir -p "$OUT_DIR" "$STAGE_DIR/Payload"
+          cp -R "$APP_PATH" "$STAGE_DIR/Payload/"
+          (cd "$STAGE_DIR" && zip -qry "$OUT_DIR/MotKiem-unsigned.ipa" Payload)
+          rm -rf "$STAGE_DIR"
+          ls -lh "$OUT_DIR/MotKiem-unsigned.ipa"
+    artifacts:
+      - build/ios/ipa/*.ipa
+      - build/DerivedData/Logs/Build/*.xcactivitylog
