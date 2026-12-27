@@ -411,6 +411,7 @@ export class VfxManager {
   }
 
   spawnGhost(src: Phaser.GameObjects.Sprite, tint = 0x5ac8be, startAlpha = 0.45, dur = 0.18) {
+    if (!src.frame) return;
     const slot = this.ghostPool[this.ghostCursor];
     this.ghostCursor = (this.ghostCursor + 1) % GHOST_POOL_SIZE;
     slot.active = true;

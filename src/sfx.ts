@@ -111,34 +111,39 @@ export class Sfx {
   private noise(dur: number, fStart: number, fEnd: number, peak: number, q = 1.2, delay = 0) {
     const d = this.getDest();
     if (!d || !this.noiseBuffer) return;
-    const { ctx, out } = d;
-    const t = ctx.currentTime + delay;
-    const src = ctx.createBufferSource();
-    src.buffer = this.noiseBuffer;
+    try {
+      const { ctx, out } = d;
+      const safeDur = Math.max(0.025, dur);
+      const t = ctx.currentTime + Math.max(0, delay);
+      const src = ctx.createBufferSource();
+      src.buffer = this.noiseBuffer;
 
-    const filter = ctx.createBiquadFilter();
-    filter.type = 'bandpass';
-    filter.Q.setValueAtTime(q, t);
-    filter.frequency.setValueAtTime(fStart, t);
-    filter.frequency.exponentialRampToValueAtTime(Math.max(60, fEnd), t + dur);
+      const filter = ctx.createBiquadFilter();
+      filter.type = 'bandpass';
+      filter.Q.setValueAtTime(q, t);
+      filter.frequency.setValueAtTime(Math.max(60, fStart), t);
+      filter.frequency.exponentialRampToValueAtTime(Math.max(60, fEnd), t + safeDur);
 
-    const g = ctx.createGain();
-    g.gain.setValueAtTime(0.001, t);
-    g.gain.linearRampToValueAtTime(peak, t + 0.01);
-    g.gain.exponentialRampToValueAtTime(0.001, t + dur);
+      const g = ctx.createGain();
+      g.gain.setValueAtTime(0.001, t);
+      g.gain.linearRampToValueAtTime(Math.max(0.002, peak), t + 0.01);
+      g.gain.exponentialRampToValueAtTime(0.001, t + safeDur);
 
-    src.connect(filter).connect(g).connect(out);
-    src.onended = () => {
-      try {
-        src.disconnect();
-        filter.disconnect();
-        g.disconnect();
-      } catch {
-        /* ignore */
-      }
-    };
-    src.start(t);
-    src.stop(t + dur + 0.02);
+      src.connect(filter).connect(g).connect(out);
+      src.onended = () => {
+        try {
+          src.disconnect();
+          filter.disconnect();
+          g.disconnect();
+        } catch {
+          /* ignore */
+        }
+      };
+      src.start(t);
+      src.stop(t + safeDur + 0.02);
+    } catch {
+      /* ignore transient iOS WebAudio interruption errors */
+    }
   }
 
   private tone(
@@ -151,29 +156,34 @@ export class Sfx {
   ) {
     const d = this.getDest();
     if (!d) return;
-    const { ctx, out } = d;
-    const t = ctx.currentTime + delay;
-    const osc = ctx.createOscillator();
-    osc.type = type;
-    osc.frequency.setValueAtTime(fStart, t);
-    osc.frequency.exponentialRampToValueAtTime(Math.max(20, fEnd), t + dur);
+    try {
+      const { ctx, out } = d;
+      const safeDur = Math.max(0.02, dur);
+      const t = ctx.currentTime + Math.max(0, delay);
+      const osc = ctx.createOscillator();
+      osc.type = type;
+      osc.frequency.setValueAtTime(Math.max(20, fStart), t);
+      osc.frequency.exponentialRampToValueAtTime(Math.max(20, fEnd), t + safeDur);
 
-    const g = ctx.createGain();
-    g.gain.setValueAtTime(0.001, t);
-    g.gain.linearRampToValueAtTime(peak, t + 0.008);
-    g.gain.exponentialRampToValueAtTime(0.001, t + dur);
+      const g = ctx.createGain();
+      g.gain.setValueAtTime(0.001, t);
+      g.gain.linearRampToValueAtTime(Math.max(0.002, peak), t + 0.008);
+      g.gain.exponentialRampToValueAtTime(0.001, t + safeDur);
 
-    osc.connect(g).connect(out);
-    osc.onended = () => {
-      try {
-        osc.disconnect();
-        g.disconnect();
-      } catch {
-        /* ignore */
-      }
-    };
-    osc.start(t);
-    osc.stop(t + dur + 0.03);
+      osc.connect(g).connect(out);
+      osc.onended = () => {
+        try {
+          osc.disconnect();
+          g.disconnect();
+        } catch {
+          /* ignore */
+        }
+      };
+      osc.start(t);
+      osc.stop(t + safeDur + 0.03);
+    } catch {
+      /* ignore transient iOS WebAudio interruption errors */
+    }
   }
 
   slash(weapon: WeaponId, kind: SlashKind) {

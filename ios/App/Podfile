@@ -22,7 +22,7 @@ end
 
 post_install do |installer|
   assertDeploymentTarget(installer)
-  # Xcode 27.2 drops iOS 14.0; Capacitor 7 podspecs still declare 14.0, so enforce 15.0
+  # Xcode 27.2 drops iOS 14.0; keep all Pods targets at >= 15.0 as a safeguard
   installer.pods_project.build_configurations.each do |config|
     if config.build_settings['IPHONEOS_DEPLOYMENT_TARGET'].to_f < 15.0
       config.build_settings['IPHONEOS_DEPLOYMENT_TARGET'] = '15.0'

@@ -47,7 +47,7 @@ import { WEAPON_LIST, WEAPONS, type WeaponId } from './weapons';
 
 // ---- Global Error Boundary (prevents black screen on runtime failures) ----
 function showFatalError(err: unknown) {
-  if (typeof document === 'undefined') return;
+  if (typeof document === 'undefined' || !document.body) return;
   let el = document.getElementById('fatal-error-overlay');
   if (!el) {
     el = document.createElement('div');
@@ -75,8 +75,16 @@ function showFatalError(err: unknown) {
 }
 
 if (typeof window !== 'undefined') {
-  window.addEventListener('error', (ev) => showFatalError(ev.error ?? ev.message));
-  window.addEventListener('unhandledrejection', (ev) => showFatalError(ev.reason));
+  window.addEventListener('error', (ev) => {
+    const raw = ev.error ?? ev.message;
+    const text = raw instanceof Error ? raw.message : String(raw ?? '');
+    if (!text || text.includes('ResizeObserver loop')) return;
+    showFatalError(raw);
+  });
+  window.addEventListener('unhandledrejection', (ev) => {
+    if (ev.reason === undefined || ev.reason === null) return;
+    showFatalError(ev.reason);
+  });
 }
 
 const FONT = 'system-ui, -apple-system, "Segoe UI", "DejaVu Sans", sans-serif';
@@ -163,6 +171,7 @@ class Fight extends Phaser.Scene {
   }[] = [];
   mapScrollX = 0;
   mapDragActive = false;
+  mapDragPointerId: number | null = null;
   mapDragStartX = 0;
   mapDragScrollStart = 0;
   mapDragMoved = false;
@@ -183,7 +192,7 @@ class Fight extends Phaser.Scene {
   pickerWeaponCards: { id: WeaponId; bg: Phaser.GameObjects.Rectangle }[] = [];
 
   // Input state & buffers
-  keys!: Record<string, Phaser.Input.Keyboard.Key>;
+  keys: Record<string, Phaser.Input.Keyboard.Key> | null = null;
   slashBufT = 0;
   jumpBufT = 0;
   blockTapT = 0;
@@ -639,6 +648,7 @@ class Fight extends Phaser.Scene {
       .setInteractive();
     dragZone.on('pointerdown', (p: Phaser.Input.Pointer) => {
       this.mapDragActive = true;
+      this.mapDragPointerId = p.id;
       this.mapDragStartX = p.x;
       this.mapDragScrollStart = this.mapScrollX;
       this.mapDragMoved = false;
@@ -1015,6 +1025,7 @@ class Fight extends Phaser.Scene {
       }
     });
 
+    this.selectedStage = Math.max(0, Math.min(STAGES.length - 1, Math.floor(this.selectedStage)));
     const selPos = MAP_NODE_POS[this.selectedStage];
     this.mapHeroSprite
       .setPosition(selPos.x, selPos.y - 16)
@@ -1024,7 +1035,7 @@ class Fight extends Phaser.Scene {
     const targetScroll = Math.max(0, Math.min(MAP_WORLD_W - W, selPos.x - W / 2));
     this.mapScrollX = targetScroll;
 
-    const st = STAGES[this.selectedStage];
+    const st = getStageConfig(this.selectedStage);
     const waveCount = st.segments.filter((s) => s.kind === 'wave').length;
     const isUnlocked = this.selectedStage <= unlocked;
     const rec = this.progress.records[this.selectedStage];
@@ -1152,6 +1163,8 @@ class Fight extends Phaser.Scene {
   private clearActiveTouches() {
     this.movePointerId = null;
     this.touchMove = 0;
+    this.mapDragActive = false;
+    this.mapDragPointerId = null;
     this.actionPointers.clear();
     for (const entry of this.touchBtnVisuals) entry.pressed = false;
   }
@@ -1188,13 +1201,15 @@ class Fight extends Phaser.Scene {
   }
 
   private buildInput() {
-    this.keys = this.input.keyboard!.addKeys(
-      'A,D,LEFT,RIGHT,W,UP,SPACE,J,Z,K,X,L,S,DOWN,SHIFT,M,R,ENTER'
-    ) as Record<string, Phaser.Input.Keyboard.Key>;
+    if (this.input.keyboard) {
+      this.keys = this.input.keyboard.addKeys(
+        'A,D,LEFT,RIGHT,W,UP,SPACE,J,Z,K,X,L,S,DOWN,SHIFT,M,R,ENTER'
+      ) as Record<string, Phaser.Input.Keyboard.Key>;
+    }
     this.input.addPointer(4);
 
     const unlock = () => this.sfx.unlock();
-    this.input.keyboard!.on('keydown', (e: KeyboardEvent) => {
+    this.input.keyboard?.on('keydown', (e: KeyboardEvent) => {
       unlock();
       if (e.code === 'KeyM') this.toggleMute();
       if (e.code === 'KeyR' && this.uiMode === 'play') this.restartCurrentStage();
@@ -1231,7 +1246,7 @@ class Fight extends Phaser.Scene {
     });
 
     this.input.on('pointermove', (p: Phaser.Input.Pointer) => {
-      if (this.uiMode === 'map' && this.mapDragActive) {
+      if (this.uiMode === 'map' && this.mapDragActive && p.id === this.mapDragPointerId) {
         const dx = p.x - this.mapDragStartX;
         if (Math.abs(dx) > 8) this.mapDragMoved = true;
         this.mapScrollX = Math.max(0, Math.min(MAP_WORLD_W - W, this.mapDragScrollStart - dx));
@@ -1254,8 +1269,9 @@ class Fight extends Phaser.Scene {
     });
 
     const release = (p: Phaser.Input.Pointer) => {
-      if (this.mapDragActive) {
+      if (this.mapDragActive && p.id === this.mapDragPointerId) {
         this.mapDragActive = false;
+        this.mapDragPointerId = null;
       }
       if (p.id === this.movePointerId) {
         this.movePointerId = null;
@@ -1391,23 +1407,30 @@ class Fight extends Phaser.Scene {
     }
 
     const move: -1 | 0 | 1 =
-      k.A.isDown || k.LEFT.isDown ? -1 : k.D.isDown || k.RIGHT.isDown ? 1 : this.touchMove;
+      k && (k.A.isDown || k.LEFT.isDown)
+        ? -1
+        : k && (k.D.isDown || k.RIGHT.isDown)
+          ? 1
+          : this.touchMove;
     this.lastMove = move;
 
-    if (just(k.SPACE) || just(k.W) || just(k.UP)) this.jumpBufT = 0.1;
-    if (just(k.J) || just(k.Z)) this.slashBufT = 0.1;
-    if (just(k.K) || just(k.X)) this.queuedDash = move || this.g.p.face;
-    if (just(k.L) || just(k.S) || just(k.DOWN) || just(k.SHIFT)) this.blockTapT = 0.12;
+    if (k) {
+      if (just(k.SPACE) || just(k.W) || just(k.UP)) this.jumpBufT = 0.1;
+      if (just(k.J) || just(k.Z)) this.slashBufT = 0.1;
+      if (just(k.K) || just(k.X)) this.queuedDash = move || this.g.p.face;
+      if (just(k.L) || just(k.S) || just(k.DOWN) || just(k.SHIFT)) this.blockTapT = 0.12;
+    }
 
     const block =
-      k.L.isDown ||
-      k.S.isDown ||
-      k.DOWN.isDown ||
-      k.SHIFT.isDown ||
+      (k ? k.L.isDown || k.S.isDown || k.DOWN.isDown || k.SHIFT.isDown : false) ||
       this.isBlockingByTouch() ||
       this.blockTapT > 0;
 
-    if ((this.g.state === 'won' || this.g.state === 'lost') && (just(k.ENTER) || just(k.SPACE) || just(k.J))) {
+    if (
+      k &&
+      (this.g.state === 'won' || this.g.state === 'lost') &&
+      (just(k.ENTER) || just(k.SPACE) || just(k.J))
+    ) {
       this.tryAdvanceEndState();
     }
 
@@ -1721,7 +1744,7 @@ class Fight extends Phaser.Scene {
   update(_: number, ms: number) {
     if (this.crashed) return;
     try {
-      const rawDt = Math.min(ms / 1000, 1 / 30);
+      const rawDt = Number.isFinite(ms) ? Math.max(0, Math.min(ms / 1000, 1 / 30)) : 1 / 60;
       this.animTime += rawDt;
 
       // Live Animated Menu Background + Breathing Hero
@@ -1744,10 +1767,11 @@ class Fight extends Phaser.Scene {
         const pose = Math.floor(this.animTime * 2.8) % 2 === 0 ? 'idle0' : 'idle1';
         const frame = `p_${this.selectedSkin}_${this.selectedWeapon}_${pose}`;
         if (this.mapHeroSprite.frame.name !== frame) this.mapHeroSprite.setFrame(frame);
-        const selPos = MAP_NODE_POS[this.selectedStage];
+        const safeStageIdx = Math.max(0, Math.min(MAP_NODE_POS.length - 1, Math.floor(this.selectedStage)));
+        const selPos = MAP_NODE_POS[safeStageIdx];
         this.mapHeroSprite.setPosition(selPos.x, selPos.y - 16 + Math.sin(this.animTime * 4) * 2);
         const pulse = 1 + 0.08 * Math.sin(this.animTime * 6);
-        this.mapNodes[this.selectedStage]?.ring.setScale(pulse);
+        this.mapNodes[safeStageIdx]?.ring.setScale(pulse);
         return;
       }
 
@@ -1835,7 +1859,7 @@ class Fight extends Phaser.Scene {
 
   private syncSprites(dt: number) {
     const { p, b, stageIndex } = this.g;
-    const st = STAGES[stageIndex];
+    const st = getStageConfig(stageIndex);
     const skin = SKINS[this.g.skinId];
 
     // Savepoint shrine sprite + dynamic floor lighting
@@ -1957,7 +1981,7 @@ class Fight extends Phaser.Scene {
 
   private drawTelegraphsAndAuras() {
     const { p, b, stageIndex } = this.g;
-    const st = STAGES[stageIndex];
+    const st = getStageConfig(stageIndex);
     const skin = SKINS[this.g.skinId];
     const tg = this.teleGfx;
     const ag = this.auraGfx;
@@ -2199,7 +2223,7 @@ class Fight extends Phaser.Scene {
 
   private drawHud() {
     const { p, b, stageIndex } = this.g;
-    const st = STAGES[stageIndex];
+    const st = getStageConfig(stageIndex);
     const skin = SKINS[this.g.skinId];
     const weapon = WEAPONS[this.g.weaponId];
     const waveCount = st.segments.filter((s) => s.kind === 'wave').length;

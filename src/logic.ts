@@ -261,11 +261,36 @@ function loadSegment(g: Game, segIdx: number, isRespawn = false) {
 
 export function newGame(opts: NewGameOptions = {}) {
   const cp = opts.checkpoint ?? null;
-  const weaponId: WeaponId = opts.weapon ?? cp?.weaponId ?? 'sword';
-  const skinId: SkinId = opts.skin ?? cp?.skinId ?? 'knight';
-  const stageIndex = Math.max(0, Math.min(STAGES.length - 1, opts.stageIndex ?? cp?.stageIndex ?? 0));
-  const segmentIndex = opts.segmentIndex ?? cp?.segmentIndex ?? 0;
+  const rawWeapon = opts.weapon ?? cp?.weaponId ?? 'sword';
+  const rawSkin = opts.skin ?? cp?.skinId ?? 'knight';
+  const weaponId: WeaponId = Object.prototype.hasOwnProperty.call(WEAPONS, rawWeapon)
+    ? rawWeapon
+    : 'sword';
+  const skinId: SkinId = Object.prototype.hasOwnProperty.call(SKINS, rawSkin)
+    ? rawSkin
+    : 'knight';
+  const rawStage = opts.stageIndex ?? cp?.stageIndex ?? 0;
+  const stageIndex = Number.isFinite(rawStage)
+    ? Math.max(0, Math.min(STAGES.length - 1, Math.floor(rawStage)))
+    : 0;
+  const rawSeg = opts.segmentIndex ?? cp?.segmentIndex ?? 0;
+  const segmentIndex = Number.isFinite(rawSeg) ? Math.floor(rawSeg) : 0;
+  const startX =
+    cp && Number.isFinite(cp.x) ? Math.max(26, Math.min(W - 26, cp.x)) : 110;
   const rng = opts.rng ?? Math.random;
+
+  const safeCp: SavedCheckpoint | null = cp
+    ? {
+        stageIndex,
+        segmentIndex: Math.max(
+          0,
+          Math.min(getStageConfig(stageIndex).segments.length - 1, segmentIndex)
+        ),
+        x: startX,
+        weaponId,
+        skinId,
+      }
+    : null;
 
   const g = {
     rng,
@@ -288,14 +313,14 @@ export function newGame(opts: NewGameOptions = {}) {
     nextProjId: 1,
     nextEnemyId: 1,
     savepoint: null as SavepointState | null,
-    checkpoint: cp ? ({ ...cp } as SavedCheckpoint) : (null as SavedCheckpoint | null),
-    p: makePlayer(skinId, cp ? cp.x : 110),
+    checkpoint: safeCp,
+    p: makePlayer(skinId, startX),
     b: makeBoss(stageIndex),
     enemies: [] as Enemy[],
     projs: [] as Projectile[],
   };
 
-  loadSegment(g, segmentIndex, Boolean(cp));
+  loadSegment(g, segmentIndex, Boolean(safeCp));
   return g;
 }
 
@@ -413,14 +438,20 @@ function registerPlayerComboHit(g: Game, hits: number) {
 
 function getNearestTargetX(g: Game): number {
   if (g.bossActive) return g.b.x;
-  if (g.enemies.length === 0) return g.p.x + g.p.face * 100;
-  let best = g.enemies[0].x;
-  let bestD = Math.abs(best - g.p.x);
-  for (let i = 1; i < g.enemies.length; i++) {
-    const d = Math.abs(g.enemies[i].x - g.p.x);
+  const tgt = getNearestLivingEnemy(g);
+  return tgt ? tgt.x : g.p.x + g.p.face * 100;
+}
+
+function getNearestLivingEnemy(g: Game): Enemy | undefined {
+  let best: Enemy | undefined;
+  let bestD = Infinity;
+  for (let i = 0; i < g.enemies.length; i++) {
+    const e = g.enemies[i];
+    if (e.hp <= 0) continue;
+    const d = Math.abs(e.x - g.p.x);
     if (d < bestD) {
       bestD = d;
-      best = g.enemies[i].x;
+      best = e;
     }
   }
   return best;
@@ -553,6 +584,7 @@ function checkWaveOrBossClear(g: Game, ev: GameEvent[]) {
 
 export function step(g: Game, i: Input, dt: number): GameEvent[] {
   const ev: GameEvent[] = [];
+  if (!Number.isFinite(dt) || dt < 0) return ev;
   if (g.state === 'won' || g.state === 'lost') {
     g.over += dt;
     return ev;
@@ -675,7 +707,7 @@ export function step(g: Game, i: Input, dt: number): GameEvent[] {
           slashKind: 'ulti',
         });
       } else if (g.enemies.length > 0) {
-        const tgt = g.enemies.find((e) => e.hp > 0);
+        const tgt = getNearestLivingEnemy(g);
         if (tgt) applyDamageToEnemy(g, tgt, 1.5, 'ulti', p.ultiDir, ev, 1);
       }
     }
@@ -908,7 +940,7 @@ export function step(g: Game, i: Input, dt: number): GameEvent[] {
               slashKind: 'ulti',
             });
           } else {
-            const tgt = g.enemies.find((e) => e.hp > 0);
+            const tgt = getNearestLivingEnemy(g);
             if (tgt) applyDamageToEnemy(g, tgt, 1.5, 'ulti', p.ultiDir, ev, 1);
           }
         }
@@ -1198,7 +1230,7 @@ export function step(g: Game, i: Input, dt: number): GameEvent[] {
   for (const pr of g.projs) {
     const prevX = pr.x;
     pr.x += pr.vx * dt;
-    if (pr.kind === 'ember') {
+    if (pr.kind === 'ember' && !pr.reflected) {
       pr.vy += 420 * dt;
       pr.y = Math.min(FLOOR, pr.y + pr.vy * dt);
     } else {

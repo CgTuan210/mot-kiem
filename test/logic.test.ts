@@ -440,4 +440,100 @@ describe('một kiếm — vũ khí, skin, quái theo đợt, savepoint & world 
       expect(minY).toBeLessThan(chargeTop);
     }
   });
+
+  it('chống crash từ dữ liệu lưu hỏng, tham số newGame sai, dt NaN/âm & phản ember bay thẳng', async () => {
+    const { loadProgress } = await import('../src/progress');
+    const prevStorage = globalThis.localStorage;
+    try {
+      const fakeStore: Record<string, string> = {
+        motkiem_progress_v4: JSON.stringify({
+          unlockedStage: 99,
+          records: {
+            0: { stars: Number.POSITIVE_INFINITY, bestTime: 'bad' },
+            1: { stars: 9, bestTime: 45.23 },
+            9: { stars: 3, bestTime: 10 },
+          },
+          checkpoint: {
+            stageIndex: 99,
+            segmentIndex: -5,
+            x: 9999,
+            weaponId: 'deleted_weapon',
+            skinId: 'deleted_skin',
+          },
+        }),
+      };
+      Object.defineProperty(globalThis, 'localStorage', {
+        configurable: true,
+        value: {
+          getItem: (k: string) => fakeStore[k] ?? null,
+          setItem: (k: string, v: string) => {
+            fakeStore[k] = v;
+          },
+          removeItem: (k: string) => {
+            delete fakeStore[k];
+          },
+        },
+      });
+      const prog = loadProgress();
+      expect(prog.unlockedStage).toBe(STAGES.length - 1);
+      expect(prog.checkpoint).toBeNull();
+      expect(prog.records[0]).toBeUndefined();
+      expect(prog.records[9]).toBeUndefined();
+      expect(prog.records[1]).toEqual({ stars: 3, bestTime: 45.2 });
+    } finally {
+      Object.defineProperty(globalThis, 'localStorage', {
+        configurable: true,
+        value: prevStorage,
+      });
+    }
+
+    // Invalid newGame inputs fallback cleanly without crashing
+    const badGame = newGame({
+      weapon: 'invalid' as never,
+      skin: 'invalid' as never,
+      stageIndex: Number.NaN,
+      checkpoint: {
+        stageIndex: 2,
+        segmentIndex: 99,
+        x: Number.POSITIVE_INFINITY,
+        weaponId: 'invalid' as never,
+        skinId: 'invalid' as never,
+      },
+    });
+    expect(badGame.weaponId).toBe('sword');
+    expect(badGame.skinId).toBe('knight');
+    expect(badGame.p.x).toBe(110);
+
+    // Negative and NaN dt are ignored safely
+    const beforeX = badGame.p.x;
+    const beforeT = badGame.time;
+    step(badGame, { ...none, move: 1 }, Number.NaN);
+    step(badGame, { ...none, move: 1 }, -0.1);
+    expect(badGame.p.x).toBe(beforeX);
+    expect(badGame.time).toBe(beforeT);
+
+    // Reflected temple ember flies horizontally (no gravity pull into floor)
+    const ge = newGame({ stageIndex: 2, segmentIndex: 2, rng: () => 0 });
+    ge.b.t = 99;
+    ge.b.x = 650;
+    ge.projs = [
+      {
+        id: 77,
+        owner: 'player',
+        kind: 'ember',
+        x: 200,
+        y: FLOOR - 28,
+        vx: 640,
+        vy: 0,
+        w: 22,
+        h: 22,
+        dmg: 2.5,
+        life: 1.6,
+        hit: false,
+        reflected: true,
+      },
+    ];
+    advanceFrames(ge, 10);
+    expect(ge.projs[0].y).toBe(FLOOR - 28);
+  });
 });

@@ -1,5 +1,6 @@
-import type { SkinId } from './skins';
-import type { WeaponId } from './weapons';
+import { SKINS, type SkinId } from './skins';
+import { STAGES } from './stages';
+import { WEAPONS, type WeaponId } from './weapons';
 
 export interface StageRecord {
   stars: number; // 1..3
@@ -21,12 +22,72 @@ export interface ProgressData {
 }
 
 const PROGRESS_KEY = 'motkiem_progress_v4';
+const MAX_STAGE_INDEX = STAGES.length - 1;
 
 const defaultProgress = (): ProgressData => ({
   unlockedStage: 0,
   records: {},
   checkpoint: null,
 });
+
+const isValidSkinId = (id: unknown): id is SkinId =>
+  typeof id === 'string' && Object.prototype.hasOwnProperty.call(SKINS, id);
+
+const isValidWeaponId = (id: unknown): id is WeaponId =>
+  typeof id === 'string' && Object.prototype.hasOwnProperty.call(WEAPONS, id);
+
+function sanitizeRecords(raw: unknown): Record<number, StageRecord> {
+  const out: Record<number, StageRecord> = {};
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return out;
+  for (const [key, val] of Object.entries(raw as Record<string, unknown>)) {
+    const idx = Number(key);
+    if (!Number.isInteger(idx) || idx < 0 || idx > MAX_STAGE_INDEX) continue;
+    if (!val || typeof val !== 'object') continue;
+    const rec = val as Partial<StageRecord>;
+    if (
+      typeof rec.stars !== 'number' ||
+      !Number.isFinite(rec.stars) ||
+      typeof rec.bestTime !== 'number' ||
+      !Number.isFinite(rec.bestTime) ||
+      rec.bestTime < 0
+    ) {
+      continue;
+    }
+    out[idx] = {
+      stars: Math.max(1, Math.min(3, Math.floor(rec.stars))),
+      bestTime: Number(rec.bestTime.toFixed(1)),
+    };
+  }
+  return out;
+}
+
+function sanitizeCheckpoint(raw: unknown): SavedCheckpoint | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const cp = raw as Partial<SavedCheckpoint>;
+  if (
+    typeof cp.stageIndex !== 'number' ||
+    !Number.isFinite(cp.stageIndex) ||
+    typeof cp.segmentIndex !== 'number' ||
+    !Number.isFinite(cp.segmentIndex) ||
+    typeof cp.x !== 'number' ||
+    !Number.isFinite(cp.x) ||
+    !isValidWeaponId(cp.weaponId) ||
+    !isValidSkinId(cp.skinId)
+  ) {
+    return null;
+  }
+  const stageIndex = Math.max(0, Math.min(MAX_STAGE_INDEX, Math.floor(cp.stageIndex)));
+  const maxSeg = STAGES[stageIndex].segments.length - 1;
+  const segmentIndex = Math.max(0, Math.min(maxSeg, Math.floor(cp.segmentIndex)));
+  const x = Math.max(26, Math.min(774, cp.x));
+  return {
+    stageIndex,
+    segmentIndex,
+    x,
+    weaponId: cp.weaponId,
+    skinId: cp.skinId,
+  };
+}
 
 function getStorage(): Storage | null {
   try {
@@ -52,16 +113,13 @@ export function loadProgress(): ProgressData {
     const parsed = JSON.parse(raw) as Partial<ProgressData>;
     return {
       unlockedStage:
-        typeof parsed.unlockedStage === 'number' && parsed.unlockedStage >= 0
-          ? Math.min(5, Math.floor(parsed.unlockedStage))
+        typeof parsed.unlockedStage === 'number' &&
+        Number.isFinite(parsed.unlockedStage) &&
+        parsed.unlockedStage >= 0
+          ? Math.min(MAX_STAGE_INDEX, Math.floor(parsed.unlockedStage))
           : 0,
-      records: parsed.records && typeof parsed.records === 'object' ? parsed.records : {},
-      checkpoint:
-        parsed.checkpoint &&
-        typeof parsed.checkpoint.stageIndex === 'number' &&
-        typeof parsed.checkpoint.segmentIndex === 'number'
-          ? parsed.checkpoint
-          : null,
+      records: sanitizeRecords(parsed.records),
+      checkpoint: sanitizeCheckpoint(parsed.checkpoint),
     };
   } catch {
     return defaultProgress();
@@ -83,17 +141,18 @@ export function recordStageClear(
   time: number,
   deaths: number,
   parTime: number,
-  maxStageIndex = 5
+  maxStageIndex = MAX_STAGE_INDEX
 ): ProgressData {
   const data = loadProgress();
-  const stars = computeStars(time, parTime, deaths);
+  const safeTime = Number.isFinite(time) && time >= 0 ? time : parTime;
+  const stars = computeStars(safeTime, parTime, deaths);
   const prev = data.records[stageIndex];
   if (!prev) {
-    data.records[stageIndex] = { stars, bestTime: Number(time.toFixed(1)) };
+    data.records[stageIndex] = { stars, bestTime: Number(safeTime.toFixed(1)) };
   } else {
     data.records[stageIndex] = {
       stars: Math.max(prev.stars, stars),
-      bestTime: Number(Math.min(prev.bestTime, time).toFixed(1)),
+      bestTime: Number(Math.min(prev.bestTime, safeTime).toFixed(1)),
     };
   }
   data.unlockedStage = Math.max(data.unlockedStage, Math.min(maxStageIndex, stageIndex + 1));

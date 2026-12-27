@@ -1069,8 +1069,13 @@ export function generateAllSprites(scene: Phaser.Scene) {
 
   const atlasH = Math.max(64, cy + rowH + pad);
   const tex = scene.textures.createCanvas(ATLAS_KEY, atlasW, atlasH);
-  if (!tex) return;
+  if (!tex) {
+    throw new Error(`Không thể tạo texture atlas (${atlasW}x${atlasH})`);
+  }
   const ctx = tex.getContext();
+  if (!ctx) {
+    throw new Error(`Không thể lấy context 2D cho texture atlas (${atlasW}x${atlasH})`);
+  }
   ctx.imageSmoothingEnabled = false;
   const img = ctx.createImageData(atlasW, atlasH);
   const buf = img.data;
