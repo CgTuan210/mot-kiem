@@ -1,6 +1,7 @@
 import { H, W } from './logic';
+import type { HudSettings } from './types';
 
-export type ActionBtnId = 'slash' | 'block' | 'dash' | 'jump';
+export type ActionBtnId = 'slash' | 'block' | 'dash' | 'jump' | 'skill1' | 'skill2' | 'ulti';
 
 export interface TouchRect {
   x: number; // left edge
@@ -18,6 +19,12 @@ export interface TouchButtonDef extends TouchRect {
   cy: number;
   r: number;
 }
+
+export const DEFAULT_HUD_SETTINGS: HudSettings = {
+  btnScale: 1.0,
+  btnAlpha: 0.72,
+  lowFx: false,
+};
 
 const makeCircleBtn = (
   id: ActionBtnId,
@@ -42,22 +49,26 @@ const makeCircleBtn = (
 });
 
 // Single source of truth for iOS/Android landscape touch layout.
-export const DPAD_LEFT: TouchRect = { x: 34, y: H - 116, w: 96, h: 70 };
-export const DPAD_RIGHT: TouchRect = { x: 141, y: H - 116, w: 96, h: 70 };
+// Every control sits strictly below FLOOR + shake*zoom (y >= 280) and inside 24px safe-area.
+export const DPAD_LEFT: TouchRect = { x: 30, y: H - 110, w: 92, h: 66 };
+export const DPAD_RIGHT: TouchRect = { x: 132, y: H - 110, w: 92, h: 66 };
 export const DPAD_MID_X = (DPAD_LEFT.x + DPAD_LEFT.w + DPAD_RIGHT.x) / 2;
 export const DPAD_ZONE: TouchRect = {
   x: 0,
-  y: H - 150,
-  w: 250,
-  h: 150,
+  y: H - 148,
+  w: 244,
+  h: 148,
 };
 
-// Extra room around the larger primary button keeps taps on its visible rim unambiguous.
+// Non-overlapping ergonomic right-hand cluster: core 4 + Skill 1 / Skill 2 / Ulti.
 export const ACTION_BUTTONS: Record<ActionBtnId, TouchButtonDef> = {
-  slash: makeCircleBtn('slash', 'CHÉM', 0x6e2436, 0xff8c79, W - 76, H - 64, 38),
-  block: makeCircleBtn('block', 'CHẶN', 0x184b4d, 0x7ef2db, W - 167, H - 59, 33),
-  jump: makeCircleBtn('jump', 'NHẢY', 0x203b61, 0x9edaff, W - 68, H - 146, 28),
-  dash: makeCircleBtn('dash', 'LƯỚT', 0x403065, 0xd0bfff, W - 150, H - 143, 28),
+  slash: makeCircleBtn('slash', 'CHÉM', 0x6e2436, 0xff8c79, W - 76, H - 64, 36),
+  block: makeCircleBtn('block', 'CHẶN', 0x184b4d, 0x7ef2db, W - 166, H - 58, 30),
+  jump: makeCircleBtn('jump', 'NHẢY', 0x203b61, 0x9edaff, W - 64, H - 144, 24),
+  dash: makeCircleBtn('dash', 'LƯỚT', 0x403065, 0xd0bfff, W - 144, H - 138, 24),
+  skill1: makeCircleBtn('skill1', 'KỸ 1', 0x1b3a4b, 0x66d9e8, W - 234, H - 62, 22),
+  skill2: makeCircleBtn('skill2', 'KỸ 2', 0x3b2c4a, 0xe599f7, W - 216, H - 126, 22),
+  ulti: makeCircleBtn('ulti', 'TUYỆT', 0x5c3b16, 0xffd43b, W - 288, H - 94, 23),
 };
 
 export const ACTION_BUTTON_LIST: TouchButtonDef[] = [
@@ -65,6 +76,9 @@ export const ACTION_BUTTON_LIST: TouchButtonDef[] = [
   ACTION_BUTTONS.block,
   ACTION_BUTTONS.dash,
   ACTION_BUTTONS.jump,
+  ACTION_BUTTONS.skill1,
+  ACTION_BUTTONS.skill2,
+  ACTION_BUTTONS.ulti,
 ];
 
 export function pointInRect(x: number, y: number, r: TouchRect): boolean {

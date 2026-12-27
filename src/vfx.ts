@@ -1,10 +1,11 @@
 import Phaser from 'phaser';
 import { MAX_COMBAT_ZOOM, MAX_VERTICAL_SHAKE, type frameCombat } from './combat-camera';
-import { FLOOR, H, W, type SlashKind } from './logic';
+import { FLOOR, H, W } from './logic';
 import { PIXEL_EFFECTS, type PixelEffectId } from './pixel-effects';
+import { RUNES } from './forge';
 import { ATLAS_KEY } from './sprites';
-import type { BiomeId } from './stages';
-import { WEAPONS, type WeaponId } from './weapons';
+import type { BiomeId, RuneId, SlashKind, WeaponId } from './types';
+import { WEAPONS } from './weapons';
 
 interface Spark {
   x: number;
@@ -97,6 +98,9 @@ interface FloatingText {
 }
 
 const MAX_SPARKS = 100;
+const MAX_RINGS = 28;
+const MAX_BURSTS = 16;
+const MAX_CUT_LINES = 24;
 const GHOST_POOL_SIZE = 18;
 const TEXT_POOL_SIZE = 16;
 const PIXEL_EFFECT_POOL_SIZE = 12;
@@ -144,6 +148,7 @@ export class VfxManager {
   private framingX = W / 2;
   private framingZoom = 1;
   private elapsed = 0;
+  private lowFx = false;
 
   constructor(
     scene: Phaser.Scene,
@@ -267,8 +272,14 @@ export class VfxManager {
     this.portalLabel.setVisible(false);
   }
 
+  setLowFx(v: boolean) {
+    this.lowFx = v;
+    if (v) this.dynamicLights.length = 0;
+  }
+
   /** Queue an additive dynamic light pool for the current frame. */
   queueLightPool(x: number, y: number, rx: number, ry: number, color: number, alpha: number) {
+    if (this.lowFx) return;
     this.dynamicLights.push({ x, y, rx, ry, color, alpha });
   }
 
@@ -293,20 +304,69 @@ export class VfxManager {
     this.flashAlpha = Math.max(this.flashAlpha, alpha);
   }
 
-  spawnSlash(x: number, y: number, dir: number, weapon: WeaponId, kind: SlashKind) {
-    const scale = 1.24 * WEAPONS[weapon].slashScale;
+  spawnSlash(x: number, y: number, dir: number, weapon: WeaponId, kind: SlashKind, runeId?: RuneId | null) {
+    let scale = 1.24 * WEAPONS[weapon].slashScale;
     let effect: PixelEffectId = 'sword-slash';
-    if (kind === 'dashThrust') effect = 'thrust';
-    else if (kind === 'parryCounter') {
+    let angle = kind === 'air' ? 18 * dir : kind === 'air2' ? -22 * dir : kind === 'combo2' ? -12 * dir : 0;
+
+    if (kind === 'dashThrust') {
+      effect = 'thrust';
+    } else if (kind === 'airPlunge') {
+      effect = 'ground-slam';
+      scale = 0.9;
+      angle = 0;
+    } else if (kind === 'execute') {
+      effect = 'heavy-cleave';
+      scale *= 1.25;
+      angle = 0;
+    } else if (kind === 'charge') {
+      effect = weapon === 'spear' ? 'thrust' : weapon === 'dualblades' ? 'spin-slash' : 'heavy-cleave';
+      scale *= 1.15;
+      angle = 0;
+    } else if (kind === 'skill1') {
+      if (weapon === 'spear') effect = 'dagger-flurry';
+      else if (weapon === 'greatsword') effect = 'heavy-cleave';
+      else if (weapon === 'dualblades') effect = 'thrust';
+      else if (weapon === 'bloodblade') effect = 'parry';
+      else effect = 'spin-slash';
+      scale *= 1.12;
+    } else if (kind === 'skill2') {
+      if (weapon === 'greatsword') effect = 'ground-slam';
+      else if (weapon === 'spear') effect = 'spin-slash';
+      else if (weapon === 'dualblades') effect = 'dagger-flurry';
+      else if (weapon === 'bloodblade') effect = 'heavy-cleave';
+      else effect = 'double-slash';
+      scale *= 1.1;
+    } else if (kind === 'ulti') {
+      if (weapon === 'greatsword') effect = 'ground-slam';
+      else if (weapon === 'dualblades') effect = 'dagger-flurry';
+      else if (weapon === 'spear') effect = 'thrust';
+      else effect = 'spin-slash';
+      scale *= 1.3;
+    } else if (kind === 'parryCounter') {
       effect = weapon === 'greatsword' ? 'heavy-cleave' : weapon === 'dualblades' ? 'double-slash' : 'thrust';
     } else if (kind === 'combo3') {
-      effect = weapon === 'greatsword' ? 'heavy-cleave' : 'double-slash';
-    } else if (weapon === 'dualblades' && kind === 'combo2') effect = 'double-slash';
+      effect = weapon === 'greatsword' ? 'heavy-cleave' : weapon === 'spear' ? 'thrust' : 'double-slash';
+    } else if (weapon === 'dualblades' && kind === 'combo2') {
+      effect = 'double-slash';
+    } else if (weapon === 'spear') {
+      effect = 'thrust';
+    } else if (weapon === 'bloodblade' && kind === 'combo2') {
+      effect = 'double-slash';
+    }
 
-    this.spawnPixelEffect(effect, x, y, dir, scale, kind === 'air' ? 18 * dir : kind === 'combo2' ? -12 * dir : 0);
+    const tint =
+      runeId && RUNES[runeId]
+        ? RUNES[runeId].hex
+        : weapon === 'bloodblade'
+          ? 0xff8787
+          : weapon === 'spear'
+            ? 0x96f2d7
+            : undefined;
+    this.spawnPixelEffect(effect, x, y, dir, scale, angle, tint);
   }
 
-  spawnPixelEffect(id: PixelEffectId, x: number, y: number, dir = 1, scale = 1, angle = 0) {
+  spawnPixelEffect(id: PixelEffectId, x: number, y: number, dir = 1, scale = 1, angle = 0, tint?: number) {
     const effect = this.pixelEffects[this.pixelEffectCursor];
     this.pixelEffectCursor = (this.pixelEffectCursor + 1) % this.pixelEffects.length;
     const def = PIXEL_EFFECTS[id];
@@ -320,13 +380,41 @@ export class VfxManager {
       .setAngle(angle)
       .setAlpha(1)
       .setVisible(true);
+    if (tint !== undefined) effect.sprite.setTint(tint);
+    else effect.sprite.clearTint();
+  }
+
+  spawnUnblockableWarn(x: number, y: number) {
+    this.spawnRing(x, y, 52, 0xff3b3b, 4, 0.34);
+    this.spawnCutLine(x, y, Math.PI * 0.25, 38, 0xff3b3b, 0xfff5f5);
+    this.spawnCutLine(x, y, -Math.PI * 0.25, 38, 0xff3b3b, 0xfff5f5);
+  }
+
+  spawnPostureBreak(x: number, y: number) {
+    this.spawnRing(x, y, 92, 0xffd43b, 6, 0.4);
+    this.spawnStarburst(x, y, 64, 0xffd43b, 0xffffff, 8);
+    this.spawnHitSparks(x, y, 0, this.lowFx ? 10 : 22, 0xffd43b, true);
+  }
+
+  spawnPhaseBurst(x: number, y: number, color = 0xe599f7) {
+    this.spawnRing(x, y, 140, color, 6, 0.52);
+    this.spawnRing(x, y, 92, 0xffffff, 3.5, 0.36);
+    this.spawnStarburst(x, y, 76, color, 0xffffff, 10);
+    this.spawnHitSparks(x, y, 0, this.lowFx ? 12 : 26, color, true);
+  }
+
+  spawnRuneProc(x: number, y: number, runeId: RuneId) {
+    const color = RUNES[runeId]?.hex ?? 0xffe066;
+    this.spawnRing(x, y, 36, color, 3, 0.22);
+    this.spawnHitSparks(x, y, 0, this.lowFx ? 4 : 8, color, true);
   }
 
   spawnSavepointBurst(x: number, y: number) {
     this.spawnRing(x, y, 96, 0x5ef2ff, 5, 0.45);
     this.spawnRing(x, y, 64, 0xffe066, 3.5, 0.35);
     this.spawnStarburst(x, y, 48, 0xffe066, 0xffffff, 8);
-    for (let i = 0; i < 20; i++) {
+    const count = this.lowFx ? 10 : 20;
+    for (let i = 0; i < count; i++) {
       if (this.sparks.length >= MAX_SPARKS) this.sparks.shift();
       const angle = -Math.PI / 2 + (Math.random() - 0.5) * 1.4;
       const spd = 80 + Math.random() * 190;
@@ -348,7 +436,8 @@ export class VfxManager {
   }
 
   spawnHitSparks(x: number, y: number, dir: number, count: number, color: number, addGlow = true) {
-    for (let i = 0; i < count; i++) {
+    const actual = this.lowFx ? Math.max(2, Math.ceil(count * 0.5)) : count;
+    for (let i = 0; i < actual; i++) {
       if (this.sparks.length >= MAX_SPARKS) this.sparks.shift();
       const spread = (Math.random() - 0.5) * 2.1;
       const angle = (dir >= 0 ? 0 : Math.PI) + spread;
@@ -371,7 +460,8 @@ export class VfxManager {
   }
 
   spawnDust(x: number, y: number, count = 8, dir = 0) {
-    for (let i = 0; i < count; i++) {
+    const actual = this.lowFx ? Math.max(2, Math.ceil(count * 0.5)) : count;
+    for (let i = 0; i < actual; i++) {
       if (this.sparks.length >= MAX_SPARKS) this.sparks.shift();
       const vx = dir * (40 + Math.random() * 80) + (Math.random() - 0.5) * 140;
       const vy = -30 - Math.random() * 90;
@@ -393,19 +483,22 @@ export class VfxManager {
   }
 
   spawnRing(x: number, y: number, maxR: number, color: number, lineW = 4, dur = 0.28) {
+    if (this.rings.length >= MAX_RINGS) this.rings.shift();
     this.rings.push({ x, y, r: 6, maxR, life: dur, maxLife: dur, color, lineW });
   }
 
   spawnStarburst(x: number, y: number, radius: number, color: number, core = 0xffffff, rays = 8) {
+    if (this.bursts.length >= MAX_BURSTS) this.bursts.shift();
     this.bursts.push({ x, y, life: 0.28, maxLife: 0.28, radius, color, core, rays });
   }
 
   spawnCutLine(x: number, y: number, angle: number, len: number, color: number, core = 0xffffff) {
+    if (this.cutLines.length >= MAX_CUT_LINES) this.cutLines.shift();
     this.cutLines.push({ x, y, angle, len, life: 0.26, maxLife: 0.26, color, core });
   }
 
   spawnGhost(src: Phaser.GameObjects.Sprite, tint = 0x5ac8be, startAlpha = 0.45, dur = 0.18) {
-    if (!src.frame) return;
+    if (!src.frame || !src.texture) return;
     const slot = this.ghostPool[this.ghostCursor];
     this.ghostCursor = (this.ghostCursor + 1) % GHOST_POOL_SIZE;
     slot.active = true;
@@ -413,7 +506,7 @@ export class VfxManager {
     slot.maxLife = dur;
     slot.startAlpha = startAlpha;
     slot.sprite
-      .setTexture(ATLAS_KEY, src.frame.name)
+      .setTexture(src.texture.key || ATLAS_KEY, src.frame.name)
       .setPosition(src.x, src.y)
       .setOrigin(src.originX, src.originY)
       .setScale(src.scaleX, src.scaleY)

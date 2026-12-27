@@ -1,6 +1,32 @@
-import { SKINS, type SkinId } from './skins';
-import { STAGES } from './stages';
-import { WEAPONS, type WeaponId } from './weapons';
+import {
+  DEFAULT_HUD_SETTINGS,
+} from './controls';
+import {
+  MAX_WEAPON_LEVEL,
+  RUNES,
+  addMaterials,
+  canAfford,
+  deductCost,
+  emptyMaterials,
+  getStageRewardMaterials,
+  getUpgradeCost,
+  getWeaponCraftCost,
+} from './forge';
+import { MAX_SKILL_POINTS, SKILLS, canUnlockSkill } from './skills';
+import { SKINS } from './skins';
+import { STAGES, buildBossRushSegments } from './stages';
+import type {
+  BoonId,
+  GameMode,
+  HudSettings,
+  MaterialsBag,
+  RunRewards,
+  RuneId,
+  SkillId,
+  SkinId,
+  WeaponId,
+} from './types';
+import { STARTER_WEAPONS, WEAPONS } from './weapons';
 
 export interface StageRecord {
   stars: number; // 1..3
@@ -13,28 +39,114 @@ export interface SavedCheckpoint {
   x: number;
   weaponId: WeaponId;
   skinId: SkinId;
+  mode?: GameMode;
+  runBoons?: BoonId[];
+}
+
+export interface ChallengeData {
+  noHitStages: number[];
+  basicWeaponStages: number[];
+  bossesCleared: string[];
+  achievements: string[];
 }
 
 export interface ProgressData {
+  version: 5;
   unlockedStage: number; // 0..5 highest unlocked index
   records: Record<number, StageRecord>;
+  ngPlusUnlocked: boolean;
+  bossRushBest: number | null;
+  challenges: ChallengeData;
+  skillPointsEarned: number;
+  unlockedSkills: SkillId[];
+  materials: MaterialsBag;
+  unlockedWeapons: WeaponId[];
+  weaponLevels: Record<WeaponId, number>;
+  weaponMastery: Record<WeaponId, number>;
+  unlockedRunes: RuneId[];
+  equippedRunes: Record<WeaponId, RuneId | null>;
+  hudSettings: HudSettings;
+  seenTips: string[];
   checkpoint: SavedCheckpoint | null;
 }
 
-const PROGRESS_KEY = 'motkiem_progress_v4';
+const PROGRESS_KEY_V5 = 'motkiem_progress_v5';
+const PROGRESS_KEY_V4 = 'motkiem_progress_v4';
 const MAX_STAGE_INDEX = STAGES.length - 1;
 
-const defaultProgress = (): ProgressData => ({
-  unlockedStage: 0,
-  records: {},
-  checkpoint: null,
+const ALL_WEAPONS: WeaponId[] = ['sword', 'greatsword', 'dualblades', 'spear', 'bloodblade'];
+const ALL_RUNES: RuneId[] = ['fire', 'ice', 'lightning', 'blood', 'wind'];
+const ALL_BOONS: BoonId[] = [
+  'dodge_empower',
+  'finisher_wave',
+  'parry_cd',
+  'posture_splash',
+  'air_mastery',
+  'guard_thorns',
+  'execution_heal',
+  'element_amp',
+  'speed_flow',
+  'blood_pact',
+];
+
+const hasOwn = (obj: object, key: string) => Object.prototype.hasOwnProperty.call(obj, key);
+const isValidSkinId = (id: unknown): id is SkinId => typeof id === 'string' && hasOwn(SKINS, id);
+const isValidWeaponId = (id: unknown): id is WeaponId => typeof id === 'string' && hasOwn(WEAPONS, id);
+const isValidSkillId = (id: unknown): id is SkillId => typeof id === 'string' && hasOwn(SKILLS, id);
+const isValidRuneId = (id: unknown): id is RuneId => typeof id === 'string' && hasOwn(RUNES, id);
+const isValidBoonId = (id: unknown): id is BoonId =>
+  typeof id === 'string' && ALL_BOONS.indexOf(id as BoonId) !== -1;
+
+const defaultWeaponLevels = (): Record<WeaponId, number> => ({
+  sword: 0,
+  greatsword: 0,
+  dualblades: 0,
+  spear: 0,
+  bloodblade: 0,
 });
 
-const isValidSkinId = (id: unknown): id is SkinId =>
-  typeof id === 'string' && Object.prototype.hasOwnProperty.call(SKINS, id);
+const defaultWeaponMastery = (): Record<WeaponId, number> => ({
+  sword: 0,
+  greatsword: 0,
+  dualblades: 0,
+  spear: 0,
+  bloodblade: 0,
+});
 
-const isValidWeaponId = (id: unknown): id is WeaponId =>
-  typeof id === 'string' && Object.prototype.hasOwnProperty.call(WEAPONS, id);
+const defaultEquippedRunes = (): Record<WeaponId, RuneId | null> => ({
+  sword: null,
+  greatsword: null,
+  dualblades: null,
+  spear: null,
+  bloodblade: null,
+});
+
+export function defaultProgress(): ProgressData {
+  return {
+    version: 5,
+    unlockedStage: 0,
+    records: {},
+    ngPlusUnlocked: false,
+    bossRushBest: null,
+    challenges: {
+      noHitStages: [],
+      basicWeaponStages: [],
+      bossesCleared: [],
+      achievements: [],
+    },
+    skillPointsEarned: 2, // starter points so players can explore Martial Arts immediately
+    unlockedSkills: [],
+    materials: { ironShard: 4, emberCore: 1, voidEssence: 0, bloodJade: 0 },
+    unlockedWeapons: STARTER_WEAPONS.slice(),
+    weaponLevels: defaultWeaponLevels(),
+    weaponMastery: defaultWeaponMastery(),
+    unlockedRunes: [],
+    equippedRunes: defaultEquippedRunes(),
+    hudSettings: { ...DEFAULT_HUD_SETTINGS },
+    seenTips: [],
+    checkpoint: null,
+  };
+}
 
 function sanitizeRecords(raw: unknown): Record<number, StageRecord> {
   const out: Record<number, StageRecord> = {};
@@ -76,16 +188,185 @@ function sanitizeCheckpoint(raw: unknown): SavedCheckpoint | null {
   ) {
     return null;
   }
+  const mode: GameMode =
+    cp.mode === 'bossRush' || cp.mode === 'ngPlus' || cp.mode === 'training' ? cp.mode : 'story';
   const stageIndex = Math.max(0, Math.min(MAX_STAGE_INDEX, Math.floor(cp.stageIndex)));
-  const maxSeg = STAGES[stageIndex].segments.length - 1;
+  const maxSeg =
+    mode === 'bossRush'
+      ? buildBossRushSegments().length - 1
+      : STAGES[stageIndex].segments.length - 1;
   const segmentIndex = Math.max(0, Math.min(maxSeg, Math.floor(cp.segmentIndex)));
   const x = Math.max(26, Math.min(774, cp.x));
+  const runBoons = Array.isArray(cp.runBoons) ? cp.runBoons.filter(isValidBoonId) : [];
+  return { stageIndex, segmentIndex, x, weaponId: cp.weaponId, skinId: cp.skinId, mode, runBoons };
+}
+
+function sanitizeMaterials(raw: unknown): MaterialsBag {
+  const base = emptyMaterials();
+  if (!raw || typeof raw !== 'object') return base;
+  const r = raw as Record<string, unknown>;
+  for (const k of ['ironShard', 'emberCore', 'voidEssence', 'bloodJade'] as const) {
+    const v = r[k];
+    if (typeof v === 'number' && Number.isFinite(v) && v >= 0) base[k] = Math.floor(v);
+  }
+  return base;
+}
+
+function sanitizeProgressV5(raw: unknown): ProgressData {
+  const base = defaultProgress();
+  if (!raw || typeof raw !== 'object') return base;
+  const p = raw as Partial<ProgressData>;
+
+  const unlockedStage =
+    typeof p.unlockedStage === 'number' && Number.isFinite(p.unlockedStage) && p.unlockedStage >= 0
+      ? Math.min(MAX_STAGE_INDEX, Math.floor(p.unlockedStage))
+      : 0;
+  const records = sanitizeRecords(p.records);
+
+  const unlockedWeaponsSet: WeaponId[] = STARTER_WEAPONS.slice();
+  if (Array.isArray(p.unlockedWeapons)) {
+    for (const w of p.unlockedWeapons) {
+      if (isValidWeaponId(w) && unlockedWeaponsSet.indexOf(w) === -1) unlockedWeaponsSet.push(w);
+    }
+  }
+
+  const weaponLevels = defaultWeaponLevels();
+  if (p.weaponLevels && typeof p.weaponLevels === 'object') {
+    for (const w of ALL_WEAPONS) {
+      const lv = (p.weaponLevels as Record<string, unknown>)[w];
+      if (typeof lv === 'number' && Number.isFinite(lv)) {
+        weaponLevels[w] = Math.max(0, Math.min(MAX_WEAPON_LEVEL, Math.floor(lv)));
+      }
+    }
+  }
+
+  const weaponMastery = defaultWeaponMastery();
+  if (p.weaponMastery && typeof p.weaponMastery === 'object') {
+    for (const w of ALL_WEAPONS) {
+      const xp = (p.weaponMastery as Record<string, unknown>)[w];
+      if (typeof xp === 'number' && Number.isFinite(xp) && xp >= 0) weaponMastery[w] = Math.floor(xp);
+    }
+  }
+
+  const unlockedRunes: RuneId[] = [];
+  if (Array.isArray(p.unlockedRunes)) {
+    for (const r of p.unlockedRunes) {
+      if (isValidRuneId(r) && unlockedRunes.indexOf(r) === -1) unlockedRunes.push(r);
+    }
+  }
+
+  const equippedRunes = defaultEquippedRunes();
+  if (p.equippedRunes && typeof p.equippedRunes === 'object') {
+    for (const w of ALL_WEAPONS) {
+      const r = (p.equippedRunes as Record<string, unknown>)[w];
+      if (isValidRuneId(r) && unlockedRunes.indexOf(r) !== -1) equippedRunes[w] = r;
+    }
+  }
+
+  const unlockedSkills: SkillId[] = [];
+  if (Array.isArray(p.unlockedSkills)) {
+    for (const s of p.unlockedSkills) {
+      if (isValidSkillId(s) && unlockedSkills.indexOf(s) === -1) unlockedSkills.push(s);
+    }
+  }
+
+  const rawHud = p.hudSettings;
+  const hudSettings: HudSettings = {
+    btnScale:
+      rawHud && typeof rawHud.btnScale === 'number' && Number.isFinite(rawHud.btnScale)
+        ? Math.max(0.8, Math.min(1.2, rawHud.btnScale))
+        : DEFAULT_HUD_SETTINGS.btnScale,
+    btnAlpha:
+      rawHud && typeof rawHud.btnAlpha === 'number' && Number.isFinite(rawHud.btnAlpha)
+        ? Math.max(0.4, Math.min(1.0, rawHud.btnAlpha))
+        : DEFAULT_HUD_SETTINGS.btnAlpha,
+    lowFx: Boolean(rawHud && rawHud.lowFx),
+  };
+
+  const rawCh = p.challenges;
+  const challenges: ChallengeData = {
+    noHitStages:
+      rawCh && Array.isArray(rawCh.noHitStages)
+        ? rawCh.noHitStages.filter((n): n is number => Number.isInteger(n) && n >= 0 && n <= MAX_STAGE_INDEX)
+        : [],
+    basicWeaponStages:
+      rawCh && Array.isArray(rawCh.basicWeaponStages)
+        ? rawCh.basicWeaponStages.filter((n): n is number => Number.isInteger(n) && n >= 0 && n <= MAX_STAGE_INDEX)
+        : [],
+    bossesCleared:
+      rawCh && Array.isArray(rawCh.bossesCleared)
+        ? rawCh.bossesCleared.filter((s): s is string => typeof s === 'string')
+        : [],
+    achievements:
+      rawCh && Array.isArray(rawCh.achievements)
+        ? rawCh.achievements.filter((s): s is string => typeof s === 'string')
+        : [],
+  };
+
   return {
-    stageIndex,
-    segmentIndex,
-    x,
-    weaponId: cp.weaponId,
-    skinId: cp.skinId,
+    version: 5,
+    unlockedStage,
+    records,
+    ngPlusUnlocked: Boolean(p.ngPlusUnlocked || records[MAX_STAGE_INDEX]),
+    bossRushBest:
+      typeof p.bossRushBest === 'number' && Number.isFinite(p.bossRushBest) && p.bossRushBest >= 0
+        ? Number(p.bossRushBest.toFixed(1))
+        : null,
+    challenges,
+    skillPointsEarned:
+      typeof p.skillPointsEarned === 'number' && Number.isFinite(p.skillPointsEarned) && p.skillPointsEarned >= 0
+        ? Math.min(MAX_SKILL_POINTS, Math.floor(p.skillPointsEarned))
+        : base.skillPointsEarned,
+    unlockedSkills,
+    materials: p.materials ? sanitizeMaterials(p.materials) : base.materials,
+    unlockedWeapons: unlockedWeaponsSet,
+    weaponLevels,
+    weaponMastery,
+    unlockedRunes,
+    equippedRunes,
+    hudSettings,
+    seenTips: Array.isArray(p.seenTips) ? p.seenTips.filter((t): t is string => typeof t === 'string') : [],
+    checkpoint: sanitizeCheckpoint(p.checkpoint),
+  };
+}
+
+/** Migrate v4 save schema seamlessly without losing unlocked stages, records, or checkpoint. */
+export function migrateV4ToV5(v4Raw: unknown): ProgressData {
+  const base = defaultProgress();
+  if (!v4Raw || typeof v4Raw !== 'object') return base;
+  const old = v4Raw as Record<string, unknown>;
+  const unlockedStage =
+    typeof old.unlockedStage === 'number' && Number.isFinite(old.unlockedStage) && old.unlockedStage >= 0
+      ? Math.min(MAX_STAGE_INDEX, Math.floor(old.unlockedStage))
+      : 0;
+  const records = sanitizeRecords(old.records);
+  const clearedCount = Object.keys(records).length;
+  const starsTotal = Object.values(records).reduce((s, r) => s + r.stars, 0);
+  const migratedPoints = Math.min(MAX_SKILL_POINTS, 2 + clearedCount + Math.floor(starsTotal / 6));
+  const bossesCleared: string[] = [];
+  for (const key of Object.keys(records)) {
+    const idx = Number(key);
+    if (STAGES[idx]) bossesCleared.push(STAGES[idx].bossId);
+  }
+  return {
+    ...base,
+    unlockedStage,
+    records,
+    ngPlusUnlocked: Boolean(records[MAX_STAGE_INDEX]),
+    challenges: {
+      noHitStages: [],
+      basicWeaponStages: [],
+      bossesCleared,
+      achievements: clearedCount >= 1 ? ['first_clear'] : [],
+    },
+    skillPointsEarned: migratedPoints,
+    materials: {
+      ironShard: 4 + clearedCount * 3,
+      emberCore: 1 + Math.floor(clearedCount * 1.2),
+      voidEssence: clearedCount >= 3 ? clearedCount - 2 : 0,
+      bloodJade: clearedCount >= 4 ? 1 : 0,
+    },
+    checkpoint: sanitizeCheckpoint(old.checkpoint),
   };
 }
 
@@ -104,23 +385,29 @@ export function computeStars(time: number, parTime: number, deaths: number): num
   return 1;
 }
 
+export function getSpentSkillPoints(unlocked: SkillId[]): number {
+  return unlocked.reduce((sum, id) => sum + (SKILLS[id]?.cost ?? 0), 0);
+}
+
+export function getAvailableSkillPoints(data: ProgressData): number {
+  return Math.max(0, data.skillPointsEarned - getSpentSkillPoints(data.unlockedSkills));
+}
+
 export function loadProgress(): ProgressData {
   const store = getStorage();
   if (!store) return defaultProgress();
   try {
-    const raw = store.getItem(PROGRESS_KEY);
-    if (!raw) return defaultProgress();
-    const parsed = JSON.parse(raw) as Partial<ProgressData>;
-    return {
-      unlockedStage:
-        typeof parsed.unlockedStage === 'number' &&
-        Number.isFinite(parsed.unlockedStage) &&
-        parsed.unlockedStage >= 0
-          ? Math.min(MAX_STAGE_INDEX, Math.floor(parsed.unlockedStage))
-          : 0,
-      records: sanitizeRecords(parsed.records),
-      checkpoint: sanitizeCheckpoint(parsed.checkpoint),
-    };
+    const rawV5 = store.getItem(PROGRESS_KEY_V5);
+    if (rawV5) {
+      return sanitizeProgressV5(JSON.parse(rawV5));
+    }
+    const rawV4 = store.getItem(PROGRESS_KEY_V4);
+    if (rawV4) {
+      const migrated = migrateV4ToV5(JSON.parse(rawV4));
+      saveProgress(migrated);
+      return migrated;
+    }
+    return defaultProgress();
   } catch {
     return defaultProgress();
   }
@@ -130,7 +417,7 @@ export function saveProgress(data: ProgressData): void {
   const store = getStorage();
   if (!store) return;
   try {
-    store.setItem(PROGRESS_KEY, JSON.stringify(data));
+    store.setItem(PROGRESS_KEY_V5, JSON.stringify(data));
   } catch {
     /* ignore quota errors */
   }
@@ -141,12 +428,19 @@ export function recordStageClear(
   time: number,
   deaths: number,
   parTime: number,
-  maxStageIndex = MAX_STAGE_INDEX
-): ProgressData {
+  maxStageIndex = MAX_STAGE_INDEX,
+  extra?: {
+    weaponId?: WeaponId;
+    noHit?: boolean;
+    ngPlus?: boolean;
+    bonusMaterials?: Partial<MaterialsBag>;
+  }
+): { data: ProgressData; rewards: RunRewards } {
   const data = loadProgress();
   const safeTime = Number.isFinite(time) && time >= 0 ? time : parTime;
   const stars = computeStars(safeTime, parTime, deaths);
   const prev = data.records[stageIndex];
+  const isFirstClear = !prev;
   if (!prev) {
     data.records[stageIndex] = { stars, bestTime: Number(safeTime.toFixed(1)) };
   } else {
@@ -156,11 +450,180 @@ export function recordStageClear(
     };
   }
   data.unlockedStage = Math.max(data.unlockedStage, Math.min(maxStageIndex, stageIndex + 1));
+  if (stageIndex >= MAX_STAGE_INDEX) data.ngPlusUnlocked = true;
+
+  const bossId = STAGES[stageIndex]?.bossId;
+  if (bossId && data.challenges.bossesCleared.indexOf(bossId) === -1) {
+    data.challenges.bossesCleared.push(bossId);
+  }
+
+  const newAchievements: string[] = [];
+  const pushAch = (id: string) => {
+    if (data.challenges.achievements.indexOf(id) === -1) {
+      data.challenges.achievements.push(id);
+      newAchievements.push(id);
+    }
+  };
+  pushAch('first_clear');
+
+  const noHit = Boolean(extra?.noHit);
+  if (noHit && data.challenges.noHitStages.indexOf(stageIndex) === -1) {
+    data.challenges.noHitStages.push(stageIndex);
+    pushAch('untouchable');
+  }
+
+  const usedWeapon = extra?.weaponId ?? 'sword';
+  const basicWeaponClear =
+    usedWeapon === 'sword' && (data.weaponLevels.sword ?? 0) === 0;
+  if (basicWeaponClear && data.challenges.basicWeaponStages.indexOf(stageIndex) === -1) {
+    data.challenges.basicWeaponStages.push(stageIndex);
+    pushAch('purist_blade');
+  }
+  if (stars === 3) pushAch('speed_master');
+  if (stageIndex >= MAX_STAGE_INDEX) pushAch('dark_lord_slayer');
+  if (extra?.ngPlus && stageIndex >= MAX_STAGE_INDEX) pushAch('ng_plus_conqueror');
+
+  let gainedSp = 0;
+  if (isFirstClear && data.skillPointsEarned < MAX_SKILL_POINTS) {
+    gainedSp = Math.min(1, MAX_SKILL_POINTS - data.skillPointsEarned);
+    data.skillPointsEarned += gainedSp;
+  }
+
+  const baseMat = getStageRewardMaterials(stageIndex, isFirstClear, Boolean(extra?.ngPlus));
+  const totalMat = extra?.bonusMaterials ? addMaterials(baseMat, extra.bonusMaterials) : baseMat;
+  data.materials = addMaterials(data.materials, totalMat);
+
+  const masteryXp = isFirstClear ? 3 : 2;
+  data.weaponMastery[usedWeapon] = (data.weaponMastery[usedWeapon] ?? 0) + masteryXp;
+
   if (data.checkpoint && data.checkpoint.stageIndex === stageIndex) {
     data.checkpoint = null;
   }
   saveProgress(data);
+  return {
+    data,
+    rewards: {
+      materials: totalMat,
+      masteryXp,
+      skillPoints: gainedSp,
+      newAchievements,
+      noHit,
+      basicWeaponClear,
+    },
+  };
+}
+
+export function recordBossRushClear(time: number, weaponId: WeaponId): ProgressData {
+  const data = loadProgress();
+  const safeTime = Number.isFinite(time) && time >= 0 ? Number(time.toFixed(1)) : 999;
+  if (data.bossRushBest === null || safeTime < data.bossRushBest) {
+    data.bossRushBest = safeTime;
+  }
+  if (data.challenges.achievements.indexOf('boss_rush_clear') === -1) {
+    data.challenges.achievements.push('boss_rush_clear');
+  }
+  data.materials = addMaterials(data.materials, {
+    ironShard: 8,
+    emberCore: 4,
+    voidEssence: 3,
+    bloodJade: 2,
+  });
+  data.weaponMastery[weaponId] = (data.weaponMastery[weaponId] ?? 0) + 4;
+  if (data.skillPointsEarned < MAX_SKILL_POINTS) data.skillPointsEarned += 1;
+  saveProgress(data);
   return data;
+}
+
+export function craftWeaponAction(data: ProgressData, id: WeaponId): ProgressData | null {
+  if (data.unlockedWeapons.indexOf(id) !== -1) return null;
+  const cost = getWeaponCraftCost(id);
+  if (!cost || !canAfford(data.materials, cost)) return null;
+  const next: ProgressData = {
+    ...data,
+    materials: deductCost(data.materials, cost),
+    unlockedWeapons: data.unlockedWeapons.concat([id]),
+  };
+  saveProgress(next);
+  return next;
+}
+
+export function upgradeWeaponAction(data: ProgressData, id: WeaponId): ProgressData | null {
+  if (data.unlockedWeapons.indexOf(id) === -1) return null;
+  const curLv = data.weaponLevels[id] ?? 0;
+  const cost = getUpgradeCost(curLv);
+  if (!cost || !canAfford(data.materials, cost)) return null;
+  const next: ProgressData = {
+    ...data,
+    materials: deductCost(data.materials, cost),
+    weaponLevels: { ...data.weaponLevels, [id]: curLv + 1 },
+  };
+  saveProgress(next);
+  return next;
+}
+
+export function craftRuneAction(data: ProgressData, id: RuneId): ProgressData | null {
+  if (data.unlockedRunes.indexOf(id) !== -1) return null;
+  const cost = RUNES[id].cost;
+  if (!canAfford(data.materials, cost)) return null;
+  const next: ProgressData = {
+    ...data,
+    materials: deductCost(data.materials, cost),
+    unlockedRunes: data.unlockedRunes.concat([id]),
+  };
+  saveProgress(next);
+  return next;
+}
+
+export function equipRuneAction(data: ProgressData, weaponId: WeaponId, runeId: RuneId | null): ProgressData {
+  if (runeId !== null && data.unlockedRunes.indexOf(runeId) === -1) return data;
+  const next: ProgressData = {
+    ...data,
+    equippedRunes: { ...data.equippedRunes, [weaponId]: runeId },
+  };
+  saveProgress(next);
+  return next;
+}
+
+export function unlockSkillAction(data: ProgressData, id: SkillId): ProgressData | null {
+  if (!canUnlockSkill(id, data.unlockedSkills, getAvailableSkillPoints(data))) return null;
+  const next: ProgressData = {
+    ...data,
+    unlockedSkills: data.unlockedSkills.concat([id]),
+  };
+  saveProgress(next);
+  return next;
+}
+
+export function resetSkillsAction(data: ProgressData): ProgressData {
+  const next: ProgressData = { ...data, unlockedSkills: [] };
+  saveProgress(next);
+  return next;
+}
+
+export function updateHudSettingsAction(data: ProgressData, patch: Partial<HudSettings>): ProgressData {
+  const next: ProgressData = {
+    ...data,
+    hudSettings: {
+      btnScale:
+        patch.btnScale !== undefined
+          ? Math.max(0.8, Math.min(1.2, patch.btnScale))
+          : data.hudSettings.btnScale,
+      btnAlpha:
+        patch.btnAlpha !== undefined
+          ? Math.max(0.4, Math.min(1.0, patch.btnAlpha))
+          : data.hudSettings.btnAlpha,
+      lowFx: patch.lowFx !== undefined ? patch.lowFx : data.hudSettings.lowFx,
+    },
+  };
+  saveProgress(next);
+  return next;
+}
+
+export function markTipSeenAction(data: ProgressData, tipId: string): ProgressData {
+  if (data.seenTips.indexOf(tipId) !== -1) return data;
+  const next: ProgressData = { ...data, seenTips: data.seenTips.concat([tipId]) };
+  saveProgress(next);
+  return next;
 }
 
 export function saveCheckpointData(cp: SavedCheckpoint): void {
@@ -174,3 +637,6 @@ export function clearCheckpointData(): void {
   data.checkpoint = null;
   saveProgress(data);
 }
+
+export const ALL_RUNE_IDS = ALL_RUNES;
+export { ALL_WEAPONS };

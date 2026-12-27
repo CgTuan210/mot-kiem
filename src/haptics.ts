@@ -1,7 +1,7 @@
 import { Capacitor } from '@capacitor/core';
 import { Haptics, ImpactStyle, NotificationType } from '@capacitor/haptics';
 import { StatusBar } from '@capacitor/status-bar';
-import type { SlashKind } from './logic';
+import type { SlashKind } from './types';
 
 const isNative = () => {
   try {
@@ -35,9 +35,15 @@ export class HapticFeedback {
   }
 
   hit(stageIndex: number, kind: SlashKind) {
-    if (kind === 'ulti' || kind === 'parryCounter' || stageIndex >= 2) {
+    if (
+      kind === 'ulti' ||
+      kind === 'execute' ||
+      kind === 'parryCounter' ||
+      kind === 'charge' ||
+      stageIndex >= 2
+    ) {
       this.impact(ImpactStyle.Heavy);
-    } else if (kind === 'combo3' || stageIndex >= 1) {
+    } else if (kind === 'combo3' || kind === 'skill1' || kind === 'skill2' || stageIndex >= 1) {
       this.impact(ImpactStyle.Medium);
     } else {
       this.impact(ImpactStyle.Light);
@@ -51,6 +57,24 @@ export class HapticFeedback {
   perfectBlock() {
     this.impact(ImpactStyle.Heavy);
     this.notify(NotificationType.Success);
+  }
+
+  postureBreak() {
+    this.impact(ImpactStyle.Heavy);
+    this.notify(NotificationType.Success);
+  }
+
+  execute() {
+    this.impact(ImpactStyle.Heavy);
+    this.notify(NotificationType.Success);
+  }
+
+  unblockableWarn() {
+    this.notify(NotificationType.Warning);
+  }
+
+  chargeReady() {
+    this.impact(ImpactStyle.Light);
   }
 
   hurt() {

@@ -1,5 +1,4 @@
-import type { SlashKind } from './logic';
-import type { WeaponId } from './weapons';
+import type { RuneId, SlashKind, WeaponId } from './types';
 
 export class Sfx {
   private ctx: AudioContext | null = null;
@@ -345,6 +344,84 @@ export class Sfx {
   respawn() {
     [392, 523.25, 659.25].forEach((f, idx) => {
       this.tone('sine', f, f * 1.02, 0.32, 0.13, idx * 0.07);
+    });
+  }
+
+  chargeReady() {
+    this.tone('sine', 740, 1480, 0.12, 0.12);
+    this.tone('triangle', 1108, 1661, 0.14, 0.08, 0.02);
+  }
+
+  skill(weapon: WeaponId) {
+    if (weapon === 'spear') this.spearThrust();
+    else if (weapon === 'bloodblade') this.bloodSlash();
+    else if (weapon === 'greatsword') {
+      this.noise(0.24, 720, 110, 0.28, 0.7);
+      this.tone('sawtooth', 165, 48, 0.24, 0.16);
+    } else if (weapon === 'dualblades') {
+      this.noise(0.11, 3200, 950, 0.2, 2.2);
+      this.tone('triangle', 920, 440, 0.12, 0.11, 0.03);
+    } else {
+      this.noise(0.18, 2200, 380, 0.22, 1.3);
+      this.tone('triangle', 660, 1180, 0.16, 0.12);
+    }
+  }
+
+  spearThrust() {
+    this.noise(0.1, 3400, 780, 0.2, 2.4);
+    this.tone('triangle', 980, 340, 0.1, 0.12);
+  }
+
+  bloodSlash() {
+    this.noise(0.19, 1300, 180, 0.24, 0.9);
+    this.tone('sawtooth', 260, 62, 0.22, 0.18);
+    this.tone('sine', 96, 36, 0.24, 0.24);
+  }
+
+  postureBreak() {
+    this.noise(0.16, 3600, 600, 0.28, 1.6);
+    this.tone('sine', 160, 36, 0.32, 0.42);
+    this.tone('triangle', 1046, 523, 0.38, 0.2);
+    this.tone('sine', 2093, 1568, 0.32, 0.12, 0.02);
+  }
+
+  execute() {
+    this.noise(0.28, 2800, 140, 0.36, 0.9);
+    this.tone('sine', 130, 26, 0.42, 0.48);
+    this.tone('sawtooth', 440, 110, 0.26, 0.2, 0.04);
+    this.tone('triangle', 1320, 660, 0.3, 0.16, 0.08);
+  }
+
+  unblockableWarn() {
+    this.tone('sawtooth', 620, 880, 0.12, 0.14);
+    this.tone('sawtooth', 880, 520, 0.16, 0.16, 0.11);
+  }
+
+  bossPhase() {
+    this.noise(0.4, 900, 90, 0.3, 0.6);
+    this.tone('sawtooth', 120, 52, 0.55, 0.22);
+    this.tone('sine', 220, 440, 0.45, 0.18, 0.1);
+  }
+
+  markDetonate() {
+    this.noise(0.14, 3800, 800, 0.24, 2.0);
+    this.tone('triangle', 1480, 420, 0.18, 0.18);
+    this.tone('sine', 220, 58, 0.16, 0.26);
+  }
+
+  runeProc(kind: RuneId) {
+    if (kind === 'fire') this.noise(0.12, 1600, 400, 0.16, 0.8);
+    else if (kind === 'ice') this.tone('sine', 2100, 1200, 0.14, 0.12);
+    else if (kind === 'lightning') {
+      this.noise(0.08, 4200, 1400, 0.22, 2.5);
+      this.tone('square', 980, 260, 0.09, 0.1);
+    } else if (kind === 'blood') this.tone('sine', 330, 587, 0.16, 0.12);
+    else this.noise(0.1, 2800, 1100, 0.12, 2.4);
+  }
+
+  chestOpen() {
+    [523.25, 659.25, 783.99, 1046.5, 1318.5].forEach((f, idx) => {
+      this.tone('triangle', f, f * 1.01, 0.24, 0.12, idx * 0.055);
     });
   }
 }
