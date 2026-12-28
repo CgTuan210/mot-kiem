@@ -1,7 +1,7 @@
 import type { ComboRoute, ComboStep } from './combos';
 export type WeaponId = 'sword' | 'greatsword' | 'dualblades' | 'spear' | 'bloodblade';
 export type SkinId = 'knight' | 'rogue' | 'ironclad';
-export type BiomeId = 'forest' | 'temple' | 'snow' | 'citadel';
+export type BiomeId = 'forest' | 'temple' | 'snow' | 'citadel' | 'marsh' | 'forge';
 export type EnemyKind =
   | 'grunt'
   | 'archer'
@@ -81,7 +81,7 @@ export type BossTelegraph =
   | 'guard'
   | 'radial';
 
-export type GameMode = 'story' | 'bossRush' | 'ngPlus' | 'training';
+export type GameMode = 'story' | 'bossRush' | 'ngPlus' | 'training' | 'chronicle' | 'chronicleNgPlus';
 export type GameState = 'play' | 'boonPick' | 'gate' | 'stageClear' | 'respawn' | 'won' | 'lost';
 export type Phase = 'idle' | 'windup' | 'feint' | 'attack' | 'recover' | 'stagger';
 export type Attack = 'charge' | 'slam' | 'swipe';

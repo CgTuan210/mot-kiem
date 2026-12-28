@@ -1,3 +1,4 @@
+import { STORY_BEATS, storyChapter } from './story-data';
 import { BOSSES, getBossMaxHp } from './bosses';
 import type {
   ArenaTrap,
@@ -497,6 +498,41 @@ export const STAGES: StageConfig[] = [
   addedStages[2], addedStages[3], addedStages[4],
   legacyStages[4], addedStages[5], { ...legacyStages[5], name: 'Thành Hắc Ám III' },
 ].map((stage, index) => ({ ...stage, index }));
+
+const STORY_TEMPLATES = [0, 1, 2, 2, 1, 0, 3, 5, 4, 4, 5, 3, 9, 10, 11];
+
+export const STORY_STAGES: StageConfig[] = STORY_BEATS.map((beat, index) => {
+  const chapter = storyChapter(index);
+  const template = STAGES[STORY_TEMPLATES[index]];
+  const sourceWaves = template.segments.filter((s) => s.kind === 'wave');
+  const waves: SegmentConfig[] = sourceWaves.map((wave, segment) => ({
+    ...wave,
+    spawns: wave.spawns.map((spawn, slot) => ({
+      ...spawn, x: Math.max(120, Math.min(752, spawn.x + ((index * 17 + slot * 13) % 49) - 24)),
+    })),
+    traps: wave.traps?.map((entry) => ({ ...entry, x: Math.max(90, Math.min(760, entry.x + index % 3 * 13 - 13)) })),
+    hasSavepoint: segment > 0,
+    hasBoon: segment === 0,
+  }));
+  if (beat.boss) waves.push({ kind: 'boss', bossId: beat.boss, hasSavepoint: true });
+  return {
+    ...makeStage(index, beat.id, chapter.id, beat.name, chapter.name, beat.boss ?? template.bossId,
+      chapter.tint, template.parTime, template.reinforcementPool, waves),
+    bossName: beat.bossName ?? '',
+  };
+});
+
+const NAMELESS_STAGE: StageConfig = {
+  ...makeStage(0, 'chronicle-ng-plus', 'citadel', 'Vực Quên', 'New Game+', 'shadow_king', '#c6aaf1', 140, [],
+    [{ kind: 'boss', bossId: 'shadow_king', platforms: [{ x: 400, y: 184, w: 148 }] }]),
+  bossName: 'Người Không Tên',
+};
+
+export function getCampaignStage(index: number, mode?: string): StageConfig {
+  if (mode === 'chronicleNgPlus') return NAMELESS_STAGE;
+  if (mode !== 'chronicle') return getStageConfig(index);
+  return STORY_STAGES[Math.max(0, Math.min(STORY_STAGES.length - 1, Math.floor(index)))] ?? STORY_STAGES[0];
+}
 
 export const LEGACY_STAGE_IDS = ['forest-1', 'forest-2', 'temple-1', 'temple-2', 'citadel-1', 'citadel-2'] as const;
 

@@ -1,25 +1,65 @@
+import { AUDIO_CHANNELS, BLIP_VOICES, readAudioLevels, saveAudioLevels,
+  type AudioChannel, type AudioLevels, type BlipVoice } from './audio-settings';
+
+export type MusicTheme = 'menu' | 'village' | 'forest' | 'marsh' | 'temple' | 'forge' | 'citadel' | 'boss' | 'memory' | 'ending';
+type MusicVoice = { source: AudioBufferSourceNode; gain: GainNode; key: string };
+const MUSIC_ASSETS = import.meta.glob<string>('./assets/music/*.m4a', { eager: true, query: '?url', import: 'default' });
+
 import type { RuneId, SlashKind, WeaponId } from './types';
 
 export class Sfx {
   private ctx: AudioContext | null = null;
   private inputNode: AudioNode | null = null;
   private noiseBuffer: AudioBuffer | null = null;
+  private buses: Partial<Record<AudioChannel, GainNode>> = {};
+  private master: GainNode | null = null;
+  private levels = readAudioLevels();
+  private effects = 0;
+  private voice: { osc: OscillatorNode; gain: GainNode } | null = null;
+  private music: MusicVoice | null = null;
+  private fadingMusic: MusicVoice | null = null;
+  private theme?: MusicTheme;
+  private themeRate = 1;
+  private pendingMusic?: { key: string };
+  private musicLoads = new Map<MusicTheme, Promise<AudioBuffer | undefined>>();
+  private loadedMusic = new Map<MusicTheme, AudioBuffer>();
   private unlockedSilent = false;
-  private listenersBound = false;
+  private listeners: AbortController | null = null;
   private resumeAttempt: object | null = null;
+  private suspendTask?: Promise<void>;
   public muted = false;
 
   private bindUnlockListeners() {
-    if (this.listenersBound || typeof window === 'undefined') return;
-    this.listenersBound = true;
+    if (this.listeners || typeof window === 'undefined') return;
+    this.listeners = new AbortController();
+    const signal = this.listeners.signal;
     const onGesture = () => this.unlock();
-    window.addEventListener('touchend', onGesture, { capture: true, passive: true });
-    window.addEventListener('pointerdown', onGesture, { capture: true, passive: true });
-    window.addEventListener('keydown', onGesture, { capture: true, passive: true });
+    const gesture = { signal, capture: true, passive: true };
+    window.addEventListener('touchend', onGesture, gesture);
+    window.addEventListener('pointerdown', onGesture, gesture);
+    window.addEventListener('keydown', onGesture, gesture);
+    window.addEventListener('pagehide', () => void this.suspend(), { signal });
+    window.addEventListener('pageshow', () => this.restoreMusic(), { signal });
     document.addEventListener('visibilitychange', () => {
       if (document.hidden) void this.suspend();
-    });
-    window.addEventListener('pagehide', () => void this.suspend());
+      else this.restoreMusic();
+    }, { signal });
+  }
+
+  dispose() {
+    this.listeners?.abort();
+    this.listeners = null;
+    this.stopDialogue();
+    if (this.music) this.stopMusic(this.music);
+    if (this.fadingMusic) this.stopMusic(this.fadingMusic);
+    this.music = this.fadingMusic = null;
+    this.pendingMusic = undefined;
+    this.suspendTask = undefined;
+    this.musicLoads.clear();
+    const ctx = this.ctx;
+    this.ctx = null;
+    this.loadedMusic.clear();
+    if (ctx && ctx.state !== 'closed') void this.close(ctx);
   }
 
   init() {
@@ -35,9 +75,14 @@ export class Sfx {
     if (!AudioCtx) return;
     if (!this.ctx || this.ctx.state === 'closed') {
       this.inputNode = null;
+      this.master = null;
+      this.music = this.fadingMusic = null;
+      this.buses = {};
       this.noiseBuffer = null;
       this.unlockedSilent = false;
       this.resumeAttempt = null;
+      this.suspendTask = undefined;
+      this.musicLoads.clear();
       try {
         this.ctx = new AudioCtx();
         const comp = this.ctx.createDynamicsCompressor();
@@ -48,9 +93,16 @@ export class Sfx {
         comp.release.setValueAtTime(0.16, this.ctx.currentTime);
 
         const masterGain = this.ctx.createGain();
-        masterGain.gain.setValueAtTime(0.85, this.ctx.currentTime);
+        masterGain.gain.setValueAtTime(this.muted ? 0 : 0.85, this.ctx.currentTime);
+        this.master = masterGain;
         comp.connect(masterGain).connect(this.ctx.destination);
         this.inputNode = comp;
+        for (const id of AUDIO_CHANNELS) {
+          const node = this.ctx.createGain();
+          node.gain.setValueAtTime(this.levels[id], this.ctx.currentTime);
+          node.connect(comp);
+          this.buses[id] = node;
+        }
         this.createNoiseBuffer();
       } catch {
         const incomplete = this.ctx;
@@ -64,6 +116,8 @@ export class Sfx {
     if (this.ctx.state !== 'running' && !this.resumeAttempt) {
       void this.resume(this.ctx);
     }
+
+    if (this.ctx.state === 'running') void this.syncMusic();
 
     if (!this.unlockedSilent && this.ctx) {
       try {
@@ -91,6 +145,11 @@ export class Sfx {
     this.resumeAttempt = attempt;
     try {
       await ctx.resume();
+      if (document.hidden) {
+        try { await ctx.suspend(); } catch { /* already interrupted */ }
+      } else {
+        void this.syncMusic();
+      }
     } catch {
       // WebKit may reject while the device is interrupted. Retry on the next gesture.
     } finally {
@@ -106,13 +165,18 @@ export class Sfx {
     }
   }
 
-  private async suspend() {
+  private suspend() {
+    this.stopDialogue();
     const ctx = this.ctx;
     const pending = this.resumeAttempt;
     this.resumeAttempt = null;
-    if (!ctx || ctx.state === 'closed' || (!pending && ctx.state !== 'running')) return;
+    if (!ctx || ctx.state === 'closed' || this.suspendTask || (!pending && ctx.state !== 'running')) return;
     try {
-      await ctx.suspend();
+      const task = ctx.suspend().catch(() => {});
+      this.suspendTask = task;
+      void task.then(() => {
+        if (this.suspendTask === task) this.suspendTask = undefined;
+      });
     } catch {
       // The system may suspend first when moving the app to the background.
     }
@@ -120,12 +184,184 @@ export class Sfx {
 
   toggleMute(): boolean {
     this.muted = !this.muted;
+    if (this.master && this.ctx) this.master.gain.setValueAtTime(this.muted ? 0 : 0.85, this.ctx.currentTime);
+    if (this.muted) this.stopDialogue();
     return this.muted;
   }
 
-  private getDest(): { ctx: AudioContext; out: AudioNode } | null {
-    if (this.muted || !this.ctx || !this.inputNode || this.ctx.state !== 'running' || document.hidden) return null;
-    return { ctx: this.ctx, out: this.inputNode };
+  private getDest(channel: AudioChannel = 'combat'): { ctx: AudioContext; out: AudioNode } | null {
+    if (this.muted || this.levels[channel] === 0 || !this.ctx || !this.inputNode || this.ctx.state !== 'running' || document.hidden) return null;
+    return { ctx: this.ctx, out: this.buses[channel] ?? this.inputNode };
+  }
+
+  getAudioLevels(): AudioLevels {
+    return { ...this.levels };
+  }
+
+  setLevel(channel: AudioChannel, value: number) {
+    if (!Number.isFinite(value)) return;
+    this.levels[channel] = Math.max(0, Math.min(1, value));
+    const bus = this.buses[channel];
+    if (bus && this.ctx) bus.gain.setValueAtTime(this.levels[channel], this.ctx.currentTime);
+    saveAudioLevels(this.levels);
+  }
+
+  playTheme(theme: MusicTheme, rate = 1) {
+    if (theme === this.theme && rate === this.themeRate) return;
+    this.theme = theme;
+    this.themeRate = rate;
+    void this.syncMusic();
+  }
+
+  private restoreMusic() {
+    if (!this.theme || !this.music || document.hidden) return;
+    if (this.suspendTask) {
+      void this.suspendTask.then(() => this.restoreMusic());
+      return;
+    }
+    if (this.ctx && this.ctx.state !== 'closed' && this.ctx.state !== 'running' && !this.resumeAttempt) {
+      void this.resume(this.ctx);
+    }
+  }
+
+  private stopMusic(voice: MusicVoice, time?: number) {
+    try { voice.source.stop(time); } catch { /* an interrupted source may have ended already */ }
+  }
+
+  private async loadMusic(ctx: AudioContext, theme: MusicTheme) {
+    const url = MUSIC_ASSETS[`./assets/music/${theme}.m4a`];
+    if (!url) return;
+    const response = await fetch(url);
+    if (!response.ok) return;
+    const buffer = await ctx.decodeAudioData(await response.arrayBuffer());
+    if (this.ctx !== ctx) return;
+    this.loadedMusic.set(theme, buffer);
+    if (this.loadedMusic.size > 4) this.loadedMusic.delete(this.loadedMusic.keys().next().value!);
+    return buffer;
+  }
+
+  private async syncMusic() {
+    const ctx = this.ctx;
+    const out = this.buses.music;
+    const theme = this.theme;
+    const rate = this.themeRate;
+    const key = `${theme}/${rate}`;
+    if (!ctx || ctx.state !== 'running' || document.hidden || !out || !theme ||
+        this.music?.key === key || this.pendingMusic?.key === key) return;
+    const request = { key };
+    this.pendingMusic = request;
+    try {
+      let buffer = this.loadedMusic.get(theme);
+      if (!buffer) {
+        let load = this.musicLoads.get(theme);
+        if (!load) {
+          load = this.loadMusic(ctx, theme);
+          this.musicLoads.set(theme, load);
+          const remove = () => { if (this.musicLoads.get(theme) === load) this.musicLoads.delete(theme); };
+          void load.then(remove, remove);
+        }
+        buffer = await load;
+      }
+      if (!buffer || this.pendingMusic !== request || this.ctx !== ctx || ctx.state !== 'running' || document.hidden ||
+          this.theme !== theme || this.themeRate !== rate || this.music?.key === key) return;
+      const source = ctx.createBufferSource();
+      const gain = ctx.createGain();
+      const t = ctx.currentTime, end = t + 0.65;
+      source.buffer = buffer;
+      source.loop = true;
+      source.playbackRate.setValueAtTime(rate, t);
+      gain.gain.setValueAtTime(0, t);
+      gain.gain.linearRampToValueAtTime(1, end);
+      source.connect(gain).connect(out);
+      const incoming = { source, gain, key };
+      source.onended = () => {
+        source.disconnect();
+        gain.disconnect();
+        if (this.fadingMusic === incoming) this.fadingMusic = null;
+        if (this.music === incoming) this.music = null;
+      };
+      source.start(t);
+      if (this.fadingMusic) {
+        this.fadingMusic.gain.gain.cancelScheduledValues(t);
+        this.fadingMusic.gain.gain.setValueAtTime(0, t);
+        this.stopMusic(this.fadingMusic);
+      }
+      if (this.music) {
+        const old = this.music;
+        old.gain.gain.cancelScheduledValues(t);
+        old.gain.gain.setValueAtTime(old.gain.gain.value, t);
+        old.gain.gain.linearRampToValueAtTime(0, end);
+        this.stopMusic(old, end + 0.02);
+        this.fadingMusic = old;
+      }
+      this.music = incoming;
+    } catch { /* decode or device interruption: retain the current loop */ }
+    finally { if (this.pendingMusic === request) this.pendingMusic = undefined; }
+  }
+
+  dialogueBlip(id: BlipVoice) {
+    this.stopDialogue();
+    const d = this.getDest('dialogue');
+    if (!d) return;
+    const { ctx, out } = d;
+    const [pitch, wave, duration] = BLIP_VOICES[id];
+    try {
+      const osc = ctx.createOscillator(), gain = ctx.createGain();
+      const t = ctx.currentTime, base = pitch * (0.945 + Math.random() * 0.11);
+      osc.type = wave;
+      osc.frequency.setValueAtTime(base, t);
+      osc.frequency.exponentialRampToValueAtTime(base * 0.88, t + duration);
+      gain.gain.setValueAtTime(0.0001, t);
+      gain.gain.linearRampToValueAtTime(wave === 'square' || wave === 'sawtooth' ? 0.028 : 0.05, t + 0.006);
+      gain.gain.exponentialRampToValueAtTime(0.0001, t + duration);
+      osc.connect(gain).connect(out);
+      this.voice = { osc, gain };
+      osc.onended = () => {
+        osc.disconnect(); gain.disconnect();
+        if (this.voice?.osc === osc) this.voice = null;
+      };
+      osc.start(t);
+      osc.stop(t + duration);
+    } catch { /* suspended audio */ }
+  }
+
+  stopDialogue() {
+    const voice = this.voice;
+    this.voice = null;
+    if (!voice) return;
+    voice.gain.disconnect();
+    try { voice.osc.stop(); } catch { /* the voice may already have ended */ }
+  }
+
+  footstep(surface: 'earth' | 'stone' | 'wood', volume = 1) {
+    const pitch = surface === 'wood' ? 630 : surface === 'stone' ? 1470 : 420;
+    this.noise(0.085, pitch * (0.9 + Math.random() * 0.24), pitch * 0.45, 0.075 * volume, 1, 0, 'ambience');
+    if (surface === 'wood') this.tone('triangle', 126, 73, 0.08, 0.034 * volume, 0, 'ambience');
+  }
+
+  villageSound(kind: 'hammer' | 'water' | 'bird' | 'wind' | 'bell' | 'door' | 'fire', volume: number) {
+    if (volume < 0.03) return;
+    const tones = { hammer: [610, 270], bell: [590, 570], bird: [1850, 2680], door: [175, 85] } as const;
+    if (kind === 'hammer' || kind === 'bell' || kind === 'bird' || kind === 'door') {
+      const [a, b] = tones[kind];
+      this.tone('triangle', a, b, kind === 'bell' ? 0.55 : 0.15, 0.11 * volume, 0, 'ambience');
+    } else {
+      const hz = kind === 'water' ? 760 : kind === 'fire' ? 1100 : 360;
+      this.noise(kind === 'fire' ? 0.13 : 0.55, hz, hz * 0.61, 0.09 * volume, 0.7, 0, 'ambience');
+    }
+  }
+
+  dash() {
+    this.noise(0.095, 1480, 290, 0.12, 0.72);
+  }
+
+  land() {
+    this.noise(0.09, 305, 110, 0.09, 1);
+    this.tone('sine', 91, 44, 0.085, 0.07);
+  }
+
+  uiClick() {
+    this.tone('sine', 415, 305, 0.06, 0.06, 0, 'ui');
   }
 
   private createNoiseBuffer() {
@@ -137,9 +373,9 @@ export class Sfx {
     this.noiseBuffer = buf;
   }
 
-  private noise(dur: number, fStart: number, fEnd: number, peak: number, q = 1.2, delay = 0) {
-    const d = this.getDest();
-    if (!d || !this.noiseBuffer) return;
+  private noise(dur: number, fStart: number, fEnd: number, peak: number, q = 1.2, delay = 0, channel: AudioChannel = 'combat') {
+    const d = this.getDest(channel);
+    if (!d || !this.noiseBuffer || this.effects >= 24) return;
     try {
       const { ctx, out } = d;
       const safeDur = Math.max(0.025, dur);
@@ -160,6 +396,7 @@ export class Sfx {
 
       src.connect(filter).connect(g).connect(out);
       src.onended = () => {
+        this.effects = Math.max(0, this.effects - 1);
         try {
           src.disconnect();
           filter.disconnect();
@@ -169,6 +406,7 @@ export class Sfx {
         }
       };
       src.start(t);
+      this.effects++;
       src.stop(t + safeDur + 0.02);
     } catch {
       /* ignore transient iOS WebAudio interruption errors */
@@ -181,10 +419,11 @@ export class Sfx {
     fEnd: number,
     dur: number,
     peak: number,
-    delay = 0
+    delay = 0,
+    channel: AudioChannel = 'combat',
   ) {
-    const d = this.getDest();
-    if (!d) return;
+    const d = this.getDest(channel);
+    if (!d || this.effects >= 24) return;
     try {
       const { ctx, out } = d;
       const safeDur = Math.max(0.02, dur);
@@ -201,6 +440,7 @@ export class Sfx {
 
       osc.connect(g).connect(out);
       osc.onended = () => {
+        this.effects = Math.max(0, this.effects - 1);
         try {
           osc.disconnect();
           g.disconnect();
@@ -209,6 +449,7 @@ export class Sfx {
         }
       };
       osc.start(t);
+      this.effects++;
       osc.stop(t + safeDur + 0.03);
     } catch {
       /* ignore transient iOS WebAudio interruption errors */
@@ -216,14 +457,15 @@ export class Sfx {
   }
 
   slash(weapon: WeaponId, kind: SlashKind) {
+    const variation = 0.94 + Math.random() * 0.12;
     if (weapon === 'greatsword') {
-      this.noise(0.22, 920, 140, 0.24, 0.9);
+      this.noise(0.22, 920 * variation, 140, 0.24 * variation, 0.9);
       this.tone('sawtooth', 140, 42, 0.2, 0.14);
     } else if (weapon === 'dualblades') {
-      this.noise(0.075, 2900, 900, 0.16, 2.2);
+      this.noise(0.075, 2900 * variation, 900, 0.16 * variation, 2.2);
       if (kind === 'combo3') this.noise(0.075, 3200, 1100, 0.16, 2.2, 0.045);
     } else {
-      this.noise(0.13, 1700, 320, 0.18, 1.4);
+      this.noise(0.13, 1700 * variation, 320, 0.18 * variation, 1.4);
       if (kind === 'combo3') this.tone('triangle', 680, 260, 0.11, 0.08);
     }
   }

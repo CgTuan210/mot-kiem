@@ -8,10 +8,11 @@ import { computeSkillModifiers } from './skills';
 import { SKINS } from './skins';
 import {
   STAGES,
+  STORY_STAGES,
   buildBossRushSegments,
   buildTrainingSegments,
   createArenaTraps,
-  getStageConfig,
+  getCampaignStage,
   type SegmentConfig,
 } from './stages';
 import type { SavedCheckpoint } from './progress';
@@ -258,7 +259,7 @@ function makeEnemy(
 function getSegmentsForMode(mode: GameMode, stageIndex: number): SegmentConfig[] {
   if (mode === 'bossRush') return buildBossRushSegments();
   if (mode === 'training') return buildTrainingSegments();
-  return getStageConfig(stageIndex).segments;
+  return getCampaignStage(stageIndex, mode).segments;
 }
 
 function loadSegment(g: Game, segIdx: number, isRespawn = false) {
@@ -267,6 +268,9 @@ function loadSegment(g: Game, segIdx: number, isRespawn = false) {
   const seg = segs[clamped];
 
   g.segmentIndex = clamped;
+  g.debugMeleeBox = null;
+  g.debugMeleeT = 0;
+  g.executedBoss = false;
   g.projs = [];
   g.hazards = [];
   g.bossClones = [];
@@ -305,7 +309,7 @@ function loadSegment(g: Game, segIdx: number, isRespawn = false) {
 
   if (seg.kind === 'wave') {
     g.bossActive = false;
-    g.b = makeBoss(getStageConfig(g.stageIndex).bossId, g.mode === 'ngPlus');
+    g.b = makeBoss(getCampaignStage(g.stageIndex, g.mode).bossId, g.mode === 'ngPlus');
     g.waveObjective = seg.objective ?? 'eliminate';
     g.objectiveDuration = seg.objectiveDuration ?? 30;
     g.objectiveTimer = g.waveObjective === 'survive' ? g.objectiveDuration : 0;
@@ -347,7 +351,7 @@ function loadSegment(g: Game, segIdx: number, isRespawn = false) {
     g.objectiveTimer = 0;
     g.objectiveDuration = 0;
     g.reinforcementsLeft = 0;
-    g.b = makeBoss(seg.bossId, g.mode === 'ngPlus');
+    g.b = makeBoss(seg.bossId, g.mode === 'ngPlus' || g.mode === 'chronicleNgPlus');
     if (g.mode === 'bossRush' && g.pendingBoon && !isRespawn && clamped > 0) {
       g.boonChoices = rollBoonChoices(g.runBoons, g.rng, 3);
       if (g.boonChoices.length > 0) {
@@ -367,7 +371,7 @@ export function newGame(opts: NewGameOptions = {}) {
   const mode: GameMode = opts.mode ?? cp?.mode ?? 'story';
   const rawStage = opts.stageIndex ?? cp?.stageIndex ?? 0;
   const stageIndex = Number.isFinite(rawStage)
-    ? Math.max(0, Math.min(STAGES.length - 1, Math.floor(rawStage)))
+    ? Math.max(0, Math.min((mode === 'chronicle' ? STORY_STAGES : STAGES).length - 1, Math.floor(rawStage)))
     : 0;
   const rawSeg = opts.segmentIndex ?? cp?.segmentIndex ?? 0;
   const segmentIndex = Number.isFinite(rawSeg) ? Math.floor(rawSeg) : 0;
@@ -397,6 +401,7 @@ export function newGame(opts: NewGameOptions = {}) {
     stageIndex,
     segmentIndex: 0,
     bossActive: false,
+    executedBoss: false,
     state: 'play' as GameState,
     time: 0,
     stageTime: 0,
@@ -424,6 +429,9 @@ export function newGame(opts: NewGameOptions = {}) {
     lastReinforcementIdx: -1,
     trainingMode: 'idle' as TrainingDummyMode,
     trainingDamageTotal: 0,
+    captureHitboxes: false,
+    debugMeleeBox: null as Rect | null,
+    debugMeleeT: 0,
     unlockedSkills: (opts.unlockedSkills ?? []).slice() as SkillId[],
     characterLevel,
     weaponLevel,
@@ -444,7 +452,7 @@ export function newGame(opts: NewGameOptions = {}) {
     savepoint: null as SavepointState | null,
     checkpoint: safeCp,
     p: makePlayer(skinId, startX, characterLevel),
-    b: makeBoss(getStageConfig(stageIndex).bossId, mode === 'ngPlus'),
+    b: makeBoss(getCampaignStage(stageIndex, mode).bossId, mode === 'ngPlus'),
     enemies: [] as Enemy[],
     pendingSpawns: [] as PendingSpawn[],
     totems: [] as SummonTotem[],
@@ -580,6 +588,8 @@ const overlap = (a: Rect, b: Rect) =>
 
 const clampX = (x: number, pad = 26) => Math.max(pad, Math.min(W - pad, x));
 const bossEdgePad = (w: number) => Math.max(40, Math.round(w * 0.5));
+
+export const playerBodyBox = (g: Game): Rect => box(g.p.x, g.p.y, 24, 46);
 
 export const bossBodyBox = (g: Game): Rect =>
   box(
@@ -1105,7 +1115,7 @@ function applyDamageToTotem(
 }
 
 function triggerReinforcementWave(g: Game, ev: GameEvent[], consumeCounter = true) {
-  const pool = getStageConfig(g.stageIndex).reinforcementPool;
+  const pool = getCampaignStage(g.stageIndex, g.mode).reinforcementPool;
   if (!pool || pool.length === 0) return;
   let pick = Math.floor(g.rng() * pool.length);
   pick = Math.max(0, Math.min(pool.length - 1, pick));
@@ -1181,7 +1191,7 @@ function finishCurrentWave(g: Game, ev: GameEvent[]) {
       (g.optionalChallenge === 'fastClear' && g.segTimer <= 25);
     if (ok) {
       g.challengeDone = true;
-      g.chestBonusMaterials[getRegionalMaterial(getStageConfig(g.stageIndex).biome)] += 4;
+      g.chestBonusMaterials[getRegionalMaterial(getCampaignStage(g.stageIndex, g.mode).biome)] += 4;
       ev.push({ type: 'challengeComplete', x: W / 2, y: 120, label: g.optionalChallenge });
     }
   }
@@ -1214,7 +1224,7 @@ function checkWaveOrBossClear(g: Game, ev: GameEvent[]) {
         g.subwaveKills += 1;
         if (g.equippedRune === 'blood') applyCappedHeal(g, 5, ev, 'blood');
         spawnExplosiveBomb(g, e, ev);
-        const material = getRegionalMaterial(getStageConfig(g.stageIndex).biome, e.id % 3 === 0);
+        const material = getRegionalMaterial(getCampaignStage(g.stageIndex, g.mode).biome, e.id % 3 === 0);
         const quantity = e.eliteAffix ? 2 : 1;
         g.chestBonusMaterials[material] += quantity;
         ev.push({ type: 'enemyDead', x: e.x, y: e.y - e.h * 0.5, source: e.kind, affix: e.eliteAffix, material, quantity, xp: enemyKillXp(g.stageIndex, Boolean(e.eliteAffix)) });
@@ -1287,7 +1297,7 @@ function checkWaveOrBossClear(g: Game, ev: GameEvent[]) {
       stageIndex: g.stageIndex,
       bossId: g.b.id,
     });
-    if (g.stageIndex < STAGES.length - 1) {
+    if (g.mode !== 'chronicle' && g.mode !== 'chronicleNgPlus' && g.stageIndex < STAGES.length - 1) {
       g.state = 'stageClear';
       ev.push({ type: 'gateOpen', x: W - 40, y: FLOOR - 60, stageIndex: g.stageIndex });
     } else {
@@ -1336,6 +1346,7 @@ function tryExecuteTarget(g: Game, ev: GameEvent[]): boolean {
     g.b.canExecute = false;
     g.b.posture = 0;
     applyDamageToBoss(g, execDmg, 0, 'execute', p.face, ev, 2);
+    if (g.b.hp <= 0) g.executedBoss = true;
   } else if (targetEnemy) {
     targetEnemy.canExecute = false;
     targetEnemy.posture = 0;
@@ -1403,6 +1414,7 @@ export function step(g: Game, i: Input, dt: number): GameEvent[] {
   g.time += dt;
   g.stageTime += dt;
   g.segTimer += dt;
+  if (g.captureHitboxes) g.debugMeleeT = Math.max(0, g.debugMeleeT - dt);
 
   p.dashCd = Math.max(0, p.dashCd - dt);
   p.slashCd = Math.max(0, p.slashCd - dt);
@@ -1604,7 +1616,7 @@ export function step(g: Game, i: Input, dt: number): GameEvent[] {
         g.chestBonusMaterials.emberCore += 2;
         g.chestBonusMaterials.voidEssence += 1;
       } else {
-        g.chestBonusMaterials[getRegionalMaterial(getStageConfig(g.stageIndex).biome)] += 4;
+        g.chestBonusMaterials[getRegionalMaterial(getCampaignStage(g.stageIndex, g.mode).biome)] += 4;
         g.chestBonusMaterials.emberCore += 1;
       }
       ev.push({ type: 'chestOpen', x: ch.x, y: ch.y - 24, rewardType: ch.rewardType });
@@ -1621,7 +1633,7 @@ export function step(g: Game, i: Input, dt: number): GameEvent[] {
     g.projs = g.projs.filter((pr) => pr.life > 0 && pr.x > -80 && pr.x < W + 80);
 
     if (g.state === 'gate' && g.hazards.length > 0) {
-      const pBodyGate = box(p.x, p.y, 24, 46);
+      const pBodyGate = playerBodyBox(g);
       const aliveGate: HazardZone[] = [];
       for (const hz of g.hazards) {
         if (hz.kind !== 'bomb') continue;
@@ -1659,6 +1671,11 @@ export function step(g: Game, i: Input, dt: number): GameEvent[] {
       if (g.state === 'stageClear') {
         advanceStage(g);
         ev.push({ type: 'stageTransition', stageIndex: g.stageIndex, segmentIndex: g.segmentIndex });
+      } else if (g.mode === 'chronicle' && g.segmentIndex === getSegmentsForMode(g.mode, g.stageIndex).length - 1) {
+        g.state = 'won';
+        g.over = 0;
+        ev.push({ type: 'stageComplete', stageIndex: g.stageIndex });
+        ev.push({ type: 'won', stageIndex: g.stageIndex });
       } else {
         advanceSegment(g);
         ev.push({ type: 'segmentTransition', stageIndex: g.stageIndex, segmentIndex: g.segmentIndex });
@@ -1695,6 +1712,10 @@ export function step(g: Game, i: Input, dt: number): GameEvent[] {
   ): boolean => {
     const cx = centerOffset !== undefined ? p.x + centerOffset : p.x + p.face * ((range - rear) * 0.5);
     const hitRect = box(cx, p.y + 6, range + rear, height);
+    if (g.captureHitboxes) {
+      g.debugMeleeBox = hitRect;
+      g.debugMeleeT = 0.18;
+    }
     let anyHit = false;
     if (g.bossActive) {
       if (overlap(hitRect, bossBodyBox(g))) {
@@ -2287,6 +2308,7 @@ export function step(g: Game, i: Input, dt: number): GameEvent[] {
         arenaW: W,
         rng: g.rng,
         stageIndex: g.stageIndex,
+        chronicleDuel: g.mode === 'chronicle' && b.id === 'dark_lord',
         spawnProj: (pr) => spawnProj(g, pr),
         spawnHazard: (hz) => spawnHazard(g, hz),
         spawnClone: (cl) => g.bossClones.push({ ...cl, id: g.nextCloneId++ }),
@@ -2481,7 +2503,7 @@ export function step(g: Game, i: Input, dt: number): GameEvent[] {
     }
   }
 
-  const pBody = box(p.x, p.y, 24, 46);
+  const pBody = playerBodyBox(g);
   const overlapping = hazards.filter((h) => overlap(h.rect, pBody));
   const hitHazard = overlapping[0];
 
@@ -2514,7 +2536,7 @@ export function step(g: Game, i: Input, dt: number): GameEvent[] {
         ev.push({ type: 'perfect', x: p.x, y: p.y - 24, stageIndex: g.stageIndex });
       }
     } else if (!hitHazard.unblockable && p.blocking && p.parryT > 0) {
-      const stage = getStageConfig(g.stageIndex);
+      const stage = getCampaignStage(g.stageIndex, g.mode);
       p.guard = Math.min(p.maxGuard, p.guard + mods.parryGuardGain);
       p.blockCd = 0;
       p.didParry = true;

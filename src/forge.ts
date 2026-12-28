@@ -180,7 +180,9 @@ export function getWeaponCraftCost(id: WeaponId): Partial<MaterialsBag> | null {
 export function getRegionalMaterial(biome: BiomeId, alternate = false): MaterialId {
   switch (biome) {
     case 'forest': return 'ironShard';
-    case 'temple': return 'emberCore';
+    case 'temple':
+    case 'forge': return 'emberCore';
+    case 'marsh': return 'iceCrystal';
     case 'snow': return 'iceCrystal';
     case 'citadel': return alternate ? 'bloodJade' : 'voidEssence';
   }

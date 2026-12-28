@@ -114,6 +114,10 @@ const BACKDROP_MARGIN_Y = 320;
 const BACKDROP_TEXTURE = 'arena-backdrop';
 const AMBIENT_INTERVAL = 1 / 20;
 
+const AMBIENT_COLORS: Record<BiomeId, number> = {
+  forest: 0xbef574, marsh: 0xb5dcd7, temple: 0xff922b, forge: 0xe98c59, snow: 0xb5e8f4, citadel: 0xda77f2,
+};
+
 export class VfxManager {
   private backdrop: Phaser.GameObjects.Image;
   private backdropBiome: BiomeId | null = null;
@@ -848,6 +852,38 @@ export class VfxManager {
         g.lineBetween(gx, FLOOR + 1, gx + sway, FLOOR - 10);
         g.lineBetween(gx + 6, FLOOR + 1, gx + 6 + sway * 0.8, FLOOR - 6);
       }
+    } else if (biome === 'marsh') {
+      sky([0x101a24, 0x172c34, 0x27474d, 0x3a5a5d]);
+      g.fillStyle(0xd6ead9, 0.55).fillCircle(631, 77, 29);
+      for (let x = -margin; x < W + margin; x += 94) {
+        const y = 155 + Math.abs(x * 3) % 42;
+        g.fillStyle(0x172a30).fillRect(x + 24, y, 47, 62);
+        g.fillTriangle(x + 13, y + 5, x + 45, y - 27, x + 82, y + 5);
+        g.fillRect(x + 28, y + 60, 4, 22);
+        g.fillRect(x + 65, y + 60, 4, 22);
+        g.fillStyle(0xd3b47d, 0.5).fillRect(x + 52, y + 23, 8, 9);
+      }
+      g.fillStyle(0x739b99, 0.24).fillRect(-margin, FLOOR - 64, span, 58);
+      ground(0x111e24, 0x34514e);
+      for (let x = -margin; x < W + margin; x += 25) {
+        const y = FLOOR + 4 + Math.abs(x) % 43;
+        g.fillStyle(0xa0c3b2, 0.16).fillRect(x, y, 20, 2);
+      }
+    } else if (biome === 'forge') {
+      sky([0x160d14, 0x25151c, 0x3d201e, 0x632c21]);
+      for (let i = 0; i < 6; i++) {
+        const x = i * 160 - 90;
+        const y = 62 + (i * 61) % 112;
+        g.fillStyle(0x241419).fillTriangle(x, FLOOR, x + 88, y, x + 195, FLOOR);
+        g.fillStyle(0x995b3b, 0.3).fillTriangle(x + 42, FLOOR, x + 88, y + 35, x + 112, FLOOR);
+      }
+      for (const x of [141, 405, 672]) {
+        ba.fillStyle(0xff612c, 0.15).fillCircle(x, FLOOR - 19, 89);
+        g.fillStyle(0x1d1720).fillRect(x - 30, FLOOR - 32, 60, 32);
+        g.fillStyle(0xfa8240, 0.85).fillRect(x - 23, FLOOR - 14, 46, 9);
+      }
+      ground(0x1a121a, 0x472a29);
+      g.fillStyle(0xd27842, 0.5).fillRect(-margin, FLOOR + 11, span, 3);
     } else if (biome === 'temple') {
       // HD-2D Đền Lửa Cổ: ember sun, drifting volumetric fire glow, rune arches, braziers w/ floor lights
       const bands = [0x120605, 0x220a08, 0x36110c, 0x521a10, 0x6b2214];
@@ -966,6 +1002,11 @@ export class VfxManager {
         g.fillRoundedRect(cx, cy, 94 + (i % 2) * 32, 14, 7);
         g.fillRoundedRect(cx + 18, cy - 8, 52, 12, 6);
       }
+    } else if (biome === 'marsh') {
+      for (let i = 0; i < 8; i++) {
+        const x = (i * 127 + t * (12 + i % 3)) % (W + 192) - 100;
+        g.fillStyle(0xb9d4c9, 0.12).fillRect(x, FLOOR - 45 + i % 3 * 13, 123, 5);
+      }
     } else if (biome === 'temple') {
       for (const x of [190, 610]) {
         const fh = 20 + Math.sin(t * 14 + x) * 6;
@@ -996,7 +1037,7 @@ export class VfxManager {
       }
     }
 
-    const color = biome === 'forest' ? 0xbef574 : biome === 'temple' ? 0xff922b : biome === 'snow' ? 0xb5e8f4 : 0xda77f2;
+    const color = AMBIENT_COLORS[biome];
     for (const mote of this.motes) {
       g.fillStyle(color, mote.alpha).fillRect(Math.round(mote.x), Math.round(mote.y), mote.size, mote.size);
     }

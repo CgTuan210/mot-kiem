@@ -1,193 +1,315 @@
 import Phaser from 'phaser';
-import { LOBBY_SPAWN_X, LOBBY_STATIONS, lobbyDialogue, moveInLobby, nearbyLobbyStation, type LobbyStation } from '../lobby';
-import { PIXEL_EFFECTS } from '../pixel-effects';
-import { SPRITE_DENSITY } from '../pixel-buf';
 import { H, W } from '../logic';
+import { SPRITE_DENSITY } from '../pixel-buf';
+import { PIXEL_EFFECTS } from '../pixel-effects';
+import type { Sfx } from '../sfx';
 import { ATLAS_KEY, PLAYER_SCALE } from '../sprites';
+import { finishedChapters, reunionUnlocked, type StoryProgress } from '../story-progress';
+import type { SkinId, WeaponId } from '../types';
+import {
+  VILLAGE_START_X, VILLAGE_STOPS, distanceVolume, stopAvailable, stopPosition,
+  targetVillageCamera, villagePosition, villageWindowCount, type VillageStop,
+} from '../village';
 import type { GameViewport } from '../viewport';
-import type { BossId, SkinId, WeaponId } from '../types';
-
 import { GAME_FONT as FONT } from './typeface';
+
 const GROUND = 312;
+
+const SOUND_SOURCES = [
+  { kind: 'hammer', x: 173, rate: 2.8, range: 290 },
+  { kind: 'fire', x: 105, rate: 0.72, range: 155 },
+  { kind: 'water', x: 910, rate: 1.35, range: 190 },
+  { kind: 'bird', x: 1340, rate: 7.1, range: 350 },
+  { kind: 'wind', x: 793, rate: 4.4, range: 630 },
+  { kind: 'bell', x: 1230, rate: 8.2, range: 320 },
+  { kind: 'door', x: 805, rate: 10.4, range: 145 },
+] as const;
+const WINDOWS = [
+  { x: 82, y: 134, w: 25, h: 21, paintedLit: true },
+  { x: 338, y: 225, w: 24, h: 27, paintedLit: true },
+  { x: 987, y: 192, w: 27, h: 18, paintedLit: false },
+  { x: 393, y: 224, w: 23, h: 26, paintedLit: true },
+  { x: 1134, y: 220, w: 28, h: 18, paintedLit: false },
+  { x: 422, y: 224, w: 23, h: 26, paintedLit: true },
+  { x: 1266, y: 229, w: 26, h: 19, paintedLit: false },
+  { x: 464, y: 225, w: 22, h: 25, paintedLit: true },
+  { x: 1343, y: 237, w: 22, h: 16, paintedLit: false },
+  { x: 931, y: 254, w: 14, h: 16, paintedLit: false },
+  { x: 1489, y: 255, w: 17, h: 14, paintedLit: false },
+] as const;
 
 export class LobbyView {
   readonly container: Phaser.GameObjects.Container;
+  private world: Phaser.GameObjects.Container;
   private sky: Phaser.GameObjects.Rectangle;
   private ground: Phaser.GameObjects.Rectangle;
-  private courtyard: Phaser.GameObjects.Image;
-  private headerVeil: Phaser.GameObjects.Rectangle;
-  private footerVeil: Phaser.GameObjects.Rectangle;
-  private portal: Phaser.GameObjects.Image;
-  private torch: Phaser.GameObjects.Image;
-  private forgeSparks: Phaser.GameObjects.Image;
-  private smith?: Phaser.GameObjects.Image;
-  private dust: Phaser.GameObjects.Graphics;
-  private ambientFrame = -1;
-  private stationLabels: Phaser.GameObjects.Text[] = [];
+  private header: Phaser.GameObjects.Rectangle;
+  private footer: Phaser.GameObjects.Rectangle;
+  private windows: Phaser.GameObjects.Graphics;
+  private motes: Phaser.GameObjects.Graphics;
+  private flames: Phaser.GameObjects.Image[];
+  private sparks: Phaser.GameObjects.Image;
   private hero: Phaser.GameObjects.Sprite;
   private shadow: Phaser.GameObjects.Ellipse;
-  private story: Phaser.GameObjects.Text;
+  private monument: Phaser.GameObjects.Sprite;
+  private title: Phaser.GameObjects.Text;
+  private prompt: Phaser.GameObjects.Text;
   private action: Phaser.GameObjects.Text;
   private interactButton: Phaser.GameObjects.Rectangle;
-  private prompt: Phaser.GameObjects.Text;
-  private x = LOBBY_SPAWN_X;
+  private runLabel: Phaser.GameObjects.Text;
+  private actors: { stop: VillageStop; prop?: Phaser.GameObjects.Image; x: number; available: boolean }[] = [];
+  private story!: StoryProgress;
+  private active?: VillageStop;
+  private x = VILLAGE_START_X;
+  private cameraX = 0;
+  private viewportWidth = W;
+  private viewportInset = 0;
   private face: -1 | 1 = 1;
-  private pointerId: number | null = null;
+  private walkPointer: number | null = null;
   private touchDirection: -1 | 0 | 1 = 0;
-  private lastStation?: LobbyStation;
+  private running = false;
+  private ambienceTick = -1;
+  private footTime = 0;
+  private readonly soundTicks = SOUND_SOURCES.map(() => -1);
 
-  constructor(scene: Phaser.Scene, onStation: (station: LobbyStation) => void, onMenu: () => void) {
+  constructor(scene: Phaser.Scene, private audio: Sfx, onStation: (station: VillageStop) => void, onMenu: () => void) {
     this.container = scene.add.container(0, 0).setDepth(73).setVisible(false);
-    const text = (x: number, y: number, words: string, fontSize: number, color = '#f4e6cb') =>
-      scene.add.text(x, y, words, { fontFamily: FONT, fontSize: `${Math.round(fontSize * 1.34)}px`, fontStyle: 'bold', color, stroke: '#141921', strokeThickness: 2 });
-    this.sky = scene.add.rectangle(0, 0, W, GROUND, 0x222d39).setOrigin(0);
-    this.ground = scene.add.rectangle(0, GROUND, W, H - GROUND, 0x131b26).setOrigin(0);
-    this.container.add([this.sky, this.ground]);
-    this.courtyard = scene.add.image(W / 2, GROUND, 'sword-courtyard').setOrigin(0.5, 0.676);
-    this.headerVeil = scene.add.rectangle(0, 0, W, 76, 0x0b111a, 0.8).setOrigin(0);
-    this.footerVeil = scene.add.rectangle(0, 358, W, H - 358, 0x101720, 0.9).setOrigin(0);
-    const rules = scene.add.graphics()
-      .fillStyle(0xb89863).fillRect(36, 74, 728, 1)
-      .fillStyle(0x718d83, 0.8).fillRect(36, 359, 728, 1);
-    const flare = PIXEL_EFFECTS['courtyard-torch'];
-    this.torch = scene.add.image(618, GROUND - 7, 'courtyard-torch', 0)
-      .setOrigin(flare.x / flare.width, flare.y / flare.height).setScale(0.83);
-    const ember = PIXEL_EFFECTS['rune-ember'];
-    this.forgeSparks = scene.add.image(213, GROUND - 46, 'rune-ember', 0)
-      .setOrigin(ember.x / ember.width, ember.y / ember.height).setScale(0.4).setVisible(false);
-    this.dust = scene.add.graphics();
-    this.story = text(36, 52, '', 12, '#d2d9ce');
-    this.prompt = text(W / 2, 335, '', 13, '#f4e5cd')
-      .setOrigin(0.5).setWordWrapWidth(704).setAlign('center')
-      .setBackgroundColor('#111a23e8').setPadding(10, 3);
-    this.container.add([this.courtyard, this.torch, this.dust, this.headerVeil, this.footerVeil,
-      rules, text(36, 16, 'SẢNH KIẾM', 25), this.story, this.prompt]);
+    this.world = scene.add.container(0, 0);
+    this.sky = scene.add.rectangle(0, 0, W, GROUND, 0x161e2b).setOrigin(0);
+    this.ground = scene.add.rectangle(0, GROUND, W, H - GROUND, 0x131820).setOrigin(0);
+    this.container.add([this.sky, this.ground, this.world]);
+    const text = (x: number, y: number, words: string, size = 19, color = '#f5e5c6') =>
+      scene.add.text(x, y, words, { fontFamily: FONT, fontSize: `${size}px`, color, stroke: '#151820', strokeThickness: 2 });
+    this.world.add([
+      scene.add.image(0, GROUND, 'sword-courtyard').setOrigin(0, 0.668).setDisplaySize(800, 451),
+      scene.add.image(800, GROUND, 'east-village').setOrigin(0, 0.68).setDisplaySize(800, 451),
+    ]);
+    this.windows = scene.add.graphics();
+    this.motes = scene.add.graphics();
+    this.world.add([this.windows, this.motes]);
 
-    const button = (x: number, y: number, width: number, height: number, label: string, onDown: (p: Phaser.Input.Pointer) => void) => {
-      const bg = scene.add.rectangle(x, y, width, height, 0x22303c).setStrokeStyle(2, 0x698592).setInteractive({ useHandCursor: true });
-      const caption = text(x, y, label, height > 38 ? 16 : 12).setOrigin(0.5);
-      bg.on('pointerdown', (p: Phaser.Input.Pointer) => {
-        p.event.stopPropagation();
-        onDown(p);
-      });
+    const torch = PIXEL_EFFECTS['courtyard-torch'];
+    this.flames = [111, 742, 1175, 1469].map((x, i) =>
+      scene.add.image(x, GROUND - 8 - (i % 2) * 18, 'courtyard-torch', 0)
+        .setOrigin(torch.x / torch.width, torch.y / torch.height).setScale(i === 0 ? 0.7 : 0.55));
+    const ember = PIXEL_EFFECTS['rune-ember'];
+    this.sparks = scene.add.image(189, GROUND - 44, 'rune-ember', 0)
+      .setOrigin(ember.x / ember.width, ember.y / ember.height).setScale(0.44).setVisible(false);
+    this.world.add([...this.flames, this.sparks]);
+
+    for (const stop of VILLAGE_STOPS) {
+      let prop: Phaser.GameObjects.Image | undefined;
+      if (stop.art !== 'none') {
+        const frame = stop.art === 'forge' || stop.art === 'skills' || stop.art === 'codex'
+          ? `lobby_${stop.art}` : `p_${stop.art}_sword_idle0`;
+        const fixed = frame.startsWith('lobby_');
+        prop = scene.add.image(stop.x, GROUND + 2, ATLAS_KEY, frame)
+          .setOrigin(0.5, 0.94).setScale(fixed ? 0.92 / SPRITE_DENSITY : PLAYER_SCALE * 0.77);
+        this.world.add(prop);
+      }
+      this.actors.push({ stop, prop, x: stop.x, available: false });
+    }
+    this.shadow = scene.add.ellipse(this.x, GROUND + 1, 42, 8, 0x0a111c, 0.62);
+    this.hero = scene.add.sprite(this.x, GROUND, ATLAS_KEY, 'p_knight_sword_idle0').setOrigin(0.5, 0.94).setScale(PLAYER_SCALE);
+    this.monument = scene.add.sprite(1110, GROUND, ATLAS_KEY, 'p_ironclad_greatsword_idle0').setOrigin(0.5, 0.94)
+      .setScale(PLAYER_SCALE * 1.21).setTint(0x8cb0a2).setVisible(false);
+    this.world.add([this.monument, this.shadow, this.hero]);
+
+    this.header = scene.add.rectangle(0, 0, W, 65, 0x0b111a, 0.86).setOrigin(0);
+    this.footer = scene.add.rectangle(0, 360, W, H - 360, 0x101720, 0.92).setOrigin(0);
+    this.title = text(34, 39, '', 17, '#dcc8a3');
+    this.prompt = text(W / 2, 336, '', 19).setOrigin(0.5).setBackgroundColor('#111820e8').setPadding(10, 4);
+    this.container.add([this.header, this.footer, text(34, 10, 'LÀNG CHÂN NÚI', 28), this.title, this.prompt]);
+
+    const button = (x: number, y: number, width: number, height: number, label: string, action: (p: Phaser.Input.Pointer) => void) => {
+      const bg = scene.add.rectangle(x, y, width, height, 0x263540).setStrokeStyle(1.5, 0x97aaa0).setInteractive({ useHandCursor: true });
+      const caption = text(x, y, label, height > 40 ? 21 : 17).setOrigin(0.5);
+      bg.on('pointerdown', (p: Phaser.Input.Pointer) => { p.event.stopPropagation(); action(p); });
       this.container.add([bg, caption]);
       return { bg, caption };
     };
-
-    button(713, 39, 116, 36, 'MENU', onMenu);
-    for (const station of LOBBY_STATIONS) {
-      const prop = scene.add.image(station.x, GROUND + 2, ATLAS_KEY, `lobby_${station.id}`).setOrigin(0.5, 0.93).setScale(1 / SPRITE_DENSITY);
-      const label = text(station.x, 198, station.name, 14)
-        .setOrigin(0.5).setBackgroundColor('#131c25cf').setPadding(9, 2);
-      if (station.id === 'forge') this.smith = prop;
-      this.stationLabels.push(label);
-      this.container.add([prop, label]);
-    }
-    const rift = PIXEL_EFFECTS['lobby-rift'];
-    this.portal = scene.add.image(690, GROUND - 7, 'lobby-rift', 0)
-      .setOrigin(rift.x / rift.width, rift.y / rift.height).setScale(0.78).setAlpha(0.88);
-    this.container.add([this.portal, this.forgeSparks]);
-    this.shadow = scene.add.ellipse(LOBBY_SPAWN_X, GROUND + 1, 44, 8, 0x0a111c, 0.8);
-    this.hero = scene.add.sprite(LOBBY_SPAWN_X, GROUND, ATLAS_KEY, 'p_knight_sword_idle0').setOrigin(0.5, 0.94).setScale(PLAYER_SCALE);
-    this.container.add([this.shadow, this.hero]);
-
+    button(711, 34, 110, 34, 'MENU', onMenu);
     for (const dir of [-1, 1] as const) {
-      button(dir < 0 ? 78 : 174, 407, 82, 47, dir < 0 ? '◀' : '▶', (p) => {
-        if (this.pointerId !== null) return;
-        this.pointerId = p.id;
+      button(dir < 0 ? 70 : 164, 407, 82, 47, dir < 0 ? '◀' : '▶', (p) => {
+        if (this.walkPointer !== null) return;
+        this.walkPointer = p.id;
         this.touchDirection = dir;
       });
     }
-    const interact = button(666, 407, 209, 47, '', () => this.interact(onStation));
+    this.runLabel = button(263, 407, 94, 47, 'CHẠY', () => {
+      this.running = !this.running;
+      this.runLabel.setText(this.running ? 'ĐI BỘ' : 'CHẠY');
+    }).caption;
+    const interact = button(657, 407, 226, 47, '', () => this.interact(onStation));
     this.interactButton = interact.bg;
     this.action = interact.caption;
-    scene.input.on('pointerup', this.release, this);
-    scene.input.on('pointerupoutside', this.release, this);
-    scene.input.on('pointercancel', this.release, this);
+    const release = (p: Phaser.Input.Pointer) => { if (this.walkPointer === p.id) this.clearTouch(); };
+    for (const name of ['pointerup', 'pointerupoutside', 'pointercancel']) scene.input.on(name, release);
     scene.events.once(Phaser.Scenes.Events.SHUTDOWN, () => {
-      scene.input.off('pointerup', this.release, this);
-      scene.input.off('pointerupoutside', this.release, this);
-      scene.input.off('pointercancel', this.release, this);
+      for (const name of ['pointerup', 'pointerupoutside', 'pointercancel']) scene.input.off(name, release);
     });
   }
 
   resize(view: GameViewport) {
+    this.viewportWidth = view.width;
+    this.viewportInset = view.x;
     this.sky.setPosition(-view.x, -view.y).setSize(view.width, GROUND + view.y);
     this.ground.setPosition(-view.x, GROUND).setSize(view.width, view.height - view.y - GROUND);
-    this.courtyard.setX(view.width / 2 - view.x).setScale(view.width / this.courtyard.width);
-    this.headerVeil.setPosition(-view.x, -view.y).setSize(view.width, 76 + view.y);
-    this.footerVeil.setPosition(-view.x, 358).setSize(view.width, view.height - view.y - 358);
+    this.header.setPosition(-view.x, -view.y).setSize(view.width, 65 + view.y);
+    this.footer.setPosition(-view.x, 360).setSize(view.width, view.height - view.y - 360);
   }
 
-  open(fragments: number, total: number, keepPosition: boolean) {
-    if (!keepPosition) {
-      this.x = LOBBY_SPAWN_X;
-      this.face = 1;
-    }
-    this.story.setText(`Mảnh kiếm đã thu hồi ${fragments}/${total}`);
-    this.prompt.setText('');
+  open(story: StoryProgress, keepPosition: boolean) {
+    if (!keepPosition) this.x = VILLAGE_START_X;
+    this.cameraX = targetVillageCamera(this.x, this.viewportWidth, this.viewportInset);
+    this.world.setX(-this.cameraX);
+    this.active = undefined;
+    this.refresh(story);
     this.clearTouch();
     this.container.setVisible(true);
   }
 
+  refresh(story: StoryProgress) {
+    this.story = story;
+    for (const npc of this.actors) {
+      npc.available = stopAvailable(npc.stop, story);
+      if (!npc.available) npc.prop?.setVisible(false);
+    }
+    this.title.setText(reunionUnlocked(story)
+      ? 'Cả làng đã nhớ lại' : `Chương đã qua ${finishedChapters(story)}/5 · Đồng ${story.coins}`);
+    this.windows.clear();
+    const lit = villageWindowCount(story);
+    for (const [i, window] of WINDOWS.entries()) {
+      const { x, y, w, h, paintedLit } = window;
+      if (i >= lit && paintedLit) {
+        this.windows.fillStyle(0x171822, 0.79).fillRect(x - w / 2, y - h / 2, w, h);
+      } else if (i < lit && !paintedLit) {
+        this.windows.fillStyle(0xffad61, 0.16).fillRect(x - w / 2 - 3, y - h / 2 - 2, w + 6, h + 4);
+        for (let pane = x - w / 2 + 2; pane < x + w / 2 - 2; pane += 4) {
+          this.windows.fillStyle(0xf2b46f, 0.64).fillRect(pane, y - h / 2 + 2, 2, h - 4);
+        }
+      }
+    }
+    if (story.smith === 'exile') this.windows.fillStyle(0x0e121b, 0.72).fillRect(54, 233, 37, 43);
+    const stone = story.endings.includes('hidden-ironclad');
+    this.monument.setVisible(stone);
+    if (stone) {
+      this.windows.fillStyle(0x283940).fillRect(1085, GROUND - 5, 51, 8);
+      this.windows.fillStyle(0x799487, 0.7).fillRect(1091, GROUND - 9, 39, 4);
+    }
+  }
+
   clearTouch() {
-    this.pointerId = null;
+    this.walkPointer = null;
     this.touchDirection = 0;
   }
 
-  private release(pointer: Phaser.Input.Pointer) {
-    if (pointer.id === this.pointerId) this.clearTouch();
-  }
-
-  interact(callback: (station: LobbyStation) => void) {
-    const station = nearbyLobbyStation(this.x);
-    if (!station) return;
+  interact(callback: (station: VillageStop) => void) {
+    if (!this.active || !stopAvailable(this.active, this.story)) return;
     this.clearTouch();
-    callback(station);
+    this.audio.uiClick();
+    callback(this.active);
   }
 
-  update(dt: number, time: number, keyboard: -1 | 0 | 1, skin: SkinId, weapon: WeaponId, boss?: BossId) {
-    const direction = keyboard || this.touchDirection;
+  update(dt: number, time: number, keyboard: -1 | 0 | 1, sprint: boolean, skin: SkinId, weapon: WeaponId, lightEffects: boolean) {
+    const dir = keyboard || this.touchDirection;
+    const running = sprint || this.running;
     const oldX = this.x;
-    this.x = moveInLobby(this.x, direction, dt);
-    if (direction) this.face = direction;
-    const moving = this.x !== oldX;
-    const pose = moving ? `run${Math.floor(time * 12) % 4}` : `idle${Math.floor(time * 3) % 2}`;
-    const key = `p_${skin}_${weapon}_${pose}`;
-    if (this.hero.frame.name !== key) this.hero.setFrame(key);
+    this.x = villagePosition(this.x, dir, running, dt);
+    if (dir) this.face = dir;
+    const moving = oldX !== this.x;
+    const period = moving ? (running ? 14 : 8) : 2.5;
+    const pose = moving ? `run${Math.floor(time * period) % 4}` : `idle${Math.floor(time * period) % 2}`;
+    const frame = `p_${skin}_${weapon}_${pose}`;
+    if (this.hero.frame.name !== frame) this.hero.setFrame(frame);
     this.hero.setX(this.x).setFlipX(this.face < 0);
     this.shadow.setX(this.x);
+    const viewX = targetVillageCamera(this.x, this.viewportWidth, this.viewportInset);
+    const follow = 1 - Math.exp(-dt * 8);
+    this.cameraX += (viewX - this.cameraX) * follow;
+    this.world.setX(-this.cameraX);
 
-    const frame = Math.floor(time * 8) % PIXEL_EFFECTS['lobby-rift'].frames;
-    if (Number(this.portal.frame.name) !== frame) this.portal.setFrame(frame);
-    const tick = Math.floor(time * 12);
-    if (tick !== this.ambientFrame) {
-      this.ambientFrame = tick;
-      this.torch.setFrame(Math.floor(time * 8) % PIXEL_EFFECTS['courtyard-torch'].frames);
-      const spark = Math.floor((time % 3.2) * 26);
-      const smithPose = spark < 5 ? 'lobby_forge_strike' : 'lobby_forge';
-      if (this.smith && this.smith.frame.name !== smithPose) this.smith.setFrame(smithPose);
-      this.forgeSparks.setVisible(spark < PIXEL_EFFECTS['rune-ember'].frames);
-      if (this.forgeSparks.visible) this.forgeSparks.setFrame(spark);
-      this.dust.clear();
-      for (let index = 0; index < 14; index++) {
-        const drift = (index * 113 + time * (6 + index % 4)) % (W + 30) - 15;
-        const y = 227 + (index * 31) % 92 + Math.sin(time * 0.7 + index) * 13;
-        const a = 0.24 + (1 + Math.sin(time * 1.1 + index)) * 0.18;
-        this.dust.fillStyle(index < 6 ? 0xf4bc75 : 0xb8c8ad, a).fillRect(Math.round(drift), Math.round(y), index % 4 ? 1 : 2, 1);
+    let best: VillageStop | undefined;
+    let nearest = 58;
+    for (const [i, npc] of this.actors.entries()) {
+      if (!npc.available) continue;
+      const target = stopPosition(npc.stop, time, i);
+      const approaching = Math.abs(npc.x - this.x) < 58;
+      const prev = npc.x;
+      if (!approaching) npc.x += (target - npc.x) * follow;
+      const d = Math.abs(npc.x - this.x);
+      if (d <= nearest) { best = npc.stop; nearest = d; }
+      if (npc.prop) {
+        const visible = npc.x > this.cameraX - 100 && npc.x < this.cameraX + this.viewportWidth + 100;
+        npc.prop.setVisible(visible);
+        if (!visible) continue;
+        npc.prop.setX(npc.x).setFlipX(approaching ? this.x < npc.x : npc.x < prev);
+        const work = approaching ? 0 : Math.max(0, Math.sin(time * 2.9 + i * 1.41));
+        if (npc.stop.id === 'man' || npc.stop.id === 'merchant' || npc.stop.id === 'herbalist') {
+          npc.prop.setAngle(work * (npc.stop.id === 'man' ? 8 : 5));
+        } else if (npc.stop.id === 'shrine' && work > 0.1) {
+          npc.prop.setY(GROUND + 2 - work * 3);
+        } else npc.prop.setY(GROUND + 2);
+        if (npc.stop.art === 'forge') {
+          const working = time % 2.8 < 0.18 && !approaching;
+          const next = working ? 'lobby_forge_strike' : 'lobby_forge';
+          if (npc.prop.frame.name !== next) npc.prop.setFrame(next);
+        } else if (npc.stop.art === 'rogue' || npc.stop.art === 'ironclad') {
+          const mode = !approaching && Math.abs(npc.x - prev) > 0.08
+            ? `run${Math.floor(time * 8) % 4}` : `idle${Math.floor(time * 2.4) % 2}`;
+          const next = `p_${npc.stop.art}_sword_${mode}`;
+          if (npc.prop.frame.name !== next) npc.prop.setFrame(next);
+        }
       }
     }
-    const station = nearbyLobbyStation(this.x);
-    if (station !== this.lastStation || !this.prompt.text) {
-      this.lastStation = station;
-      for (const [index, label] of this.stationLabels.entries()) {
-        const active = station?.id === LOBBY_STATIONS[index].id;
-        label.setColor(active ? '#ffdc91' : '#eee1c8').setBackgroundColor(active ? '#323329f5' : '#131c25cf');
+    if (best !== this.active || !this.action.text) {
+      this.active = best;
+      this.action.setText(best ? best.job.toUpperCase() : 'TƯƠNG TÁC · E');
+      this.prompt.setText(best ? `${best.name} · ${best.job}` : 'A/D di chuyển · Shift chạy · E tương tác');
+      this.interactButton.setFillStyle(best ? 0x395954 : 0x263540);
+    }
+
+    if (moving) {
+      this.footTime -= dt;
+      if (this.footTime <= 0) {
+        this.footTime = running ? 0.21 : 0.32;
+        this.audio.footstep(this.x < 250 ? 'earth' : this.x < 500 ? 'wood' : 'stone', running ? 1 : 0.73);
       }
-      this.interactButton.setFillStyle(station ? 0x28495a : 0x22303c);
-      this.interactButton.setStrokeStyle(2, station?.accent ?? 0x52606b);
-      this.action.setText(station?.action ?? 'TƯƠNG TÁC · E');
-      this.prompt.setText(station ? lobbyDialogue(station.id, boss) : 'Di chuyển đến nhân vật hoặc cổng. Bàn phím dùng A/D và E.');
+    } else this.footTime = 0;
+
+    for (const [i, source] of SOUND_SOURCES.entries()) {
+      const tick = Math.floor((time + (source.kind === 'hammer' ? 0 : i * 0.37)) / source.rate);
+      if (tick === this.soundTicks[i]) continue;
+      this.soundTicks[i] = tick;
+      if (source.kind === 'hammer' && this.story.smith === 'exile') continue;
+      this.audio.villageSound(source.kind, distanceVolume(this.x, source.x, source.range));
+    }
+    const tick = Math.floor(time * (lightEffects ? 8 : 12));
+    if (tick === this.ambienceTick) return;
+    this.ambienceTick = tick;
+    for (const [i, flame] of this.flames.entries()) {
+      const index = Math.floor(time * 8 + i * 3) % PIXEL_EFFECTS['courtyard-torch'].frames;
+      if (Number(flame.frame.name) !== index) flame.setFrame(index);
+      flame.setAngle(Math.sin(time * 1.7 + i) * 3);
+    }
+    this.motes.clear();
+    if (this.story.smith !== 'exile' && this.cameraX < 295) {
+      for (let i = 0; i < (lightEffects ? 2 : 4); i++) {
+        const drift = (time * 0.46 + i * 0.26) % 1;
+        const x = 106 + drift * 28;
+        const y = 184 - drift * 42;
+        this.motes.fillStyle(0xaab6b2, 0.13 * (1 - drift)).fillRect(Math.round(x), Math.round(y), 5 + drift * 11, 4 + drift * 8);
+      }
+    }
+    const spark = Math.floor((time % 2.8) * 27);
+    this.sparks.setVisible(spark < PIXEL_EFFECTS['rune-ember'].frames && this.story.smith !== 'exile');
+    if (this.sparks.visible) this.sparks.setFrame(spark);
+    for (let i = 0; i < (lightEffects ? 7 : 15); i++) {
+      const left = Math.max(0, this.cameraX - 80);
+      const px = left + (i * 139 + time * (7 + i % 4)) % (this.viewportWidth + 140);
+      const py = 183 + (i * 31) % 131 + Math.sin(time * 0.65 + i) * 10;
+      this.motes.fillStyle(i < 4 ? 0xc8ceb0 : 0xffc675, 0.18 + 0.27 * (1 + Math.sin(i + time)) * 0.5)
+        .fillRect(Math.round(px), Math.round(py), i < 4 ? 3 : 2, 1.5);
     }
   }
 }

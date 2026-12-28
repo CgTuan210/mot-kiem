@@ -22,6 +22,7 @@ export interface CodexModalCallbacks {
   getProgress: () => ProgressData;
   setProgress: (next: ProgressData) => void;
   onLaunchMode: (mode: GameMode, stageIdx?: number) => void;
+  onAudioSettings: () => void;
   onSettingsChanged: (next: ProgressData) => void;
   onClose: () => void;
 }
@@ -164,7 +165,7 @@ export class CodexModal {
       this.hide();
       this.cb.onLaunchMode('bossRush', 0);
     });
-    const ng = makeModeCard(642, 146, 'NEW GAME+', 'Mở sau khi phá đảo Ải 6. AI boss hung hăng & nhiều đòn hơn.', 0xe599f7, () => {
+    const ng = makeModeCard(642, 146, 'NEW GAME+', 'Mở sau khi phá đảo. Boss hung hăng và có nhiều đòn hơn.', 0xe599f7, () => {
       if (!this.cb.getProgress().ngPlusUnlocked) return;
       this.hide();
       this.cb.onLaunchMode('ngPlus', 0);
@@ -255,7 +256,16 @@ export class CodexModal {
       this.cb.onSettingsChanged(next);
       this.refresh();
     });
-    this.settingsPane.add([this.lowFxBg, this.lowFxTxt]);
+    const mixer = scene.add.rectangle(W / 2, 343, 230, 37, 0x16242d)
+      .setStrokeStyle(1.5, 0x659185).setInteractive({ useHandCursor: true });
+    const mixerLabel = scene.add.text(W / 2, 343, 'ÂM LƯỢNG TỪNG NHÓM', {
+      fontFamily: FONT, fontSize: '17px', color: '#e4edeb',
+    }).setOrigin(0.5);
+    mixer.on('pointerdown', (p: Phaser.Input.Pointer) => {
+      p.event.stopPropagation();
+      this.cb.onAudioSettings();
+    });
+    this.settingsPane.add([this.lowFxBg, this.lowFxTxt, mixer, mixerLabel]);
 
     this.container.add([this.bossPane, this.modesPane, this.settingsPane]);
   }

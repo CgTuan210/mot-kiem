@@ -1,3 +1,4 @@
+import { newStory, recordStoryClear, sanitizeStory, type StoryProgress } from './story-progress';
 import { characterLevelForXp, clampCharacterXp } from './character-progress';
 import {
   DEFAULT_HUD_SETTINGS,
@@ -11,6 +12,7 @@ import {
   deductCost,
   emptyMaterials,
   getStageRewardMaterials,
+  getRegionalMaterial,
   getUpgradeCost,
   getWeaponCraftCost,
   weaponBranchAtLevel,
@@ -18,7 +20,7 @@ import {
 } from './forge';
 import { MAX_SKILL_POINTS, SKILLS, canUnlockSkill } from './skills';
 import { SKINS } from './skins';
-import { STAGES, LEGACY_STAGE_IDS, buildBossRushSegments, buildTrainingSegments, findStageIndex } from './stages';
+import { STAGES, STORY_STAGES, LEGACY_STAGE_IDS, buildBossRushSegments, buildTrainingSegments, findStageIndex } from './stages';
 import type {
   BoonId,
   GameMode,
@@ -74,6 +76,8 @@ export interface ProgressData {
   hudSettings: HudSettings;
   seenTips: string[];
   checkpoint: SavedCheckpoint | null;
+  chronicleCheckpoint: SavedCheckpoint | null;
+  chronicle: StoryProgress;
 }
 
 const PROGRESS_KEY_V7 = 'motkiem_progress_v7';
@@ -155,6 +159,8 @@ export function defaultProgress(): ProgressData {
     hudSettings: { ...DEFAULT_HUD_SETTINGS },
     seenTips: [],
     checkpoint: null,
+    chronicleCheckpoint: null,
+    chronicle: newStory(),
   };
 }
 
@@ -199,12 +205,13 @@ function sanitizeCheckpoint(raw: unknown): SavedCheckpoint | null {
     return null;
   }
   const mode: GameMode =
-    cp.mode === 'bossRush' || cp.mode === 'ngPlus' || cp.mode === 'training' ? cp.mode : 'story';
-  const stageIndex = Math.max(0, Math.min(MAX_STAGE_INDEX, Math.floor(cp.stageIndex)));
+    cp.mode === 'bossRush' || cp.mode === 'ngPlus' || cp.mode === 'training' || cp.mode === 'chronicle' ? cp.mode : 'story';
+  const stages = mode === 'chronicle' ? STORY_STAGES : STAGES;
+  const stageIndex = Math.max(0, Math.min(stages.length - 1, Math.floor(cp.stageIndex)));
   const maxSeg =
     mode === 'bossRush'
       ? buildBossRushSegments().length - 1
-      : mode === 'training' ? buildTrainingSegments().length - 1 : STAGES[stageIndex].segments.length - 1;
+      : mode === 'training' ? buildTrainingSegments().length - 1 : stages[stageIndex].segments.length - 1;
   const segmentIndex = Math.max(0, Math.min(maxSeg, Math.floor(cp.segmentIndex)));
   const x = Math.max(26, Math.min(774, cp.x));
   const runBoons = Array.isArray(cp.runBoons) ? cp.runBoons.filter(isValidBoonId) : [];
@@ -346,6 +353,8 @@ function sanitizeProgress(raw: unknown, legacyWeaponScale = false): ProgressData
     hudSettings,
     seenTips: Array.isArray(p.seenTips) ? p.seenTips.filter((t): t is string => typeof t === 'string') : [],
     checkpoint: sanitizeCheckpoint(p.checkpoint),
+    chronicleCheckpoint: sanitizeCheckpoint(p.chronicleCheckpoint),
+    chronicle: sanitizeStory(p.chronicle),
   };
 }
 
@@ -388,6 +397,7 @@ export function migrateV4Progress(v4Raw: unknown): ProgressData {
       bloodJade: clearedCount >= 4 ? 1 : 0,
     },
     checkpoint: sanitizeCheckpoint(old.checkpoint),
+    chronicleCheckpoint: null,
   };
 }
 
@@ -435,7 +445,9 @@ function decodeStageReferences(raw: Record<string, unknown>, legacy: boolean): R
   const oldCp = raw.checkpoint && typeof raw.checkpoint === 'object'
     ? raw.checkpoint as Record<string, unknown>
     : null;
-  const idx = oldCp ? indexOf(legacy ? oldCp.stageIndex : oldCp.stageId, true) : -1;
+  const idx = oldCp?.mode === 'chronicle' && !legacy
+    ? STORY_STAGES.findIndex((s) => s.id === oldCp.stageId)
+    : oldCp ? indexOf(legacy ? oldCp.stageIndex : oldCp.stageId, true) : -1;
   const checkpoint = oldCp && idx >= 0 ? { ...oldCp, stageIndex: idx } as Record<string, unknown> : null;
   if (checkpoint?.mode === 'bossRush') {
     const order = buildBossRushSegments();
@@ -446,12 +458,17 @@ function decodeStageReferences(raw: Record<string, unknown>, legacy: boolean): R
     const segment = order.findIndex(s => s.kind === 'boss' && s.bossId === boss);
     if (segment >= 0) checkpoint.segmentIndex = segment;
   }
+  const canonical = raw.chronicleCheckpoint && typeof raw.chronicleCheckpoint === 'object'
+    ? raw.chronicleCheckpoint as Record<string, unknown>
+    : checkpoint?.mode === 'chronicle' ? checkpoint : null;
+  const canonicalIndex = canonical ? STORY_STAGES.findIndex((stage) => stage.id === canonical.stageId) : -1;
   const challenges = raw.challenges as Record<string, unknown> | undefined;
   return {
     ...raw,
     unlockedStage: Math.max(0, indexOf(legacy ? raw.unlockedStage : raw.unlockedStageId, true)),
     records,
-    checkpoint,
+    checkpoint: checkpoint?.mode === 'chronicle' ? null : checkpoint,
+    chronicleCheckpoint: canonical && canonicalIndex >= 0 ? { ...canonical, mode: 'chronicle', stageIndex: canonicalIndex } : null,
     challenges: {
       ...challenges,
       noHitStages: remapList(challenges?.noHitStages),
@@ -486,7 +503,7 @@ export function loadProgress(): ProgressData {
 export function saveProgress(data: ProgressData): void {
   const store = getStorage();
   if (!store) return;
-  const { unlockedStage, records, checkpoint, challenges, ...rest } = data;
+  const { unlockedStage, records, checkpoint, chronicleCheckpoint, challenges, ...rest } = data;
   const stageId = (i: number) => STAGES[i]?.id;
   const asIds = (indices: number[]) => indices.map(stageId).filter(Boolean);
   const savedRecords = Object.fromEntries(
@@ -495,18 +512,20 @@ export function saveProgress(data: ProgressData): void {
       return id ? [[id, rec]] : [];
     })
   );
-  let savedCheckpoint = null;
-  if (checkpoint && stageId(checkpoint.stageIndex)) {
+  const encodeCheckpoint = (checkpoint: SavedCheckpoint | null) => {
+    if (!checkpoint) return null;
     const { stageIndex, ...details } = checkpoint;
     const segment = checkpoint.mode === 'bossRush' ? buildBossRushSegments()[checkpoint.segmentIndex] : null;
-    savedCheckpoint = { ...details, stageId: stageId(stageIndex), bossId: segment?.kind === 'boss' ? segment.bossId : undefined };
-  }
+    const id = checkpoint.mode === 'chronicle' ? STORY_STAGES[stageIndex]?.id : stageId(stageIndex);
+    return id ? { ...details, stageId: id, bossId: segment?.kind === 'boss' ? segment.bossId : undefined } : null;
+  };
   try {
     store.setItem(PROGRESS_KEY_V7, JSON.stringify({
       ...rest,
       unlockedStageId: stageId(unlockedStage) ?? STAGES[0].id,
       records: savedRecords,
-      checkpoint: savedCheckpoint,
+      checkpoint: encodeCheckpoint(checkpoint),
+      chronicleCheckpoint: encodeCheckpoint(chronicleCheckpoint),
       challenges: {
         ...challenges,
         noHitStages: asIds(challenges.noHitStages),
@@ -516,6 +535,42 @@ export function saveProgress(data: ProgressData): void {
   } catch {
     /* ignore quota errors */
   }
+}
+
+export function saveChronicle(data: ProgressData, chronicle: StoryProgress, checkpoint?: SavedCheckpoint | null): ProgressData {
+  const current = data.chronicleCheckpoint;
+  // A replay can use its own in-memory checkpoint without replacing the saved frontier.
+  const chronicleCheckpoint = checkpoint && (!current || checkpoint.stageIndex >= current.stageIndex)
+    ? checkpoint : current;
+  if (chronicle === data.chronicle && chronicleCheckpoint === current) return data;
+  const next = { ...data, chronicle, chronicleCheckpoint };
+  saveProgress(next);
+  return next;
+}
+
+export function finishChronicleStage(data: ProgressData, index: number, weapon: WeaponId, bonus: Partial<MaterialsBag>, cleanFinal: boolean) {
+  const stage = STORY_STAGES[index];
+  if (!stage) return data;
+  const chronicle = recordStoryClear(data.chronicle, index, cleanFinal);
+  if (chronicle === data.chronicle) return data;
+  const material = getRegionalMaterial(stage.biome);
+  const clearedBoss = stage.segments.find((part) => part.kind === 'boss')?.bossId;
+  const achievements = ['first_clear', ...(index === STORY_STAGES.length - 1 ? ['dark_lord_slayer'] : [])];
+  const next: ProgressData = {
+    ...data,
+    chronicle,
+    materials: addMaterials(addMaterials(data.materials, bonus), { [material]: 4 }),
+    weaponMastery: { ...data.weaponMastery, [weapon]: data.weaponMastery[weapon] + 2 },
+    challenges: {
+      ...data.challenges,
+      bossesCleared: clearedBoss ? [...new Set([...data.challenges.bossesCleared, clearedBoss])] : data.challenges.bossesCleared,
+      achievements: [...new Set([...data.challenges.achievements, ...achievements])],
+    },
+    ngPlusUnlocked: data.ngPlusUnlocked || index === STORY_STAGES.length - 1,
+    chronicleCheckpoint: data.chronicleCheckpoint?.stageIndex === index ? null : data.chronicleCheckpoint,
+  };
+  saveProgress(next);
+  return next;
 }
 
 export function recordStageClear(
@@ -734,8 +789,11 @@ export function markTipSeenAction(data: ProgressData, tipId: string): ProgressDa
 
 export function saveCheckpointData(cp: SavedCheckpoint): void {
   const data = loadProgress();
-  data.checkpoint = cp;
-  saveProgress(data);
+  if (cp.mode === 'chronicle') {
+    saveChronicle(data, data.chronicle, cp);
+  } else {
+    saveProgress({ ...data, checkpoint: cp });
+  }
 }
 
 export function clearCheckpointData(): void {

@@ -286,6 +286,7 @@ export interface BossAIContext {
   arenaW: number;
   rng: () => number;
   stageIndex: number;
+  chronicleDuel?: boolean;
   spawnProj: (p: Omit<Projectile, 'id' | 'hit' | 'reflected' | 'hitTargetIds'>) => void;
   spawnHazard: (h: Omit<HazardZone, 'id'>) => void;
   spawnClone: (c: Omit<BossClone, 'id'>) => void;
@@ -359,6 +360,17 @@ function enterMove(
   }
 }
 
+const CHRONICLE_DUEL_MOVES = {
+  1: ['reaper_combo', 'dark_thrust', 'crescent_wave'],
+  2: ['reaper_combo', 'aerial_dive', 'unblockable_rend'],
+  3: ['dark_thrust', 'cataclysm_combo', 'blood_waves', 'eclipse_feint'],
+} as const;
+
+export function chronicleDuelMoves(phase: 1 | 2 | 3) {
+  const ids: readonly string[] = CHRONICLE_DUEL_MOVES[phase];
+  return BOSSES.dark_lord.moves.filter((move) => ids.includes(move.id));
+}
+
 export function stepBossAI(ctx: BossAIContext, dt: number) {
   const { b, playerX, floor, arenaW, rng, stageIndex, ev } = ctx;
   const cfg = getBossConfig(b.id);
@@ -404,7 +416,8 @@ export function stepBossAI(ctx: BossAIContext, dt: number) {
     }
   }
 
-  const speedFactor =
+  const feral = ctx.chronicleDuel && b.phaseIdx === 2;
+  const speedFactor = (feral ? 1.12 : 1) *
     (b.ngPlus ? 1.14 : 1.0) * (b.phaseIdx === 3 ? 1.2 : b.phaseIdx === 2 ? 1.1 : 1.0) * (b.chillT > 0 ? 0.72 : 1.0);
 
   // Recoil physics
@@ -423,7 +436,8 @@ export function stepBossAI(ctx: BossAIContext, dt: number) {
     }
 
     if (b.t <= 0) {
-      const candidates = cfg.moves.filter(
+      const moves = ctx.chronicleDuel ? chronicleDuelMoves(b.phaseIdx) : cfg.moves;
+      const candidates = moves.filter(
         (m) =>
           m.phases.indexOf(b.phaseIdx) !== -1 &&
           (b.moveCds[m.id] ?? 0) <= 0 &&
@@ -431,10 +445,10 @@ export function stepBossAI(ctx: BossAIContext, dt: number) {
           dist <= m.maxDist &&
           m.id !== b.lastMoveId
       );
-      const fallback = cfg.moves.filter(
+      const fallback = moves.filter(
         (m) => m.phases.indexOf(b.phaseIdx) !== -1 && m.id !== b.lastMoveId
       );
-      const pool = candidates.length > 0 ? candidates : fallback.length > 0 ? fallback : cfg.moves;
+      const pool = candidates.length > 0 ? candidates : fallback.length > 0 ? fallback : moves;
 
       let totalW = 0;
       const weights: number[] = [];
@@ -815,7 +829,8 @@ export function stepBossAI(ctx: BossAIContext, dt: number) {
         ) {
           const chance = Math.min(1, (move.chainChance ?? 0.65) + (1 - hpRatio) * 0.25 + (b.ngPlus ? 0.15 : 0));
           if (rng() < chance) {
-            const nextMove = cfg.moves.find((m) => m.id === move.chainTo);
+            const moves = ctx.chronicleDuel ? chronicleDuelMoves(b.phaseIdx) : cfg.moves;
+            const nextMove = moves.find((m) => m.id === move.chainTo);
             if (nextMove) {
               b.chainDepth += 1;
               b.dir = playerX >= b.x ? 1 : -1;
