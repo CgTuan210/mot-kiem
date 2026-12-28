@@ -1,0 +1,427 @@
+{
+  "schema": "generate2dsprite.pixelfx.v1",
+  "tool": {
+    "name": "fx_pixelfx",
+    "version": "1.1.2"
+  },
+  "artSource": "code-drawn by pixelfx (third-party code-driven pixel-art effects, MIT)",
+  "pixelfx": {
+    "repository": "https://github.com/patch-gg/pixelfx",
+    "remote": null,
+    "commit": null,
+    "dirty": null,
+    "version": "0.3.1",
+    "license": "MIT",
+    "copyright": [
+      "Copyright (c) 2026 Patch",
+      "Copyright (c) 2026 Hugo Duprez"
+    ]
+  },
+  "credits": "CREDITS.txt (pixelfx LICENSE and NOTICE.md; ship it with the frames)",
+  "effect": {
+    "id": "melee/sword-slash",
+    "name": "Sword slash",
+    "loop": false,
+    "fps": 30.0,
+    "frames": 24,
+    "frameSize": [
+      136,
+      104
+    ],
+    "pivot": [
+      44,
+      92
+    ],
+    "act": {
+      "windup": 0.55,
+      "recovery": 0.10999999999999999,
+      "onBody": false,
+      "targets": [
+        58
+      ],
+      "hits": [
+        {
+          "t": 0.06,
+          "freeze": 0.14,
+          "shake": 0.18,
+          "amp": 2,
+          "push": 2.8
+        }
+      ],
+      "poses": [
+        {
+          "t": -0.55,
+          "how": "smooth",
+          "pose": {
+            "crouch": 3,
+            "fx": 12,
+            "fy": -21,
+            "bx": 9,
+            "by": -21,
+            "ffx": 7,
+            "fbx": -7,
+            "weapon": "sword",
+            "sa": -0.85,
+            "x": -8
+          }
+        },
+        {
+          "t": -0.3,
+          "how": "smooth",
+          "pose": {
+            "crouch": 4,
+            "fx": -7,
+            "fy": -35,
+            "bx": 9,
+            "by": -25,
+            "ffx": 9,
+            "fbx": -8,
+            "weapon": "sword",
+            "sa": -2.65,
+            "x": -8,
+            "lean": -4,
+            "armsFront": true
+          }
+        },
+        {
+          "t": -0.08,
+          "how": "smooth",
+          "pose": {
+            "crouch": 5,
+            "fx": -7,
+            "fy": -35,
+            "bx": 9,
+            "by": -25,
+            "ffx": 9,
+            "fbx": -8,
+            "weapon": "sword",
+            "sa": -2.65,
+            "x": -8,
+            "lean": -5,
+            "armsFront": true
+          }
+        },
+        {
+          "t": 0,
+          "how": "snap",
+          "pose": {
+            "crouch": 2,
+            "fx": 16,
+            "fy": -37,
+            "bx": -7,
+            "by": -24,
+            "ffx": 11,
+            "fbx": -10,
+            "weapon": "sword",
+            "sa": -1.45,
+            "x": 0,
+            "lean": 3,
+            "ghost": 1
+          }
+        },
+        {
+          "t": 0.06,
+          "how": "snap",
+          "pose": {
+            "crouch": 5,
+            "fx": 20,
+            "fy": -21,
+            "bx": -9,
+            "by": -24,
+            "ffx": 13,
+            "fbx": -10,
+            "weapon": "sword",
+            "sa": 0.62,
+            "x": 2,
+            "lean": 5,
+            "toeB": true
+          }
+        },
+        {
+          "t": 0.3,
+          "how": "smooth",
+          "pose": {
+            "crouch": 6,
+            "fx": 20,
+            "fy": -21,
+            "bx": -9,
+            "by": -24,
+            "ffx": 13,
+            "fbx": -10,
+            "weapon": "sword",
+            "sa": 0.62,
+            "x": 3,
+            "lean": 5,
+            "toeB": true
+          }
+        },
+        {
+          "t": 0.58,
+          "how": "smooth",
+          "pose": {
+            "crouch": 3,
+            "fx": 15,
+            "fy": -21,
+            "bx": -5,
+            "by": -21,
+            "ffx": 9,
+            "fbx": -7,
+            "weapon": "sword",
+            "sa": 0.1,
+            "x": 1
+          }
+        },
+        {
+          "t": 0.86,
+          "how": "smooth",
+          "pose": {
+            "crouch": 3,
+            "fx": 12,
+            "fy": -21,
+            "bx": 9,
+            "by": -21,
+            "ffx": 7,
+            "fbx": -7,
+            "weapon": "sword",
+            "sa": -0.85,
+            "x": -8
+          }
+        }
+      ]
+    }
+  },
+  "options": {
+    "sparks": [
+      "#d9b9bf",
+      "#ae8199",
+      "#815a83",
+      "#4a3653"
+    ],
+    "radius": 45,
+    "palette": [
+      "#211b2b",
+      "#3c2b43",
+      "#513955",
+      "#63476a",
+      "#85617e",
+      "#af8d9c",
+      "#dfc7c7"
+    ]
+  },
+  "seed": 12,
+  "actor": false,
+  "recolour": {
+    "ramp": [
+      "#211b2b",
+      "#3c2b43",
+      "#513955",
+      "#63476a",
+      "#85617e",
+      "#af8d9c",
+      "#dfc7c7"
+    ],
+    "snap": null
+  },
+  "alpha": "binary",
+  "colours": "divided by their alpha: this pixelfx writes them multiplied (its issue 4)",
+  "engine": {
+    "sampling": "nearest",
+    "pixelArt": true,
+    "pivot": [
+      44,
+      92
+    ],
+    "note": "pivot is the effect's origin in frame px (pixelfx meta.origin): place it on the caster's hand, the target or the floor point the effect is drawn around"
+  },
+  "qa": {
+    "status": "needs-visual-review",
+    "method": "fx_pixelfx v1: pixelfx tools/render.mjs --sheet --no-actor --bg none (the effect alone on transparency), sliced by its Aseprite JSON, optional binary alpha and nearest-colour snap (luminance-weighted RGB), re-packed",
+    "notProven": [
+      "That the effect reads at the game's scale and against its backgrounds (look at preview.gif and in the game).",
+      "Timing against the character's action (pivot and hit frames are the effect's own; place it in the game).",
+      "That the license notice reaches the player-facing credits: CREDITS.txt must ship with the frames."
+    ],
+    "checks": [
+      {
+        "id": "frames",
+        "status": "pass",
+        "value": 24,
+        "threshold": 24
+      },
+      {
+        "id": "not-empty",
+        "status": "pass",
+        "value": 782,
+        "threshold": 1
+      },
+      {
+        "id": "edge-contact",
+        "status": "pass",
+        "value": [],
+        "threshold": [],
+        "note": "frames with visible pixels on the canvas border (a cut glow shows as a box)"
+      },
+      {
+        "id": "colours",
+        "status": "skipped",
+        "value": 2401,
+        "threshold": null,
+        "note": "distinct colours over every frame (a measurement, not a gate)"
+      },
+      {
+        "id": "alpha-levels",
+        "status": "skipped",
+        "value": 2,
+        "threshold": null,
+        "note": "2 = binary alpha (the default); more = --alpha keep: soft, near-black glow edges"
+      }
+    ],
+    "inputs": [],
+    "outputs": [
+      {
+        "path": "frames/sword-slash_000.png",
+        "sha256": "39ff4b2b703f0b1345c3cc7823ff110cd574b2f1eeef4043afe26b00646b10db",
+        "bytes": 135
+      },
+      {
+        "path": "frames/sword-slash_001.png",
+        "sha256": "39cee61abffa32e4efd783fadcea74c5f42ba3e917865d645c87340d2681fa48",
+        "bytes": 2230
+      },
+      {
+        "path": "frames/sword-slash_002.png",
+        "sha256": "7f3b7e16ace5c1ae857b0db47bd8769d45662b8c07696a548426ef51c27051e3",
+        "bytes": 2793
+      },
+      {
+        "path": "frames/sword-slash_003.png",
+        "sha256": "eeb46081297e738fbdb53aa9b14c8e05a03ce65fcb204efe6f1de6332a3c8f20",
+        "bytes": 2788
+      },
+      {
+        "path": "frames/sword-slash_004.png",
+        "sha256": "bbe31c4f009a3387e9a94728815cc19b13ce587a380c721b169ef098af156f1f",
+        "bytes": 2826
+      },
+      {
+        "path": "frames/sword-slash_005.png",
+        "sha256": "805b262f2be1de8ea459761f9e01a1f9a3011804e29125bcea85b9a525e1800e",
+        "bytes": 2638
+      },
+      {
+        "path": "frames/sword-slash_006.png",
+        "sha256": "c2d4eb6a5d7d7cce95f63a841cc8c779217eec59bbfe79edc2185792a2c90a1d",
+        "bytes": 2234
+      },
+      {
+        "path": "frames/sword-slash_007.png",
+        "sha256": "641782678d776ab9b93f4305e993bdb5273722d79a1a089f58cd9a34d25447ce",
+        "bytes": 1734
+      },
+      {
+        "path": "frames/sword-slash_008.png",
+        "sha256": "db0478090ac5b484f4fbf2c9b180613f5ef54074f772b3013cc83b7903c5ab89",
+        "bytes": 1256
+      },
+      {
+        "path": "frames/sword-slash_009.png",
+        "sha256": "e791beac8a961190b4ece8467058fbb31f9c3dd3c583b68e702a5f226a1c91c3",
+        "bytes": 834
+      },
+      {
+        "path": "frames/sword-slash_010.png",
+        "sha256": "61afd32a6faa73119a04dcf21e93d4709f0c3ccff3de7c649e27037cd3f5eb94",
+        "bytes": 583
+      },
+      {
+        "path": "frames/sword-slash_011.png",
+        "sha256": "ef7d819e69b66fd78f54ae9ee3942b117f5b1fbbdd30670bb2b8c8cbd25d5bcb",
+        "bytes": 458
+      },
+      {
+        "path": "frames/sword-slash_012.png",
+        "sha256": "4612693b55918dbd9775d6fee3e87195c3d9ea256994147af7a1c47277ced378",
+        "bytes": 377
+      },
+      {
+        "path": "frames/sword-slash_013.png",
+        "sha256": "0f57c2f60b97ab30d0605b4587920c35ab56385d7708981c8f6a9316b0a6c214",
+        "bytes": 286
+      },
+      {
+        "path": "frames/sword-slash_014.png",
+        "sha256": "abb8ca608ff7d3990d205bf8c811abc052c1ea5a7f2e23612baf70a45f10b917",
+        "bytes": 218
+      },
+      {
+        "path": "frames/sword-slash_015.png",
+        "sha256": "35e1110cf7d9d1b1dd17b05581fae29110a2eb9d01f75fc0b4f77ac6cb9f2af7",
+        "bytes": 205
+      },
+      {
+        "path": "frames/sword-slash_016.png",
+        "sha256": "4cdacedfbb55aff1c5e90b74c76dab48879ca629ec637c00071c287dd06bf7a9",
+        "bytes": 180
+      },
+      {
+        "path": "frames/sword-slash_017.png",
+        "sha256": "e72d74e424f701939316eb00d02cd1e5c0da956d774cc2b24f8709e5bc504e06",
+        "bytes": 146
+      },
+      {
+        "path": "frames/sword-slash_018.png",
+        "sha256": "39ff4b2b703f0b1345c3cc7823ff110cd574b2f1eeef4043afe26b00646b10db",
+        "bytes": 135
+      },
+      {
+        "path": "frames/sword-slash_019.png",
+        "sha256": "39ff4b2b703f0b1345c3cc7823ff110cd574b2f1eeef4043afe26b00646b10db",
+        "bytes": 135
+      },
+      {
+        "path": "frames/sword-slash_020.png",
+        "sha256": "39ff4b2b703f0b1345c3cc7823ff110cd574b2f1eeef4043afe26b00646b10db",
+        "bytes": 135
+      },
+      {
+        "path": "frames/sword-slash_021.png",
+        "sha256": "39ff4b2b703f0b1345c3cc7823ff110cd574b2f1eeef4043afe26b00646b10db",
+        "bytes": 135
+      },
+      {
+        "path": "frames/sword-slash_022.png",
+        "sha256": "39ff4b2b703f0b1345c3cc7823ff110cd574b2f1eeef4043afe26b00646b10db",
+        "bytes": 135
+      },
+      {
+        "path": "frames/sword-slash_023.png",
+        "sha256": "39ff4b2b703f0b1345c3cc7823ff110cd574b2f1eeef4043afe26b00646b10db",
+        "bytes": 135
+      },
+      {
+        "path": "sheet.png",
+        "sha256": "92f2798a874f0e276f79a0b5cd755353e7a814c8aeb02ecc784cd7bbfd34c801",
+        "bytes": 19912
+      },
+      {
+        "path": "sheet.json",
+        "sha256": "651f38c0e4da1cce5e2c675a904c90a737adfd923ea73fe94a074d0b16589339",
+        "bytes": 13464
+      },
+      {
+        "path": "preview.gif",
+        "sha256": "e3b20f5bd1b77422cf7c7b5b52e7e9380526b8e22372dc48b8903a41b82af873",
+        "bytes": 44066
+      },
+      {
+        "path": "CREDITS.txt",
+        "sha256": "90c6d20ab5141380ecbad9884f69043b9e54d945df24cdabd7eaa33fc77184a4",
+        "bytes": 2344
+      }
+    ],
+    "tool": {
+      "name": "fx_pixelfx",
+      "version": "1.1.2"
+    }
+  }
+}

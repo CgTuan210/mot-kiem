@@ -65,3 +65,11 @@ Sau khi có PNG và manifest trong `public/art/pilot/`, bật `?art=pilot` trên
 - Nhân vật còn lại khớp `rogue` + `dualblades` và `ironclad` + `greatsword`. `spear` và `bloodblade` chưa có hình tương ứng.
 - Bốn boss còn lại đã xác định được là `sword_spirit`, `red_executioner`, `lava_colossus` và `dark_lord`. Cần xác nhận Tử Thần Tím có dùng cho `shadow_king` không. `frost_regent` chưa có ảnh.
 - Trạm sư phụ và thợ rèn đã có ID `skills` và `forge`. Sáu NPC khác chưa có trạm trong sảnh. Bia đá và cổng là hai trạm riêng.
+
+### Art v5 đã duyệt
+
+- `public/art/native_png/`: 25 PNG gốc 1x; `public/art/fx/`: 4 bộ PixelFX, giữ 24 frame gốc, sheet, metadata và CREDITS.txt. Không dùng `preview_png/`.
+- Mở **Trang bị → Kho đồ** để xem 9 mảnh giáp, 3 nhẫn, thử liềm/búa trên cả 3 nhân vật và xem 4 vệt chém. Màn này chỉ xem trước, không cấp quyền sở hữu hay thay đổi chỉ số.
+- Quạ (chương 1), Ông Lái (2), Bé Đèn (3), Lão Mực (4), Kiều (5) dùng art mới tại vị trí sảnh đã mở theo truyện; Bà Mận ở quầy nước. Người Không Tên hiện bóng mờ cạnh bia sau khi qua chương 5, và dùng sprite mới trong trận NG+ có sẵn.
+- FX: nguồn 24 frame/30 fps (0,80 giây). Frame nhìn thấy phổ biến/không phổ biến/huyền thoại là 1–17 (0,567 giây ở tốc độ nguồn), hiếm là 1–16 (0,533 giây). Xem trước chỉ phát các frame này và giới hạn thời lượng bằng hồi đòn ngắn nhất, gồm hệ số rune Gió và combo; vệt chém thường trong trận giới hạn thêm theo hồi đòn thực tế. Bốn skin chưa được trang bị vào trận (chờ quyền sở hữu từ server).
+- Chưa có art frame chạy/chém mới cho 3 nhân vật chính hoặc hoạt ảnh riêng cho 7 NPC; giữ rig hiện tại. Không dùng ảnh thử vũ khí để mở khóa liềm/búa.

@@ -71,13 +71,14 @@ export const PLAYER_SCALE = 1.52 / SPRITE_DENSITY;
 
 function drawWeapon(
   b: PixelBuf,
-  weapon: WeaponId,
+  weapon: WeaponId | null,
   x0: number,
   y0: number,
   angleRad: number,
   skin: SkinConfig,
   dualOffset = false
 ) {
+  if (weapon === null) return;
   const dx = Math.cos(angleRad);
   const dy = Math.sin(angleRad);
   const nx = -dy;
@@ -151,7 +152,7 @@ function drawWeapon(
   }
 }
 
-function drawPlayerPose(skin: SkinConfig, weapon: WeaponId, pose: PlayerPose): PixelBuf {
+function drawPlayerPose(skin: SkinConfig, weapon: WeaponId | null, pose: PlayerPose): PixelBuf {
   const b = new PixelBuf(80, 52);
   const strike = pose.startsWith('strike_') ? COMBO_ART[pose.slice(7) as ComboMotion] : undefined;
   const bob = strike?.crouch ?? (
@@ -340,6 +341,12 @@ function drawPlayerPose(skin: SkinConfig, weapon: WeaponId, pose: PlayerPose): P
     drawWeapon(b, weapon, cx + 3, shY + 7, 1.15, skin);
   }
 
+  if (weapon === null) {
+    // Preview-only unarmed stance: same body and a visible glove at the grip.
+    b.line(cx + 6, shY + 3, cx + 12, shY + 7, armorDeep, 4);
+    b.line(cx + 6, shY + 2, cx + 12, shY + 6, skin.armorMid, 2);
+    b.rect(cx + 11, shY + 6, 3, 3, skin.armorLight);
+  }
   b.rimLight(skin.visorGlow, 0.32);
   b.outline('#07070f');
   return b;
@@ -501,6 +508,7 @@ export function generateAllSprites(scene: Phaser.Scene) {
     const entries: SpriteFrame[] = [];
 
     for (const skin of SKIN_LIST) {
+      entries.push({ key: `preview_${skin.id}_grip`, buf: drawPlayerPose(skin, null, 'idle0') });
       for (const weapon of WEAPON_LIST) {
         for (const pose of PLAYER_POSES) {
           const buf = drawPlayerPose(skin, weapon.id, pose);

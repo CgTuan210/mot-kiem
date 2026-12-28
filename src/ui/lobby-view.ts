@@ -100,11 +100,18 @@ export class LobbyView {
     for (const stop of VILLAGE_STOPS) {
       let prop: Phaser.GameObjects.Image | undefined;
       if (stop.art !== 'none') {
-        const frame = stop.art === 'forge' || stop.art === 'skills' || stop.art === 'codex'
-          ? `lobby_${stop.art}` : `p_${stop.art}_sword_idle0`;
-        const fixed = frame.startsWith('lobby_');
-        prop = scene.add.image(stop.x, GROUND + 2, ATLAS_KEY, frame)
-          .setOrigin(0.5, 0.94).setScale(fixed ? 0.92 / SPRITE_DENSITY : PLAYER_SCALE * 0.77);
+        if (stop.art.startsWith('npc_')) {
+          prop = scene.add.image(stop.x, GROUND + 2, stop.art).setOrigin(0.5, 1);
+          const height = stop.id === 'den' ? 43 : stop.id === 'qua' ? 63 : 55;
+          prop.setScale(height / prop.height);
+          if (stop.id === 'nameless') prop.setAlpha(0.48);
+        } else {
+          const frame = stop.art === 'forge' || stop.art === 'skills' || stop.art === 'codex'
+            ? `lobby_${stop.art}` : `p_${stop.art}_sword_idle0`;
+          const fixed = frame.startsWith('lobby_');
+          prop = scene.add.image(stop.x, GROUND + 2, ATLAS_KEY, frame)
+            .setOrigin(0.5, 0.94).setScale(fixed ? 0.92 / SPRITE_DENSITY : PLAYER_SCALE * 0.77);
+        }
         this.world.add(prop);
       }
       this.actors.push({ stop, prop, x: stop.x, available: false });
@@ -176,7 +183,7 @@ export class LobbyView {
       if (!npc.available) npc.prop?.setVisible(false);
     }
     this.title.setText(reunionUnlocked(story)
-      ? 'Cả làng đã nhớ lại' : `Chương đã qua ${finishedChapters(story)}/5 · Đồng ${story.coins}`);
+      ? 'Cả làng đã nhớ lại' : `Chương đã qua ${finishedChapters(story)}/5 · Xu ${story.coins}`);
     this.windows.clear();
     const lit = villageWindowCount(story);
     for (const [i, window] of WINDOWS.entries()) {
@@ -245,7 +252,11 @@ export class LobbyView {
         if (!visible) continue;
         npc.prop.setX(npc.x).setFlipX(approaching ? this.x < npc.x : npc.x < prev);
         const work = approaching ? 0 : Math.max(0, Math.sin(time * 2.9 + i * 1.41));
-        if (npc.stop.id === 'man' || npc.stop.id === 'merchant' || npc.stop.id === 'herbalist') {
+        if (npc.stop.id === 'den') {
+          npc.prop.setY(GROUND - 5 + Math.sin(time * 3) * 3);
+        } else if (npc.stop.id === 'nameless') {
+          npc.prop.setY(GROUND - 2 + Math.sin(time * 1.8) * 2).setAlpha(0.38 + work * 0.14);
+        } else if (npc.stop.id === 'man' || npc.stop.id === 'merchant' || npc.stop.id === 'herbalist') {
           npc.prop.setAngle(work * (npc.stop.id === 'man' ? 8 : 5));
         } else if (npc.stop.id === 'shrine' && work > 0.1) {
           npc.prop.setY(GROUND + 2 - work * 3);

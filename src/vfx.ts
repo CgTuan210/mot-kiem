@@ -40,6 +40,7 @@ interface PixelEffect {
   sprite: Phaser.GameObjects.Image;
   id: PixelEffectId;
   elapsed: number;
+  duration: number;
 }
 
 interface Starburst {
@@ -231,7 +232,7 @@ export class VfxManager {
 
     for (let i = 0; i < PIXEL_EFFECT_POOL_SIZE; i++) {
       const sprite = scene.add.image(0, 0, 'sword-slash', 0).setDepth(31).setVisible(false);
-      this.pixelEffects.push({ sprite, id: 'sword-slash', elapsed: 0 });
+      this.pixelEffects.push({ sprite, id: 'sword-slash', elapsed: 0, duration: 0 });
     }
 
     this.initMotes('forest');
@@ -351,7 +352,7 @@ export class VfxManager {
     this.flashAlpha = Math.max(this.flashAlpha, alpha);
   }
 
-  spawnSlash(x: number, y: number, dir: number, weapon: WeaponId, kind: SlashKind, runeId?: RuneId | null, weaponLevel = 0, route: ComboRoute = 'standard') {
+  spawnSlash(x: number, y: number, dir: number, weapon: WeaponId, kind: SlashKind, runeId?: RuneId | null, weaponLevel = 0, route: ComboRoute = 'standard', cooldown?: number) {
     let scale = 1.24 * WEAPONS[weapon].slashScale;
     let effect: PixelEffectId = 'sword-slash';
     let angle = kind === 'air' ? 18 * dir : kind === 'air2' ? -22 * dir : 0;
@@ -410,7 +411,7 @@ export class VfxManager {
           : step || weapon === 'spear'
             ? WEAPONS[weapon].accentNum
             : undefined;
-    this.spawnPixelEffect(effect, x, y, dir, scale, angle, tint);
+    this.spawnPixelEffect(effect, x, y, dir, scale, angle, tint, cooldown);
     const tier = getWeaponVisualTier(weaponLevel);
     if (tier === 0) return;
     const hue = tint ?? WEAPONS[weapon].accentNum;
@@ -420,12 +421,13 @@ export class VfxManager {
     if (tier === 3 && strong) this.spawnRing(x + dir * 35, y - 33, 48 * scale, hue, 2.5, 0.22);
   }
 
-  spawnPixelEffect(id: PixelEffectId, x: number, y: number, dir = 1, scale = 1, angle = 0, tint?: number) {
+  spawnPixelEffect(id: PixelEffectId, x: number, y: number, dir = 1, scale = 1, angle = 0, tint?: number, cooldown?: number) {
     const effect = this.pixelEffects[this.pixelEffectCursor];
     this.pixelEffectCursor = (this.pixelEffectCursor + 1) % this.pixelEffects.length;
     const def = PIXEL_EFFECTS[id];
     effect.id = id;
     effect.elapsed = 0;
+    effect.duration = cooldown === undefined ? def.duration : Math.min(def.duration, Math.max(0, cooldown));
     effect.sprite
       .setTexture(id, 0)
       .setOrigin(def.x / def.width, def.y / def.height)
@@ -688,7 +690,7 @@ export class VfxManager {
       if (!effect.sprite.visible) continue;
       const def = PIXEL_EFFECTS[effect.id];
       effect.elapsed += dt;
-      const phase = effect.elapsed / def.duration;
+      const phase = effect.duration <= 0 ? 1 : effect.elapsed / effect.duration;
       if (phase >= 1) effect.sprite.setVisible(false);
       else {
         const frame = Math.floor(phase * def.frames);

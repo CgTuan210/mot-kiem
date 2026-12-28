@@ -1,3 +1,6 @@
+import { preloadV5, filterV5 } from './art-v5';
+import { V5_NPCS, V5_NPC_PORTRAITS } from './art-v5-data';
+import { ArtGallery } from './ui/art-gallery';
 import { ArtPilotRig, preloadArtPilot, swingAngle } from './art-pilot';
 import { COMBO_ART } from './combo-visuals';
 import { comboChain, groundComboStep, type ComboRoute } from './combos';
@@ -192,6 +195,8 @@ class Fight extends Phaser.Scene {
   private storyDialogue!: StoryDialogue;
   private audioMixer!: AudioMixer;
   private endingVista!: EndingVista;
+  private artGallery!: ArtGallery;
+  private storyFerry!: Phaser.GameObjects.Image;
   private storyPointGfx!: Phaser.GameObjects.Graphics;
   private storyAction!: Phaser.GameObjects.Text;
   private storyCompanion!: Phaser.GameObjects.Sprite;
@@ -342,6 +347,7 @@ class Fight extends Phaser.Scene {
 
   preload() {
     loadPixelEffects(this);
+    preloadV5(this);
     preloadArtPilot(this);
     this.load.image('east-village', new URL('./assets/east-village.webp', import.meta.url).href);
     this.load.image('sword-courtyard', new URL('./assets/sword-courtyard.webp', import.meta.url).href);
@@ -354,6 +360,7 @@ class Fight extends Phaser.Scene {
       this.sfx.init();
       initIosSystemUi();
       generateAllSprites(this);
+      filterV5(this);
       this.cameras.main.setOrigin(0.5, FLOOR / H);
       this.uiCamera = this.cameras.add(0, 0, W, H, false, 'UI').setOrigin(0, 0);
       this.vfx = new VfxManager(this, this.uiCamera);
@@ -429,11 +436,14 @@ class Fight extends Phaser.Scene {
       this.buildWorldMap();
       this.buildQuickPicker();
       this.buildModals();
+      this.artGallery = new ArtGallery(this);
       this.lobby = new LobbyView(this, this.sfx, (station) => this.interactInLobby(station), () => this.enterMenu());
       this.storyDialogue = new StoryDialogue(this, this.sfx);
       this.audioMixer = new AudioMixer(this, this.sfx);
       this.endingVista = new EndingVista(this);
       this.storyPointGfx = this.add.graphics().setDepth(26);
+      this.storyFerry = this.add.image(336, FLOOR + 2, V5_NPCS.lai).setOrigin(0.5, 1)
+        .setScale(55 / 43).setDepth(25).setVisible(false);
       this.storyCompanion = this.add.sprite(84, FLOOR, ATLAS_KEY, 'p_rogue_sword_idle0').setOrigin(0.5, 0.94)
         .setScale(PLAYER_SCALE * 0.74).setDepth(25).setVisible(false);
       this.storyAction = this.add.text(W / 2, 311, '', {
@@ -559,7 +569,7 @@ class Fight extends Phaser.Scene {
         this.boonModal?.visible ||
         this.storyDialogue?.visible ||
         this.audioMixer?.visible ||
-        this.pickerContainer?.visible
+        this.pickerContainer?.visible || this.artGallery?.visible
     );
   }
 
@@ -879,6 +889,8 @@ class Fight extends Phaser.Scene {
     this.drawPanelFrame(panel, 419, 24, 349, 402, 0x5c5347, 0xc29b65);
     panel.fillStyle(0x303a3c).fillRect(441, 74, 305, 1).fillRect(441, 146, 305, 1);
     add(panel, text(441, 41, 'Trang bị', 22, '#f5e3ba', true));
+    const inventory = button(700, 53, 90, 30, 0x27343b, 0xc29b65, () => this.artGallery.show());
+    add(inventory, text(700, 53, 'KHO ĐỒ', 12, '#ead5aa', true).setOrigin(0.5));
     add(text(441, 82, 'NHÂN VẬT', 10, '#bca17b', true).setLetterSpacing(1));
     this.menuSkinName = text(441, 98, '', 17, '#f4ead9', true);
     this.menuSkinDesc = text(441, 122, '', 11, '#c6d8d1');
@@ -1436,6 +1448,8 @@ class Fight extends Phaser.Scene {
     this.drawnStoryPoints = undefined;
     this.drewStoryTrade = false;
     this.storyCompanion.setVisible(false);
+    this.storyFerry.setVisible(false);
+    this.artGallery.hide();
     this.storyAction.setVisible(false);
     this.audioMixer.hide();
     this.endingVista.hide();
@@ -1507,7 +1521,10 @@ class Fight extends Phaser.Scene {
     this.clearActiveTouches();
     this.lobby.clearTouch();
     this.resetBuffers();
-    this.storyDialogue.open(pages, after);
+    this.storyDialogue.open(pages.map(page => {
+      const texture = V5_NPC_PORTRAITS[page.name];
+      return !page.portrait && texture ? { ...page, portrait: { texture, frame: '__BASE' } } : page;
+    }), after);
   }
 
   private villageQuest(name: string, quest: JourneyQuest, offer: string, turnIn: string, voice?: DialoguePage['voice']) {
@@ -1572,16 +1589,16 @@ class Fight extends Phaser.Scene {
       }
       case 'merchant':
       case 'man': {
-        const goods = `Thuốc hồi 20 HP. Đồng ${s.coins} · Thuốc ${s.tonic}/10.`;
+        const goods = `Thuốc hồi 20 HP. Xu ${s.coins} · Thuốc ${s.tonic}/10.`;
         const line = station.id === 'man' ? (s.endings.includes('reunion') ? 'Con về rồi. Chén của con ở đây.' :
           chapters >= 5 ? 'Mẹ vẫn để sẵn một chén, mong có ngày con về.' : 'Ngồi xuống uống ngụm nước đã.') :
           chapters >= 4 ? 'Ta giữ gùi cạnh cửa. Những món trong đó phải về đúng người.' : 'Đường trên núi dài. Mang theo chút thuốc.';
         const choices: DialogueOption[] = [];
-        if (exchangeTonic(s, true) !== s) choices.push({ label: 'Mua · 4 đồng', choose: () => {
+        if (exchangeTonic(s, true) !== s) choices.push({ label: 'Mua · 4 Xu', choose: () => {
           this.storeStory(exchangeTonic(s, true));
           this.interactInLobby(station);
         } });
-        if (exchangeTonic(s, false) !== s) choices.push({ label: 'Bán · 2 đồng', choose: () => {
+        if (exchangeTonic(s, false) !== s) choices.push({ label: 'Bán · 2 Xu', choose: () => {
           this.storeStory(exchangeTonic(s, false));
           this.interactInLobby(station);
         } });
@@ -1628,6 +1645,16 @@ class Fight extends Phaser.Scene {
         } else this.talk([{ name, voice: 'ha', line: outcome }]);
         return;
       }
+      case 'den':
+        this.talk([{ name, voice: 'lantern', line: s.lanternCompanion ? 'Em còn nhớ đường tới những ngọn đèn.' : 'Cho em soi đường cùng nhé?',
+          choices: s.lanternCompanion ? undefined : [
+            { label: 'Đi cùng nhau', choose: () => this.storeStory({ ...s, lanternCompanion: true }) },
+            { label: 'Để sau', choose: () => {} },
+          ] }]);
+        return;
+      case 'nameless':
+        this.talk([{ name, voice: 'nameless', line: 'Giọng của Vực Quên' }]);
+        return;
       case 'laomuc':
         this.villageQuest(name, 'paintings', `Tìm giúp ta sáu mảnh tranh trong Lò Nham (${countItems(s, 'painting')}/6).`,
           'Giờ ta có thể ghép lại khuôn mặt làng mình đã quên.');
@@ -1806,6 +1833,7 @@ class Fight extends Phaser.Scene {
     else if (this.storyCompanion.visible) this.storyCompanion.setVisible(false);
     if (this.g.mode !== 'chronicle' || this.g.state === 'won' || this.g.state === 'lost') {
       this.storyAction.setVisible(false);
+      this.storyFerry.setVisible(false);
       if (this.drawnStoryPoints || this.drewStoryTrade) {
         this.drawnStoryPoints = undefined;
         this.drewStoryTrade = false;
@@ -1816,6 +1844,7 @@ class Fight extends Phaser.Scene {
     const points = this.scenePoints();
     const gfx = this.storyPointGfx;
     const trade = this.canTradeMemory();
+    this.storyFerry.setVisible(trade);
     if (points !== this.drawnStoryPoints || trade !== this.drewStoryTrade) {
       this.drawnStoryPoints = points;
       this.drewStoryTrade = trade;
@@ -1826,7 +1855,7 @@ class Fight extends Phaser.Scene {
         gfx.lineStyle(1, color, 0.9).strokeRect(point.x - 8, FLOOR - 19, 16, 19);
         gfx.fillStyle(color, 0.95).fillRect(point.x - 2, FLOOR - 15, 4, 7);
       }
-      if (trade) gfx.fillStyle(0xe1b570).fillRect(331, FLOOR - 46, 10, 45);
+
     }
     const action = this.storyInteraction(points);
     const descriptions = { burial: 'An táng', lantern: 'Đèn hồn', painting: 'Nhặt mảnh tranh',
@@ -1854,9 +1883,15 @@ class Fight extends Phaser.Scene {
     const moving = Math.abs(x - from) > 0.05;
     const pose = moving ? `run${Math.floor(this.animTime * 8) % 4}` : `idle${Math.floor(this.animTime * 2) % 2}`;
     const frame = `p_${escort ? 'knight' : 'rogue'}_sword_${pose}`;
-    if (this.storyCompanion.frame.name !== frame) this.storyCompanion.setFrame(frame);
-    this.storyCompanion.setTint(lantern ? 0xffc262 : 0xffffff)
-      .setAlpha(lantern ? 0.72 : 1).setPosition(x, lantern ? FLOOR - 5 + Math.sin(this.animTime * 4) * 3 : FLOOR)
+    if (lantern) {
+      if (this.storyCompanion.texture.key !== V5_NPCS.den) this.storyCompanion.setTexture(V5_NPCS.den);
+      this.storyCompanion.setOrigin(0.5, 1).setScale(43 / 39).clearTint();
+    } else {
+      if (this.storyCompanion.texture.key !== ATLAS_KEY) this.storyCompanion.setTexture(ATLAS_KEY, frame);
+      else if (this.storyCompanion.frame.name !== frame) this.storyCompanion.setFrame(frame);
+      this.storyCompanion.setOrigin(0.5, 0.94).setScale(PLAYER_SCALE * 0.74).clearTint();
+    }
+    this.storyCompanion.setAlpha(1).setPosition(x, lantern ? FLOOR - 5 + Math.sin(this.animTime * 4) * 3 : FLOOR)
       .setFlipX(p.x < x);
   }
 
@@ -2132,6 +2167,7 @@ class Fight extends Phaser.Scene {
         return;
       }
       if (e.code === 'Escape' && this.audioMixer.visible) this.audioMixer.hide();
+      if (this.artGallery.visible) { if (e.code === 'Escape') this.artGallery.hide(); return; }
       if (this.isAnyModalOpen()) return;
       if (e.code === 'KeyP' && this.uiMode === 'play') this.interactInStage();
       if (e.code === 'Enter' && this.uiMode === 'play') this.tryAdvanceEndState();
@@ -2471,7 +2507,7 @@ class Fight extends Phaser.Scene {
         case 'slash': {
           const sk = e.slashKind ?? 'combo1';
           this.sfx.slash(this.g.weaponId, sk);
-          this.vfx.spawnSlash(p.x + dir * 10, p.y + 2, dir, this.g.weaponId, sk, rune, this.g.weaponLevel, e.comboRoute);
+          this.vfx.spawnSlash(p.x + dir * 10, p.y + 2, dir, this.g.weaponId, sk, rune, this.g.weaponLevel, e.comboRoute, p.slashCd);
           if (e.comboBeat === 3 || (e.comboBeat === 1 && e.comboRoute === 'advance')) {
             const move = comboChain(weapon.id, e.comboRoute ?? 'standard')[e.comboBeat - 1];
             this.vfx.spawnText(p.x, p.y - 69, move.name, weapon.accentHex, 15, true, 0.55);
@@ -3033,6 +3069,7 @@ class Fight extends Phaser.Scene {
       this.animTime += rawDt;
       this.storyDialogue.update(rawDt);
       this.endingVista.update(rawDt);
+      this.artGallery.update(rawDt);
 
       if (this.tipT > 0) {
         this.tipT = Math.max(0, this.tipT - rawDt);
@@ -3051,7 +3088,7 @@ class Fight extends Phaser.Scene {
             const art = COMBO_ART[move.motion];
             const elapsed = this.menuComboTime - index * interval;
             const effect = PIXEL_EFFECTS[art.effect];
-            const frame = Math.floor(elapsed / effect.duration * effect.frames);
+            const frame = Math.floor(elapsed / Math.min(effect.duration, interval) * effect.frames);
             const active = frame < effect.frames;
             pose = elapsed < interval * 0.65 ? `strike_${move.motion}` : index === 2 ? 'slashFollow' : pose;
             this.menuFx.setVisible(active);
@@ -3403,6 +3440,17 @@ class Fight extends Phaser.Scene {
     this.pilotBoss?.hide();
     if (!this.g.bossActive || this.g.state === 'stageClear') {
       this.bossSprite.setVisible(false);
+    } else if (this.g.mode === 'chronicleNgPlus') {
+      const breath = Math.sin(this.animTime * 3) * 0.025;
+      const ready = b.phase === 'windup' ? 1 - b.t / Math.max(0.01, b.windupMax) : 0;
+      const size = 1.45;
+      this.bossSprite.setTexture(V5_NPCS.nameless).setOrigin(0.5, 1)
+        .setVisible(true).setPosition(b.x, b.y + 2).setFlipX(b.dir < 0)
+        .setScale(size * this.bSquashX * (1 - breath), size * this.bSquashY * (1 + breath))
+        .setAngle(b.phase === 'stagger' ? -b.dir * 8 : b.phase === 'attack' ? b.dir * 8 : -b.dir * 6 * ready)
+        .setAlpha(b.phase === 'feint' ? 0.65 : 1);
+      if (b.hitFlash > 0) this.bossSprite.setTintFill(0xfff9ec);
+      else this.bossSprite.setTint(b.chillT > 0 ? 0x99e9f2 : b.burnStacks > 0 ? 0xffc078 : 0xffffff);
     } else if (b.id === 'rust_knight' && this.pilotBoss) {
       const breathe = Math.sin(this.animTime * 3) * 0.014;
       const ready = b.phase === 'windup' ? 1 - b.t / Math.max(0.01, b.windupMax) : 0;
@@ -3450,11 +3498,14 @@ class Fight extends Phaser.Scene {
                 : 'attack_slash'
               : 'idle0';
         const frame = `boss_${b.id}_${pose}`;
-        if (sp.frame.name !== frame) sp.setFrame(frame);
+        const nameless = this.g.mode === 'chronicleNgPlus';
+        if (nameless) sp.setTexture(V5_NPCS.nameless).setOrigin(0.5, 1);
+        else if (sp.texture.key !== BOSS_ATLAS_KEY) sp.setTexture(BOSS_ATLAS_KEY, frame).setOrigin(0.5, 0.94);
+        else if (sp.frame.name !== frame) sp.setFrame(frame);
         sp.setVisible(true)
           .setPosition(cl.x, cl.y + 2)
           .setFlipX(cl.dir < 0)
-          .setScale(bCfg.scale * ATLAS_SPRITE_SCALE)
+          .setScale(nameless ? 1.45 : bCfg.scale * ATLAS_SPRITE_SCALE)
           .setAlpha(0.42 + 0.14 * Math.sin(this.animTime * 18 + cl.id));
         if (cl.hitFlash > 0) sp.setTintFill(0xfff9ec);
         else sp.setTint(0xb197fc);
