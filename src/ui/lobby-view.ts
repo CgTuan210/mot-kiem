@@ -50,6 +50,11 @@ export class LobbyView {
   private motes: Phaser.GameObjects.Graphics;
   private flames: Phaser.GameObjects.Image[];
   private sparks: Phaser.GameObjects.Image;
+  private portalRift: Phaser.GameObjects.Image;
+  private portalBurst: Phaser.GameObjects.Image;
+  private portalEnterT = 0;
+  private portalPendingStop?: VillageStop;
+  private portalPendingCb?: (station: VillageStop) => void;
   private hero: Phaser.GameObjects.Sprite;
   private shadow: Phaser.GameObjects.Ellipse;
   private monument: Phaser.GameObjects.Sprite;
@@ -105,7 +110,11 @@ export class LobbyView {
     const ember = PIXEL_EFFECTS['rune-ember'];
     this.sparks = scene.add.image(189, GROUND - 44, 'rune-ember', 0)
       .setOrigin(ember.x / ember.width, ember.y / ember.height).setScale(0.44).setVisible(false);
-    this.world.add([...this.flames, this.sparks]);
+    const pLoop = PIXEL_EFFECTS['portal-loop'];
+    this.portalRift = scene.add.image(1500, GROUND - 2, 'portal-loop', 0)
+      .setOrigin(pLoop.x / pLoop.width, pLoop.y / pLoop.height)
+      .setScale(0.92).setTint(0x63e6be).setAlpha(0.92);
+    this.world.add([...this.flames, this.sparks, this.portalRift]);
 
     for (const stop of VILLAGE_STOPS) {
       let prop: Phaser.GameObjects.Image | undefined;
@@ -130,7 +139,11 @@ export class LobbyView {
     this.hero = scene.add.sprite(this.x, GROUND, ATLAS_KEY, 'p_knight_sword_idle0').setOrigin(0.5, 0.94).setScale(PLAYER_SCALE);
     this.monument = scene.add.sprite(1110, GROUND, ATLAS_KEY, 'p_ironclad_greatsword_idle0').setOrigin(0.5, 0.94)
       .setScale(PLAYER_SCALE * 1.21).setTint(0x8cb0a2).setVisible(false);
-    this.world.add([this.monument, this.shadow, this.hero]);
+    const pEnter = PIXEL_EFFECTS['portal-enter'];
+    this.portalBurst = scene.add.image(1500, GROUND + 4, 'portal-enter', 0)
+      .setOrigin(pEnter.x / pEnter.width, pEnter.y / pEnter.height)
+      .setScale(1.0).setTint(0x63e6be).setVisible(false);
+    this.world.add([this.monument, this.shadow, this.hero, this.portalBurst]);
 
     this.header = scene.add.rectangle(0, 0, W, 65, 0x0b111a, 0.86).setOrigin(0);
     this.footer = scene.add.rectangle(0, 360, W, H - 360, 0x101720, 0.92).setOrigin(0);
@@ -195,6 +208,10 @@ export class LobbyView {
     this.cameraX = targetVillageCamera(this.x, this.viewportWidth, this.viewportInset);
     this.world.setX(-this.cameraX);
     this.active = undefined;
+    this.portalEnterT = 0;
+    this.portalPendingStop = undefined;
+    this.portalPendingCb = undefined;
+    this.portalBurst.setVisible(false);
     this.refresh(story);
     this.clearTouch();
     this.container.setVisible(true);
@@ -236,9 +253,17 @@ export class LobbyView {
   }
 
   interact(callback: (station: VillageStop) => void) {
+    if (this.portalEnterT > 0) return;
     if (!this.active || !stopAvailable(this.active, this.story)) return;
     this.clearTouch();
     this.audio.uiClick();
+    if (this.active.id === 'portal') {
+      this.portalEnterT = 0.24;
+      this.portalPendingStop = this.active;
+      this.portalPendingCb = callback;
+      this.portalBurst.setPosition(this.x, GROUND + 4).setFrame(0).setVisible(true);
+      return;
+    }
     callback(this.active);
   }
 
@@ -252,6 +277,22 @@ export class LobbyView {
     lightEffects: boolean,
     online?: OnlineLobbyClient,
   ) {
+    if (this.portalEnterT > 0) {
+      this.portalEnterT -= dt;
+      const enterDef = PIXEL_EFFECTS['portal-enter'];
+      const phase = Math.max(0, Math.min(1, 1 - this.portalEnterT / 0.24));
+      const frame = Math.min(enterDef.frames - 1, Math.floor(phase * enterDef.frames));
+      if (Number(this.portalBurst.frame.name) !== frame) this.portalBurst.setFrame(frame);
+      if (this.portalEnterT <= 0) {
+        this.portalBurst.setVisible(false);
+        const stop = this.portalPendingStop;
+        const cb = this.portalPendingCb;
+        this.portalPendingStop = undefined;
+        this.portalPendingCb = undefined;
+        if (stop && cb) cb(stop);
+      }
+      return;
+    }
     const dir = keyboard || this.touchDirection;
     const running = sprint || this.running;
     const oldX = this.x;
@@ -369,6 +410,12 @@ export class LobbyView {
     const tick = Math.floor(time * (lightEffects ? 8 : 12));
     if (tick === this.ambienceTick) return;
     this.ambienceTick = tick;
+    const showPortal = this.cameraX + this.viewportWidth > 1410;
+    this.portalRift.setVisible(showPortal);
+    if (showPortal) {
+      const pIdx = Math.floor(time * (lightEffects ? 8 : 12)) % PIXEL_EFFECTS['portal-loop'].frames;
+      if (Number(this.portalRift.frame.name) !== pIdx) this.portalRift.setFrame(pIdx);
+    }
     for (const [i, flame] of this.flames.entries()) {
       const index = Math.floor(time * 8 + i * 3) % PIXEL_EFFECTS['courtyard-torch'].frames;
       if (Number(flame.frame.name) !== index) flame.setFrame(index);

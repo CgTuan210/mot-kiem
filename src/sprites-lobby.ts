@@ -1,34 +1,104 @@
 import { PixelBuf } from './pixel-buf';
 
+export function drawPortalRunes(): PixelBuf {
+  const b = new PixelBuf(96, 116);
+  // Left & right carved pillar rune strips (tintable per biome)
+  for (const x of [20, 74]) {
+    b.rect(x, 51, 2, 7, '#e6fcf5');
+    b.px(x - 1, 54, '#e6fcf5');
+    b.px(x + 2, 54, '#e6fcf5');
+    b.rect(x, 63, 2, 9, '#e6fcf5');
+    b.px(x + 2, 66, '#e6fcf5');
+    b.px(x - 1, 69, '#e6fcf5');
+    b.rect(x, 78, 2, 8, '#e6fcf5');
+    b.px(x - 1, 82, '#e6fcf5');
+    b.px(x + 2, 80, '#e6fcf5');
+    b.rect(x, 91, 2, 5, '#e6fcf5');
+  }
+  // Lintel keystone seal
+  b.rect(45, 31, 6, 6, '#ffffff');
+  b.rect(46, 32, 4, 4, '#243c4a');
+  b.rect(47, 33, 2, 2, '#e6fcf5');
+  b.px(37, 34, '#e6fcf5');
+  b.px(58, 34, '#e6fcf5');
+  return b;
+}
+
 export function drawLobbyStation(id: 'forge' | 'skills' | 'codex' | 'portal', striking = false): PixelBuf {
+  if (id === 'portal') {
+    const b = new PixelBuf(96, 116);
+    const ink = '#0b0e18';
+    // Ground contact shadow
+    b.ellipse(48, 111, 41, 4, '#080b14');
+
+    // Stepped stone threshold base
+    b.gradRect(7, 106, 82, 6, '#232938', '#3c4559', '#556178');
+    b.rect(10, 106, 76, 1, '#8492a6');
+    b.gradRect(12, 101, 72, 5, '#283042', '#465066', '#626f87');
+    b.rect(14, 101, 68, 1, '#94a2b8');
+
+    // Two carved stone pillars framing a completely transparent hollow center (x=28..67, y=42..101)
+    for (const [x, litSide] of [[14, 14], [68, 68]] as const) {
+      b.gradRect(x, 42, 14, 59, '#252c3b', '#3f495e', '#5a6780');
+      // Inner bevel facing the doorway
+      b.rect(x === 14 ? x + 12 : x, 42, 2, 59, '#1b202e');
+      // Sun/moon highlight edge on top-left
+      b.rect(litSide, 42, 2, 59, '#7a879e');
+      // Carved stone plinth & capital bands
+      b.gradRect(x - 2, 95, 18, 6, '#222836', '#4a5469', '#6e7b94');
+      b.rect(x - 2, 95, 18, 1, '#9aa8bd');
+      b.gradRect(x - 2, 41, 18, 6, '#242b3b', '#4d586e', '#76849e');
+      b.rect(x - 2, 41, 18, 1, '#a9b6cc');
+      // Decorative stone rings mid-pillar
+      b.rect(x - 1, 72, 16, 2, '#222938');
+      b.rect(x - 1, 74, 16, 1, '#7c89a1');
+      // Subtle moss tufts at pillar base
+      b.rect(x + 1, 98, 4, 3, '#335940');
+      b.rect(x + 3, 97, 3, 2, '#4d8058');
+      b.rect(x + 8, 99, 4, 2, '#2d4d38');
+    }
+
+    // Main horizontal stone lintel beam + carved brackets
+    b.gradRect(10, 30, 76, 12, '#232938', '#424c63', '#606d87');
+    b.rect(10, 39, 76, 3, '#171c29');
+    b.rect(12, 30, 72, 2, '#8b99b0');
+    // Keystone medallion center
+    b.gradRect(42, 28, 12, 13, '#2b3242', '#525f78', '#7d8ca6');
+    b.rect(43, 29, 10, 1, '#b8c4d9');
+
+    // Lower upturned curved Eastern roof eaves
+    b.gradRect(4, 24, 88, 7, '#1b2633', '#2d4152', '#3f5b6e');
+    b.tri(4, 24, 16, 24, 1, 18, '#2d4152');
+    b.tri(92, 24, 80, 24, 95, 18, '#2d4152');
+    b.line(1, 18, 15, 24, '#7ba3ab', 1);
+    b.line(95, 18, 81, 24, '#7ba3ab', 1);
+    for (let tx = 8; tx < 88; tx += 6) {
+      b.rect(tx, 29, 3, 2, '#131b26');
+      b.rect(tx + 1, 25, 1, 4, '#5a7e8f');
+    }
+
+    // Upper stepped roof ridge & upturned corner finials
+    b.gradRect(15, 16, 66, 8, '#1a2530', '#2b3f50', '#446375');
+    b.tri(15, 16, 28, 16, 10, 10, '#365063');
+    b.tri(81, 16, 68, 16, 86, 10, '#365063');
+    b.line(10, 10, 27, 16, '#8fb8bd', 1);
+    b.line(86, 10, 69, 16, '#8fb8bd', 1);
+    // Ridge beam + central stone ornament
+    b.rect(19, 13, 58, 3, '#3c4c5e');
+    b.rect(19, 13, 58, 1, '#9ab5bf');
+    b.tri(42, 13, 54, 13, 48, 5, '#596d82');
+    b.rect(47, 7, 2, 5, '#a8c2cc');
+
+    b.rimLight('#b8d6db', 0.2);
+    b.outline(ink);
+    return b;
+  }
+
   const b = new PixelBuf(96, 108);
   const ink = '#101422';
   b.ellipse(48, 100, 37, 4, '#101422');
 
-  if (id === 'portal') {
-    b.ellipse(48, 47, 35, 36, '#28354b');
-    b.rect(13, 47, 71, 48, '#28354b');
-    b.ellipse(48, 49, 26, 29, '#224961');
-    b.rect(22, 49, 53, 43, '#224961');
-    b.ellipse(48, 53, 20, 26, '#438199');
-    b.rect(28, 53, 41, 37, '#438199');
-    b.ellipse(49, 59, 14, 26, '#75bdc5');
-    b.rect(41, 62, 16, 29, '#75bdc5');
-    for (let k = 0; k < 9; k++) {
-      const a = Math.PI + k * Math.PI / 8;
-      const x = 48 + Math.cos(a) * 31;
-      const y = 47 + Math.sin(a) * 31;
-      b.line(x, y, x - Math.cos(a) * 7, y - Math.sin(a) * 7, '#a59271', 2);
-    }
-    for (const x of [15, 76]) {
-      b.gradRect(x, 48, 6, 42, '#323950', '#77736b', '#414c57');
-      b.rect(x - 2, 68, 11, 3, '#aa967b');
-    }
-    b.rect(8, 91, 80, 8, '#303a4c');
-    b.rect(12, 92, 72, 2, '#8b8681');
-    b.line(49, 40, 44, 74, '#c7eee0', 2);
-    b.line(57, 50, 53, 81, '#a3ded8');
-  } else if (id === 'codex') {
+  if (id === 'codex') {
     b.tri(18, 94, 40, 41, 75, 94, ink);
     b.tri(35, 93, 42, 39, 70, 50, '#556177');
     b.tri(35, 93, 70, 50, 76, 93, '#343d56');

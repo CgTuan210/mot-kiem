@@ -39,4 +39,16 @@ describe('iOS Capacitor 8.7.2 & Xcode 27.2 config guards', () => {
     const podfile = read('ios/App/Podfile');
     expect(podfile).toContain("platform :ios, '15.0'");
   });
+
+  it('Info.plist và SceneDelegate đăng ký và chuyển tiếp deep link motkiem:// cho Telegram OAuth', () => {
+    const plist = read('ios/App/App/Info.plist');
+    expect(plist).toContain('<key>CFBundleURLTypes</key>');
+    expect(plist).toContain('<string>motkiem</string>');
+    const scene = read('ios/App/App/SceneDelegate.swift');
+    expect(scene).toContain('motkiem:deeplink');
+    expect(scene).toContain('__motkiemDeepLink');
+    const worker = read('worker/src/index.ts');
+    expect(worker).toContain("const IOS_OAUTH_REDIRECT = 'motkiem://auth';");
+    expect(worker).toContain("url.searchParams.get('app') === 'ios'");
+  });
 });

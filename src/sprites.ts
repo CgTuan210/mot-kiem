@@ -3,7 +3,7 @@ import { COMBO_ART, COMBO_MOTIONS } from './combo-visuals';
 import type { ComboMotion } from './combos';
 import { ENEMY_KINDS } from './enemies';
 import { LOBBY_STATIONS } from './lobby';
-import { drawLobbyStation } from './sprites-lobby';
+import { drawLobbyStation, drawPortalRunes } from './sprites-lobby';
 import { PixelBuf, SPRITE_DENSITY, mix, shade } from './pixel-buf';
 import { createSpriteAtlas, type SpriteFrame } from './sprite-atlas';
 import { SKIN_LIST, type SkinConfig } from './skins';
@@ -34,6 +34,10 @@ export type PlayerPose =
   | 'landing'
   | 'charge'
   | 'skill'
+  | 'windup_high'
+  | 'windup_low'
+  | 'skill_cast'
+  | 'skill_slam'
   | 'air'
   | 'dashThrust'
   | 'block'
@@ -58,6 +62,10 @@ export const PLAYER_POSES: PlayerPose[] = [
   'landing',
   'charge',
   'skill',
+  'windup_high',
+  'windup_low',
+  'skill_cast',
+  'skill_slam',
   'air',
   'dashThrust',
   'block',
@@ -187,21 +195,32 @@ function drawPlayerPose(skin: SkinConfig, weapon: WeaponId | null, pose: PlayerP
   const b = new PixelBuf(80, 52);
   const strike = pose.startsWith('strike_') ? COMBO_ART[pose.slice(7) as ComboMotion] : undefined;
   const bob = strike?.crouch ?? (
-    pose === 'idle1' ? 1 : pose === 'run1' || pose === 'run3' ? -1 : pose === 'hurt' ? 1 : pose === 'charge' ? 2 : pose === 'landing' ? 3 : pose === 'slashFollow' ? 1 : 0);
+    pose === 'idle1' ? 1
+      : pose === 'run1' || pose === 'run3' || pose === 'windup_high' ? -1
+        : pose === 'hurt' ? 1
+          : pose === 'charge' || pose === 'windup_low' ? 2
+            : pose === 'landing' ? 3
+              : pose === 'skill_slam' ? 4
+                : pose === 'slashFollow' ? 1
+                  : 0);
   const lean = strike?.lean ?? (
-    pose === 'dash' || pose === 'dashThrust' || pose === 'skill'
+    pose === 'dash' || pose === 'dashThrust' || pose === 'skill' || pose === 'skill_slam'
       ? 5
-      : pose === 'run0' || pose === 'run2'
-        ? 2
-        : pose === 'slash0' || pose === 'slash2' || pose === 'slashFollow' || pose === 'parry'
-          ? 3
-          : pose === 'slash1'
-            ? 2
-            : pose === 'hurt' || pose === 'charge'
-              ? -2
-              : pose === 'block'
-                ? -1
-                : 0);
+      : pose === 'skill_cast'
+        ? 4
+        : pose === 'run0' || pose === 'run2'
+          ? 2
+          : pose === 'slash0' || pose === 'slash2' || pose === 'slashFollow' || pose === 'parry'
+            ? 3
+            : pose === 'slash1'
+              ? 2
+              : pose === 'windup_high' || pose === 'windup_low'
+                ? -3
+                : pose === 'hurt' || pose === 'charge'
+                  ? -2
+                  : pose === 'block'
+                    ? -1
+                    : 0);
 
   const cx = 38 + lean;
   const footY = 48;
@@ -215,13 +234,15 @@ function drawPlayerPose(skin: SkinConfig, weapon: WeaponId | null, pose: PlayerP
   const capeHi = mix(skin.capeLight, '#ffffff', 0.25);
 
   const capeLen =
-    strike ? 15 : pose === 'dash' || pose === 'dashThrust' || pose === 'skill'
-      ? 18
-      : pose === 'run0' || pose === 'run2' || pose === 'slash2'
-        ? 15
-        : pose === 'air' || pose === 'jump'
-          ? 12
-          : 10;
+    strike ? 15
+      : pose === 'skill_cast' ? 19
+        : pose === 'dash' || pose === 'dashThrust' || pose === 'skill' || pose === 'skill_slam'
+          ? 18
+          : pose === 'run0' || pose === 'run2' || pose === 'slash2' || pose === 'windup_high' || pose === 'windup_low'
+            ? 15
+            : pose === 'air' || pose === 'jump'
+              ? 12
+              : 10;
   const capeDrop = pose === 'dash' || pose === 'dashThrust' ? 2 : pose === 'jump' ? 7 : pose === 'idle1' ? 13 : 11;
   b.tri(cx - 2, shY + 1, cx - 3 - capeLen, shY + capeDrop + 1, cx - 5 - capeLen * 0.55, shY + capeDrop + 11, capeFold);
   b.tri(cx - 2, shY + 1, cx - 2 - capeLen, shY + capeDrop - 1, cx - 4 - capeLen * 0.4, shY + capeDrop + 7, skin.capeDark);
@@ -230,15 +251,19 @@ function drawPlayerPose(skin: SkinConfig, weapon: WeaponId | null, pose: PlayerP
 
   if (weapon === 'dualblades' && pose !== 'block') {
     const offAng = strike?.offHandAngle ?? (
-      pose === 'dashThrust' || pose === 'skill'
+      pose === 'dashThrust' || pose === 'skill' || pose === 'skill_cast'
         ? 0.05
-        : pose === 'slash0' || pose === 'charge'
+        : pose === 'slash0' || pose === 'charge' || pose === 'windup_high'
           ? -2.3
-          : pose === 'slash1'
-            ? 0.35
-            : pose === 'slash2' || pose === 'parry'
-              ? -0.25
-              : 2.55);
+          : pose === 'windup_low'
+            ? 2.85
+            : pose === 'skill_slam'
+              ? 1.15
+              : pose === 'slash1'
+                ? 0.35
+                : pose === 'slash2' || pose === 'parry'
+                  ? -0.25
+                  : 2.55);
     drawWeapon(b, weapon, cx - 3, shY + 5, offAng, skin, true);
   }
 
@@ -270,10 +295,10 @@ function drawPlayerPose(skin: SkinConfig, weapon: WeaponId | null, pose: PlayerP
   } else if (pose === 'fall') {
     drawLeg(cx - 1, hipY, cx - 5, footY - 1, skin.armorDark, skin.armorMid);
     drawLeg(cx + 2, hipY, cx + 6, footY - 6, skin.armorMid, skin.armorLight);
-  } else if (pose === 'dash' || pose === 'dashThrust' || pose === 'skill') {
+  } else if (pose === 'dash' || pose === 'dashThrust' || pose === 'skill' || pose === 'skill_cast' || pose === 'skill_slam') {
     drawLeg(cx - 2, hipY, cx - 12, footY - 2, skin.armorDark, skin.armorMid);
     drawLeg(cx + 1, hipY, cx + 7, footY - 1, skin.armorMid, skin.armorLight);
-  } else if (pose === 'slash0' || pose === 'slash1' || pose === 'slash2' || pose === 'parry' || pose === 'charge') {
+  } else if (pose === 'slash0' || pose === 'slash1' || pose === 'slash2' || pose === 'parry' || pose === 'charge' || pose === 'windup_high' || pose === 'windup_low') {
     drawLeg(cx - 2, hipY, cx - 8, footY, skin.armorDark, skin.armorMid);
     drawLeg(cx + 2, hipY, cx + 8, footY, skin.armorMid, skin.armorLight);
   } else if (pose === 'block') {
@@ -351,6 +376,14 @@ function drawPlayerPose(skin: SkinConfig, weapon: WeaponId | null, pose: PlayerP
     drawWeapon(b, weapon, cx + 4, shY + 4, 2.05, skin);
   } else if (pose === 'charge') {
     drawWeapon(b, weapon, cx - 4, shY + 2, -2.4, skin);
+  } else if (pose === 'windup_high') {
+    drawWeapon(b, weapon, cx - 4, shY - 3, -2.35, skin);
+  } else if (pose === 'windup_low') {
+    drawWeapon(b, weapon, cx - 5, shY + 8, 2.75, skin);
+  } else if (pose === 'skill_cast') {
+    drawWeapon(b, weapon, cx + 9, shY + 2, -0.25, skin);
+  } else if (pose === 'skill_slam') {
+    drawWeapon(b, weapon, cx + 8, shY + 9, 1.25, skin);
   } else if (pose === 'slash0') {
     drawWeapon(b, weapon, cx + 8, shY + 4, 0.25, skin);
   } else if (pose === 'slash1') {
@@ -563,6 +596,7 @@ export function generateAllSprites(scene: Phaser.Scene) {
     }
 
     entries.push({ key: 'lobby_forge_strike', buf: drawLobbyStation('forge', true) });
+    entries.push({ key: 'lobby_portal_runes', buf: drawPortalRunes() });
     entries.push({ key: 'savepoint_off', buf: drawSavepoint(false) });
     entries.push({ key: 'savepoint_on', buf: drawSavepoint(true) });
     entries.push({ key: 'chest_closed', buf: drawChest(false) });

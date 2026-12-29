@@ -2386,9 +2386,12 @@ export function step(g: Game, i: Input, dt: number): GameEvent[] {
           }
           if (e.t <= 0 && dist <= cfg.atkRange) {
             if (e.kind === 'assassin') {
+              const oldX = e.x;
               e.x = clampX(p.x - p.face * 74, 34);
               e.dir = p.x >= e.x ? 1 : -1;
               e.stealthT = 0.25;
+              ev.push({ type: 'enemyBlink', x: oldX, y: e.y, dir: e.dir, source: 'assassin', affix: e.eliteAffix });
+              ev.push({ type: 'enemyBlink', x: e.x, y: e.y, dir: e.dir, source: 'assassin', affix: e.eliteAffix });
             }
             e.phase = 'windup';
             e.t = Math.max(0.28, cfg.windup / windupMult);
@@ -2411,6 +2414,7 @@ export function step(g: Game, i: Input, dt: number): GameEvent[] {
           e.phase = 'attack';
           e.t = cfg.atkDur;
           e.attackHitDone = false;
+          ev.push({ type: 'enemyAttack', x: e.x, y: e.y, dir: e.dir, source: e.kind, affix: e.eliteAffix, unblockable: e.unblockable });
           if (e.kind === 'archer') {
             spawnProj(g, { owner: 'boss', kind: 'bolt', x: e.x + e.dir * 20, y: e.aimY + 5, vx: e.dir * cfg.projSpeed, vy: 0, w: 22, h: 10, dmg: cfg.dmg, life: 2.2, sourceEnemyId: e.id });
             ev.push({ type: 'boltShot', x: e.x + e.dir * 18, y: e.aimY, dir: e.dir });
@@ -2524,10 +2528,14 @@ export function step(g: Game, i: Input, dt: number): GameEvent[] {
     hz.life -= dt;
     if (hz.delay > 0) {
       hz.delay = Math.max(0, hz.delay - dt);
-      if (hz.delay <= 0 && hz.kind === 'bomb' && !hz.detonated) {
-        hz.detonated = true;
-        hz.life = Math.min(hz.life, 0.22);
-        ev.push({ type: 'eliteExplode', x: hz.x, y: FLOOR - 36, affix: 'explosive' });
+      if (hz.delay <= 0) {
+        if (hz.kind === 'bomb' && !hz.detonated) {
+          hz.detonated = true;
+          hz.life = Math.min(hz.life, 0.22);
+          ev.push({ type: 'eliteExplode', x: hz.x, y: FLOOR - 36, affix: 'explosive' });
+        } else if (hz.kind !== 'bomb' && hz.kind !== 'warning') {
+          ev.push({ type: 'hazardErupt', x: hz.x, y: hz.y, label: hz.kind, unblockable: hz.unblockable });
+        }
       }
     } else {
       hz.tickCd = Math.max(0, hz.tickCd - dt);

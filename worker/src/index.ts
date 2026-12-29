@@ -44,19 +44,32 @@ interface DiscoveryDoc {
   jwks_uri: string;
 }
 
-function corsHeaders(env: Env): Record<string, string> {
+const IOS_OAUTH_REDIRECT = 'motkiem://auth';
+const EXTRA_ALLOWED_ORIGINS = [
+  'https://mot-kiem.motkiem.workers.dev',
+  'capacitor://localhost',
+  'https://localhost',
+  'http://localhost:5173',
+];
+
+function corsHeaders(env: Env, request?: Request): Record<string, string> {
+  const reqOrigin = request?.headers.get('origin') ?? '';
+  const allowed = reqOrigin && (reqOrigin === env.APP_ORIGIN || EXTRA_ALLOWED_ORIGINS.includes(reqOrigin))
+    ? reqOrigin
+    : env.APP_ORIGIN;
   return {
-    'access-control-allow-origin': env.APP_ORIGIN,
+    'access-control-allow-origin': allowed,
     'access-control-allow-credentials': 'true',
     'access-control-allow-headers': 'content-type, authorization',
     'access-control-allow-methods': 'GET, POST, PUT, OPTIONS',
+    vary: 'Origin',
   };
 }
 
-function json(env: Env, body: unknown, status = 200): Response {
+function json(env: Env, body: unknown, status = 200, request?: Request): Response {
   return new Response(JSON.stringify(body), {
     status,
-    headers: { 'content-type': 'application/json; charset=utf-8', ...corsHeaders(env) },
+    headers: { 'content-type': 'application/json; charset=utf-8', ...corsHeaders(env, request) },
   });
 }
 
@@ -95,18 +108,19 @@ async function readJsonBody(request: Request): Promise<Record<string, unknown> |
 export default {
   async fetch(request: Request, env: Env): Promise<Response> {
     const url = new URL(request.url);
+    const reply = (body: unknown, status = 200) => json(env, body, status, request);
     if (request.method === 'OPTIONS') {
-      return new Response(null, { status: 204, headers: corsHeaders(env) });
+      return new Response(null, { status: 204, headers: corsHeaders(env, request) });
     }
 
     try {
       if (url.pathname === '/api/health' && request.method === 'GET') {
-        return json(env, { ok: true, service: 'mot-kiem-api' });
+        return reply( { ok: true, service: 'mot-kiem-api' });
       }
 
       if (url.pathname === '/api/auth/telegram/start' && request.method === 'GET') {
         if (!env.TELEGRAM_CLIENT_ID || !env.SESSION_SECRET) {
-          return json(env, { ok: false, error: 'oauth_not_configured' }, 503);
+          return reply( { ok: false, error: 'oauth_not_configured' }, 503);
         }
         const discovery = await fetchDiscovery(env.TELEGRAM_OIDC_ISSUER);
         const state = generateRandomBase64Url(24);
@@ -114,7 +128,7 @@ export default {
         const nonce = generateRandomBase64Url(16);
         const codeChallenge = await computePkceChallenge(codeVerifier);
         const redirectUri = `${url.origin}/api/auth/telegram/callback`;
-        const redirectTo = env.APP_ORIGIN;
+        const redirectTo = url.searchParams.get('app') === 'ios' ? IOS_OAUTH_REDIRECT : env.APP_ORIGIN;
         const expiresAt = Date.now() + 10 * 60 * 1000;
 
         await env.DB.prepare(
@@ -136,11 +150,11 @@ export default {
 
       if (url.pathname === '/api/auth/telegram/callback' && request.method === 'GET') {
         if (!env.TELEGRAM_CLIENT_ID || !env.TELEGRAM_CLIENT_SECRET || !env.SESSION_SECRET) {
-          return json(env, { ok: false, error: 'oauth_not_configured' }, 503);
+          return reply( { ok: false, error: 'oauth_not_configured' }, 503);
         }
         const code = url.searchParams.get('code') ?? '';
         const state = url.searchParams.get('state') ?? '';
-        if (!code || !state) return json(env, { ok: false, error: 'missing_oauth_params' }, 400);
+        if (!code || !state) return reply( { ok: false, error: 'missing_oauth_params' }, 400);
 
         const row = await env.DB.prepare(
           'SELECT code_verifier, nonce, redirect_to, expires_at FROM oauth_states WHERE state = ?',
@@ -150,7 +164,7 @@ export default {
         await env.DB.prepare('DELETE FROM oauth_states WHERE state = ?').bind(state).run();
 
         if (!row || row.expires_at < Date.now()) {
-          return json(env, { ok: false, error: 'invalid_oauth_state' }, 400);
+          return reply( { ok: false, error: 'invalid_oauth_state' }, 400);
         }
 
         const discovery = await fetchDiscovery(env.TELEGRAM_OIDC_ISSUER);
@@ -163,10 +177,10 @@ export default {
           redirectUri,
           codeVerifier: row.code_verifier,
         });
-        if (!tokens) return json(env, { ok: false, error: 'token_exchange_failed' }, 401);
+        if (!tokens) return reply( { ok: false, error: 'token_exchange_failed' }, 401);
 
         const jwksRes = await fetch(discovery.jwks_uri);
-        if (!jwksRes.ok) return json(env, { ok: false, error: 'jwks_fetch_failed' }, 502);
+        if (!jwksRes.ok) return reply( { ok: false, error: 'jwks_fetch_failed' }, 502);
         const jwks = (await jwksRes.json()) as { keys: JsonWebKey[] };
 
         const verified = await verifyOidcIdToken(tokens.id_token, {
@@ -175,7 +189,7 @@ export default {
           expectedNonce: row.nonce,
           jwks,
         });
-        if (!verified) return json(env, { ok: false, error: 'invalid_id_token' }, 401);
+        if (!verified) return reply( { ok: false, error: 'invalid_id_token' }, 401);
 
         const nowMs = Date.now();
         let user = await env.DB.prepare('SELECT id, display_name FROM users WHERE telegram_sub = ?')
@@ -197,7 +211,8 @@ export default {
           env.SESSION_SECRET,
         );
 
-        const dest = new URL(row.redirect_to || env.APP_ORIGIN);
+        const targetBase = row.redirect_to === IOS_OAUTH_REDIRECT ? IOS_OAUTH_REDIRECT : env.APP_ORIGIN;
+        const dest = new URL(targetBase);
         dest.hash = `session=${encodeURIComponent(sessionToken)}`;
         return new Response(null, {
           status: 302,
@@ -211,27 +226,27 @@ export default {
       // Public lobby status (tracks quota mode without exposing private user data).
       if (url.pathname === '/api/lobby/status' && request.method === 'GET') {
         const quota = await getQuotaStatus(env.DB, Date.now());
-        return json(env, { ok: true, mode: quota.mode, effectiveRequests: quota.effectiveRequests, rooms: VALID_LOBBY_ROOMS });
+        return reply( { ok: true, mode: quota.mode, effectiveRequests: quota.effectiveRequests, rooms: VALID_LOBBY_ROOMS });
       }
 
       // All remaining routes require a valid session token.
       if (!env.SESSION_SECRET) {
-        return json(env, { ok: false, error: 'session_secret_missing' }, 503);
+        return reply( { ok: false, error: 'session_secret_missing' }, 503);
       }
       const wsToken = url.pathname === '/api/lobby/ws' ? url.searchParams.get('token') : null;
       const token = extractToken(request) ?? wsToken;
       const session = token ? await verifySessionToken(token, env.SESSION_SECRET) : null;
-      if (!session) return json(env, { ok: false, error: 'unauthorized' }, 401);
+      if (!session) return reply( { ok: false, error: 'unauthorized' }, 401);
 
       const nowMs = Date.now();
 
       if (url.pathname === '/api/lobby/ws' && request.method === 'GET') {
         const room = url.searchParams.get('room') ?? 'room-1';
-        if (!isLobbyRoomId(room)) return json(env, { ok: false, error: 'invalid_room' }, 400);
+        if (!isLobbyRoomId(room)) return reply( { ok: false, error: 'invalid_room' }, 400);
         const quota = await recordQuotaUsage(env.DB, nowMs, 1, 0);
-        if (quota.mode === 'shutdown') return json(env, { ok: false, error: 'lobby_shutdown' }, 503);
+        if (quota.mode === 'shutdown') return reply( { ok: false, error: 'lobby_shutdown' }, 503);
         const profile = await getPlayerProfile(env.DB, session.uid);
-        if (!profile) return json(env, { ok: false, error: 'user_not_found' }, 404);
+        if (!profile) return reply( { ok: false, error: 'user_not_found' }, 404);
         const requestedChar = url.searchParams.get('character') ?? profile.starterCharacter ?? 'knight';
         const verifiedChar = profile.unlockedCharacters.includes(requestedChar as never)
           ? requestedChar
@@ -249,59 +264,59 @@ export default {
 
       if (url.pathname === '/api/shop/potion' && request.method === 'POST') {
         const quota = await getQuotaStatus(env.DB, nowMs);
-        if (quota.mode === 'shutdown') return json(env, { ok: false, error: 'lobby_shutdown' }, 503);
+        if (quota.mode === 'shutdown') return reply( { ok: false, error: 'lobby_shutdown' }, 503);
         const existing = await env.DB.prepare(
           "SELECT quantity FROM inventory WHERE user_id = ? AND item_type = 'potion' AND item_id = 'heal'",
         )
           .bind(session.uid)
           .first<{ quantity: number }>();
         const curQty = existing?.quantity ?? 0;
-        if (curQty >= MAX_POTION_HEAL) return json(env, { ok: false, error: 'inventory_full' }, 409);
+        if (curQty >= MAX_POTION_HEAL) return reply( { ok: false, error: 'inventory_full' }, 409);
         const debit = await env.DB.prepare('UPDATE wallets SET xu = xu - ?, updated_at = ? WHERE user_id = ? AND xu >= ?')
           .bind(POTION_HEAL_PRICE, nowMs, session.uid, POTION_HEAL_PRICE)
           .run();
-        if (debit.meta.changes === 0) return json(env, { ok: false, error: 'insufficient_xu' }, 402);
+        if (debit.meta.changes === 0) return reply( { ok: false, error: 'insufficient_xu' }, 402);
         await env.DB.prepare(
           "INSERT INTO inventory (user_id, item_type, item_id, quantity, acquired_at) VALUES (?, 'potion', 'heal', 1, ?) ON CONFLICT(user_id, item_type, item_id) DO UPDATE SET quantity = quantity + 1",
         )
           .bind(session.uid, nowMs)
           .run();
         const wallet = await env.DB.prepare('SELECT xu FROM wallets WHERE user_id = ?').bind(session.uid).first<{ xu: number }>();
-        return json(env, { ok: true, xu: wallet?.xu ?? 0, quantity: curQty + 1 });
+        return reply( { ok: true, xu: wallet?.xu ?? 0, quantity: curQty + 1 });
       }
 
       if (url.pathname === '/api/shop/scythe' && request.method === 'POST') {
         const result = await buyScythe(env.DB, session.uid, nowMs);
-        if (!result.ok) return json(env, { ok: false, error: result.error }, result.status);
-        return json(env, result);
+        if (!result.ok) return reply( { ok: false, error: result.error }, result.status);
+        return reply( result);
       }
 
       if (url.pathname === '/api/shop/cosmetic' && request.method === 'POST') {
         const body = await readJsonBody(request);
-        if (!body) return json(env, { ok: false, error: 'invalid_body' }, 400);
+        if (!body) return reply( { ok: false, error: 'invalid_body' }, 400);
         const result = await buyCosmeticSkin(env.DB, session.uid, body.cosmeticId, nowMs);
-        if (!result.ok) return json(env, { ok: false, error: result.error }, result.status);
-        return json(env, result);
+        if (!result.ok) return reply( { ok: false, error: result.error }, result.status);
+        return reply( result);
       }
 
       if (url.pathname === '/api/shop/equipment' && request.method === 'POST') {
         const body = await readJsonBody(request);
-        if (!body) return json(env, { ok: false, error: 'invalid_body' }, 400);
+        if (!body) return reply( { ok: false, error: 'invalid_body' }, 400);
         const result = await buyEquipment(env.DB, session.uid, body.kind, body.itemId, nowMs);
-        if (!result.ok) return json(env, { ok: false, error: result.error }, result.status);
-        return json(env, result);
+        if (!result.ok) return reply( { ok: false, error: result.error }, result.status);
+        return reply( result);
       }
 
       if (url.pathname === '/api/me' && request.method === 'GET') {
         const profile = await getPlayerProfile(env.DB, session.uid);
-        if (!profile) return json(env, { ok: false, error: 'user_not_found' }, 404);
-        return json(env, { ok: true, profile });
+        if (!profile) return reply( { ok: false, error: 'user_not_found' }, 404);
+        return reply( { ok: true, profile });
       }
 
       if (url.pathname === '/api/save' && request.method === 'GET') {
         const profile = await getPlayerProfile(env.DB, session.uid);
-        if (!profile) return json(env, { ok: false, error: 'user_not_found' }, 404);
-        return json(env, {
+        if (!profile) return reply( { ok: false, error: 'user_not_found' }, 404);
+        return reply( {
           ok: true,
           version: profile.saveVersion,
           dataJson: profile.dataJson,
@@ -313,40 +328,40 @@ export default {
 
       if (url.pathname === '/api/save' && request.method === 'PUT') {
         const body = await readJsonBody(request);
-        if (!body) return json(env, { ok: false, error: 'invalid_body' }, 400);
+        if (!body) return reply( { ok: false, error: 'invalid_body' }, 400);
         const result = await saveCloudProgress(env.DB, session.uid, body.dataJson, body.version, nowMs);
-        if (!result.ok) return json(env, { ok: false, error: result.error }, result.status);
-        return json(env, result);
+        if (!result.ok) return reply( { ok: false, error: result.error }, result.status);
+        return reply( result);
       }
 
       if (url.pathname === '/api/stage-clear' && request.method === 'POST') {
         const body = await readJsonBody(request);
-        if (!body) return json(env, { ok: false, error: 'invalid_body' }, 400);
+        if (!body) return reply( { ok: false, error: 'invalid_body' }, 400);
         const result = await claimStageClear(env.DB, session.uid, body.stageIndex, nowMs);
-        if (!result.ok) return json(env, { ok: false, error: result.error }, result.status);
-        return json(env, result);
+        if (!result.ok) return reply( { ok: false, error: result.error }, result.status);
+        return reply( result);
       }
 
       if (url.pathname === '/api/character/starter' && request.method === 'POST') {
         const body = await readJsonBody(request);
-        if (!body) return json(env, { ok: false, error: 'invalid_body' }, 400);
+        if (!body) return reply( { ok: false, error: 'invalid_body' }, 400);
         const result = await selectStarterCharacter(env.DB, session.uid, body.characterId, nowMs);
-        if (!result.ok) return json(env, { ok: false, error: result.error }, result.status);
-        return json(env, result);
+        if (!result.ok) return reply( { ok: false, error: result.error }, result.status);
+        return reply( result);
       }
 
       if (url.pathname === '/api/character/unlock' && request.method === 'POST') {
         const body = await readJsonBody(request);
-        if (!body) return json(env, { ok: false, error: 'invalid_body' }, 400);
+        if (!body) return reply( { ok: false, error: 'invalid_body' }, 400);
         const result = await unlockCharacter(env.DB, session.uid, body.characterId, nowMs);
-        if (!result.ok) return json(env, { ok: false, error: result.error }, result.status);
-        return json(env, result);
+        if (!result.ok) return reply( { ok: false, error: result.error }, result.status);
+        return reply( result);
       }
 
-      return json(env, { ok: false, error: 'not_found' }, 404);
+      return reply( { ok: false, error: 'not_found' }, 404);
     } catch (err) {
       console.error(JSON.stringify({ event: 'worker_error', path: url.pathname, message: err instanceof Error ? err.message : String(err) }));
-      return json(env, { ok: false, error: 'internal_error' }, 500);
+      return reply( { ok: false, error: 'internal_error' }, 500);
     }
   },
 };

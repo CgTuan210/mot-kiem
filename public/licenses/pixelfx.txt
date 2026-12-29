@@ -20,3 +20,21 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
+
+---
+Attribution:
+The pixel-art VFX spritesheets in src/assets/pixelfx/ are rendered with pixelfx
+(https://github.com/patch-gg/pixelfx) by Patch, adapting Sprite Fusion's open-source
+pixel art VFX (https://www.spritefusion.com/pixel-art-vfx) by Hugo Duprez, plus custom
+Mot Kiem V5 recipes under scripts/pixelfx-recipes/.
+
+Stock effects included:
+- melee/sword-slash, melee/uppercut, melee/heavy-cleave, melee/thrust,
+  melee/double-slash, melee/spear-sweep, melee/hammer-smash, melee/dagger-flurry,
+  melee/spin-slash, melee/scythe-reap, melee/claw-swipe
+- impacts/crit-hit, impacts/parry, impacts/shield-block
+- spawn/spawn-portal, explosions/small-explosion, explosions/implosion, explosions/plasma-explosion
+- nature/quake, nature/earth-spike, lightning/thunderclap, fire/flame-pillar, ice/frost-nova, ice/ice-spikes
+- shadow/dark-explosion, shadow/soul-drain, shadow/shadow-flames, shadow/hex-sigil, shadow/shadow-tendrils
+- arcane/arcane-beam, holy/divine-shield
+- (legacy preserved) fire/torch, rune-zap, rune-ember

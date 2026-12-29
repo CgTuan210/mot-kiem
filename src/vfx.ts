@@ -4,15 +4,16 @@ import Phaser from 'phaser';
 import { MAX_COMBAT_ZOOM, MAX_VERTICAL_SHAKE, type frameCombat } from './combat-camera';
 import { FLOOR, H, W } from './logic';
 import { PIXEL_EFFECTS, type PixelEffectId } from './pixel-effects';
+import { SPRITE_DENSITY } from './pixel-buf';
 import { RUNES, getWeaponVisualTier } from './forge';
 import { ATLAS_KEY } from './sprites';
-import type { BiomeId, RuneId, SlashKind, WeaponId } from './types';
+import type { BiomeId, RuneId, SkinId, SlashKind, WeaponId } from './types';
 import { GAME_FONT } from './ui/typeface';
 import type { GameViewport, renderViewport } from './viewport';
 import { WEAPONS } from './weapons';
 import { POTION_ART, potionAnimKey, potionFxKey, type PotionId } from './potion-art-data';
 import { V5_SLASH_SIZE, slashFrame } from './art-v5-data';
-import type { CosmeticSkinId } from './skins';
+import { SKINS, type CosmeticSkinId } from './skins';
 
 interface Spark {
   x: number;
@@ -119,16 +120,96 @@ const MAX_BURSTS = 16;
 const MAX_CUT_LINES = 24;
 const GHOST_POOL_SIZE = 18;
 const TEXT_POOL_SIZE = 16;
-const PIXEL_EFFECT_POOL_SIZE = 12;
+const PIXEL_EFFECT_POOL_SIZE = 20;
 const V5_SLASH_POOL_SIZE = 4;
 const BACKDROP_MARGIN_X = 420;
 const BACKDROP_MARGIN_Y = 320;
 const BACKDROP_TEXTURE = 'arena-backdrop';
 const AMBIENT_INTERVAL = 1 / 20;
 
+const PORTAL_X = W - 52;
+const PORTAL_SCALE = 1.22 / SPRITE_DENSITY;
+const PORTAL_VFX_Y = FLOOR - 16;
+const PORTAL_VFX_SCALE = 0.72;
+
 const AMBIENT_COLORS: Record<BiomeId, number> = {
   forest: 0xbef574, marsh: 0xb5dcd7, temple: 0xff922b, forge: 0xe98c59, snow: 0xb5e8f4, citadel: 0xda77f2,
 };
+
+export const BIOME_PORTAL_TINT: Record<BiomeId, number> = {
+  forest: 0x63e6be, marsh: 0x96f2d7, temple: 0xff922b, forge: 0xe8590c, snow: 0x74c0fc, citadel: 0xda77f2,
+};
+
+const GROUND_ANCHORED_FX = new Set<PixelEffectId>([
+  'ground-slam',
+  'boss-fissure',
+  'boss-flame-pillar',
+  'boss-frost-nova',
+  'boss-void-pillar',
+  'skill-quake',
+  'skill-armor-break',
+  'skill-thunder-slam',
+  'ice-spikes',
+]);
+
+export function shouldOverlayCosmeticSlash(kind: SlashKind): boolean {
+  return kind === 'combo1' || kind === 'combo2' || kind === 'combo3' || kind === 'air' || kind === 'air2';
+}
+
+export function resolveWeaponSkillFx(
+  weapon: WeaponId,
+  kind: SlashKind,
+  route: ComboRoute = 'standard'
+): PixelEffectId {
+  const step = groundComboStep(kind);
+  if (step) return COMBO_ART[comboChain(weapon, route)[step - 1].motion].effect;
+  switch (kind) {
+    case 'air':
+    case 'air2':
+      return 'air-crescent';
+    case 'airPlunge':
+      return 'ground-slam';
+    case 'dashThrust':
+      return 'thrust';
+    case 'execute':
+      return 'hero-execute';
+    case 'parryCounter':
+      if (weapon === 'greatsword' || weapon === 'hammer') return 'heavy-cleave';
+      if (weapon === 'dualblades' || weapon === 'scythe') return 'double-slash';
+      return 'thrust';
+    case 'charge':
+      if (weapon === 'spear') return 'skill-dragon-lance';
+      if (weapon === 'greatsword' || weapon === 'hammer') return 'skill-armor-break';
+      if (weapon === 'dualblades') return 'double-slash';
+      if (weapon === 'scythe') return 'skill-scythe-reap';
+      if (weapon === 'bloodblade') return 'skill-blood-ritual';
+      return 'heavy-cleave';
+    case 'skill1':
+      if (weapon === 'sword') return 'skill-moon-wave';
+      if (weapon === 'greatsword' || weapon === 'hammer') return 'skill-armor-break';
+      if (weapon === 'dualblades') return 'skill-shadow-detonate';
+      if (weapon === 'spear') return 'dagger-flurry';
+      if (weapon === 'bloodblade') return 'skill-blood-ritual';
+      return 'skill-scythe-reap';
+    case 'skill2':
+      if (weapon === 'sword') return 'dagger-flurry';
+      if (weapon === 'greatsword' || weapon === 'hammer') return 'skill-quake';
+      if (weapon === 'dualblades') return 'skill-shadow-detonate';
+      if (weapon === 'spear') return 'spin-slash';
+      if (weapon === 'bloodblade') return 'skill-blood-ritual';
+      return 'skill-scythe-reap';
+    case 'ulti':
+      if (weapon === 'sword') return 'skill-moon-wave';
+      if (weapon === 'greatsword') return 'skill-quake';
+      if (weapon === 'hammer') return 'skill-thunder-slam';
+      if (weapon === 'dualblades') return 'dagger-flurry';
+      if (weapon === 'spear') return 'skill-dragon-lance';
+      if (weapon === 'bloodblade') return 'skill-blood-ritual';
+      return 'skill-scythe-reap';
+    default:
+      return weapon === 'spear' ? 'thrust' : 'sword-slash';
+  }
+}
 
 export class VfxManager {
   private backdrop: Phaser.GameObjects.Image;
@@ -141,6 +222,12 @@ export class VfxManager {
   private flashRect: Phaser.GameObjects.Rectangle;
   private wipeRect: Phaser.GameObjects.Rectangle;
   private portalLabel: Phaser.GameObjects.Text;
+  private portalArch: Phaser.GameObjects.Image;
+  private portalRunes: Phaser.GameObjects.Image;
+  private portalVfx: Phaser.GameObjects.Image;
+  private portalState: 'closed' | 'opening' | 'open' | 'entering' = 'closed';
+  private portalAnimT = 0;
+  private portalBiome: BiomeId = 'forest';
 
   private sparks: Spark[] = [];
   private freeSparks: Spark[] = Array.from({ length: MAX_SPARKS }, () => ({
@@ -209,7 +296,7 @@ export class VfxManager {
       .setVisible(false);
 
     this.portalLabel = scene.add
-      .text(W - 64, FLOOR - 118, 'TIẾP ▶', {
+      .text(PORTAL_X - 6, FLOOR - 146, 'TIẾP ▶', {
         fontFamily: GAME_FONT,
         fontSize: '14px',
         fontStyle: 'bold',
@@ -219,6 +306,28 @@ export class VfxManager {
       })
       .setOrigin(0.5)
       .setDepth(38)
+      .setVisible(false);
+
+    this.portalArch = scene.add
+      .image(PORTAL_X, FLOOR + 2, ATLAS_KEY, 'lobby_portal')
+      .setOrigin(0.5, 0.965)
+      .setScale(PORTAL_SCALE)
+      .setDepth(8)
+      .setVisible(false);
+
+    this.portalRunes = scene.add
+      .image(PORTAL_X, FLOOR + 2, ATLAS_KEY, 'lobby_portal_runes')
+      .setOrigin(0.5, 0.965)
+      .setScale(PORTAL_SCALE)
+      .setDepth(9)
+      .setVisible(false);
+
+    const pLoop = PIXEL_EFFECTS['portal-loop'];
+    this.portalVfx = scene.add
+      .image(PORTAL_X, PORTAL_VFX_Y, 'portal-loop', 0)
+      .setOrigin(pLoop.x / pLoop.width, pLoop.y / pLoop.height)
+      .setScale(PORTAL_VFX_SCALE)
+      .setDepth(7)
       .setVisible(false);
 
     for (let i = 0; i < GHOST_POOL_SIZE; i++) {
@@ -321,6 +430,11 @@ export class VfxManager {
     this.framingX = W / 2;
     this.framingZoom = 1;
     this.portalLabel.setVisible(false);
+    this.portalArch.setVisible(false);
+    this.portalRunes.setVisible(false);
+    this.portalVfx.setVisible(false);
+    this.portalState = 'closed';
+    this.portalAnimT = 0;
   }
 
   setViewport(cam: Phaser.Cameras.Scene2D.Camera, view: GameViewport, pixels: ReturnType<typeof renderViewport>) {
@@ -402,6 +516,62 @@ export class VfxManager {
     this.flashAlpha = Math.max(this.flashAlpha, alpha);
   }
 
+  triggerPortalOpen(biome: BiomeId) {
+    this.portalBiome = biome;
+    this.portalState = 'opening';
+    this.portalAnimT = 0;
+    const tint = BIOME_PORTAL_TINT[biome];
+    const openDef = PIXEL_EFFECTS['portal-open'];
+    this.portalArch.setPosition(PORTAL_X, FLOOR + 2).setVisible(true);
+    this.portalRunes.setPosition(PORTAL_X, FLOOR + 2).setTint(tint).setAlpha(0.75).setVisible(true);
+    this.portalVfx
+      .setDepth(7)
+      .setTexture('portal-open', 0)
+      .setOrigin(openDef.x / openDef.width, openDef.y / openDef.height)
+      .setPosition(PORTAL_X, PORTAL_VFX_Y)
+      .setScale(PORTAL_VFX_SCALE)
+      .setTint(tint)
+      .setAlpha(1)
+      .setVisible(true);
+    this.spawnRing(PORTAL_X, FLOOR - 54, 118, tint, 4, 0.42);
+  }
+
+  triggerPortalEnter(x: number, y: number, biome: BiomeId) {
+    this.portalBiome = biome;
+    this.portalState = 'entering';
+    this.portalAnimT = 0;
+    const tint = BIOME_PORTAL_TINT[biome];
+    const enterDef = PIXEL_EFFECTS['portal-enter'];
+    this.portalArch.setVisible(false);
+    this.portalRunes.setVisible(false);
+    this.portalLabel.setVisible(false);
+    this.portalVfx
+      .setDepth(31)
+      .setTexture('portal-enter', 0)
+      .setOrigin(enterDef.x / enterDef.width, enterDef.y / enterDef.height)
+      .setPosition(x, y)
+      .setScale(0.95)
+      .setTint(tint)
+      .setAlpha(1)
+      .setVisible(true);
+    this.spawnRing(x, y - 34, 72, tint, 3.5, 0.28);
+  }
+
+  spawnHeroDash(x: number, y: number, dir: number, skinId: SkinId) {
+    const color = SKINS[skinId].trailNum;
+    this.spawnPixelEffect('hero-dash', x - dir * 10, y + 2, dir, 0.96, 0, color);
+  }
+
+  spawnHeroGuard(x: number, y: number, dir: number, skinId: SkinId) {
+    const color = SKINS[skinId].slashMidNum;
+    this.spawnPixelEffect('hero-guard', x + dir * 10, y + 2, dir, 0.85, 0, color);
+  }
+
+  spawnHeroExecute(x: number, y: number, dir: number, skinId: SkinId) {
+    const color = SKINS[skinId].slashMidNum;
+    this.spawnPixelEffect('hero-execute', x + dir * 12, y + 4, dir, 1.05, 0, color);
+  }
+
   spawnSlash(
     x: number,
     y: number,
@@ -412,70 +582,56 @@ export class VfxManager {
     weaponLevel = 0,
     route: ComboRoute = 'standard',
     cooldown?: number,
-    cosmeticSkin?: CosmeticSkinId | null
+    cosmeticSkin?: CosmeticSkinId | null,
+    skinId?: SkinId
   ) {
     let scale = 1.24 * WEAPONS[weapon].slashScale;
-    let effect: PixelEffectId = 'sword-slash';
+    const effect = resolveWeaponSkillFx(weapon, kind, route);
     let angle = kind === 'air' ? 18 * dir : kind === 'air2' ? -22 * dir : 0;
     const step = groundComboStep(kind);
 
     if (step) {
       const art = COMBO_ART[comboChain(weapon, route)[step - 1].motion];
-      effect = art.effect;
       scale *= art.scale * (step === 3 ? 1.08 : 1);
       angle = art.angle * dir;
-    } else if (kind === 'dashThrust') {
-      effect = 'thrust';
     } else if (kind === 'airPlunge') {
-      effect = 'ground-slam';
-      scale = 0.9;
+      scale = 0.86;
       angle = 0;
     } else if (kind === 'execute') {
-      effect = 'heavy-cleave';
-      scale *= 1.25;
+      scale = 1.02 * WEAPONS[weapon].slashScale;
       angle = 0;
     } else if (kind === 'charge') {
-      effect = weapon === 'spear' ? 'thrust' : weapon === 'dualblades' || weapon === 'scythe' ? 'spin-slash' : 'heavy-cleave';
-      scale *= 1.15;
+      scale *= effect.startsWith('skill-') ? 0.72 : 1.12;
       angle = 0;
     } else if (kind === 'skill1') {
-      if (weapon === 'spear') effect = 'dagger-flurry';
-      else if (weapon === 'greatsword' || weapon === 'hammer') effect = 'heavy-cleave';
-      else if (weapon === 'dualblades') effect = 'thrust';
-      else if (weapon === 'scythe') effect = 'double-slash';
-      else if (weapon === 'bloodblade') effect = 'parry';
-      else effect = 'spin-slash';
-      scale *= 1.12;
+      scale *= effect === 'skill-shadow-detonate' ? 0.56 : effect.startsWith('skill-') ? 0.78 : 1.08;
+      angle = 0;
     } else if (kind === 'skill2') {
-      if (weapon === 'greatsword' || weapon === 'hammer') effect = 'ground-slam';
-      else if (weapon === 'spear' || weapon === 'scythe') effect = 'spin-slash';
-      else if (weapon === 'dualblades') effect = 'dagger-flurry';
-      else if (weapon === 'bloodblade') effect = 'heavy-cleave';
-      else effect = 'double-slash';
-      scale *= 1.1;
+      scale *= effect === 'skill-shadow-detonate' ? 0.6 : effect.startsWith('skill-') ? 0.8 : 1.08;
+      angle = 0;
     } else if (kind === 'ulti') {
-      if (weapon === 'greatsword' || weapon === 'hammer') effect = 'ground-slam';
-      else if (weapon === 'dualblades' || weapon === 'scythe') effect = 'dagger-flurry';
-      else if (weapon === 'spear') effect = 'thrust';
-      else effect = 'spin-slash';
-      scale *= 1.3;
-    } else if (kind === 'parryCounter') {
-      effect = weapon === 'greatsword' || weapon === 'hammer' ? 'heavy-cleave' : weapon === 'dualblades' || weapon === 'scythe' ? 'double-slash' : 'thrust';
-    } else if (weapon === 'spear') {
-      effect = 'thrust';
+      scale *= effect === 'skill-thunder-slam' || effect === 'skill-quake' ? 0.76 : effect.startsWith('skill-') ? 0.92 : 1.22;
+      angle = 0;
     }
 
     const tint =
-      runeId && RUNES[runeId]
-        ? RUNES[runeId].hex
-        : weapon === 'bloodblade'
-          ? 0xff8787
-          : step || weapon === 'spear' || weapon === 'scythe' || weapon === 'hammer'
-            ? WEAPONS[weapon].accentNum
-            : undefined;
-    this.spawnPixelEffect(effect, x, y, dir, scale, angle, tint, cooldown);
+      kind === 'execute' && skinId
+        ? SKINS[skinId].slashMidNum
+        : runeId && RUNES[runeId]
+          ? RUNES[runeId].hex
+          : weapon === 'bloodblade'
+            ? 0xff8787
+            : step || kind === 'skill1' || kind === 'skill2' || kind === 'ulti' || kind === 'charge' || weapon === 'spear' || weapon === 'scythe' || weapon === 'hammer'
+              ? WEAPONS[weapon].accentNum
+              : undefined;
+    const fxY = GROUND_ANCHORED_FX.has(effect) ? FLOOR : y;
+    this.spawnPixelEffect(effect, x, fxY, dir, scale, angle, tint, cooldown);
 
-    if (cosmeticSkin && this.backdrop.scene.textures.exists(`v5-slash-${cosmeticSkin}`)) {
+    if (step === 3) {
+      this.spawnPixelEffect('combo-finisher', x + dir * 24, y, dir, 0.78, 0, tint ?? WEAPONS[weapon].accentNum);
+    }
+
+    if (shouldOverlayCosmeticSlash(kind) && cosmeticSkin && this.backdrop.scene.textures.exists(`v5-slash-${cosmeticSkin}`)) {
       const slot = this.v5Slashes[this.v5SlashCursor];
       this.v5SlashCursor = (this.v5SlashCursor + 1) % this.v5Slashes.length;
       const cd = Math.max(0.08, cooldown ?? WEAPONS[weapon].slashCd);
@@ -578,13 +734,29 @@ export class VfxManager {
 
   spawnBossFx(x: number, y: number, dir: number, fxId: PixelEffectId | undefined, color: number) {
     const id: PixelEffectId = fxId && PIXEL_EFFECTS[fxId] ? fxId : 'sword-slash';
-    const scale = id === 'ground-slam' ? 1.1 : id === 'heavy-cleave' ? 1.35 : 1.25;
-    this.spawnPixelEffect(id, x, y, dir, scale, 0, color);
-    this.spawnRing(x, y - (id === 'ground-slam' ? 12 : 34), id === 'ground-slam' ? 88 : 56, color, 3.5, 0.26);
+    const grounded = GROUND_ANCHORED_FX.has(id);
+    const scale =
+      id === 'boss-flame-pillar' ||
+      id === 'boss-frost-nova' ||
+      id === 'boss-fissure' ||
+      id === 'skill-thunder-slam' ||
+      id === 'skill-quake' ||
+      id === 'skill-armor-break'
+        ? 0.84
+        : id === 'boss-void-pillar' || id === 'boss-phase-burst' || id === 'boss-spirit-blink' || id === 'ice-spikes'
+          ? 0.9
+          : id === 'ground-slam'
+            ? 1.05
+            : id === 'heavy-cleave'
+              ? 1.28
+              : 1.15;
+    const fxY = grounded ? FLOOR : y;
+    this.spawnPixelEffect(id, x, fxY, dir, scale, 0, color);
+    this.spawnRing(x, fxY - (grounded ? 14 : 34), grounded ? 84 : 56, color, 3.5, 0.26);
   }
 
   spawnBombExplosion(x: number, y: number) {
-    this.spawnPixelEffect('ground-slam', x, FLOOR, 1, 0.85, 0, 0xff7a2f);
+    this.spawnPixelEffect('elite-bomb', x, FLOOR, 1, 0.72, 0, 0xff7a2f);
     this.spawnRing(x, y, 78, 0xff5a1f, 5, 0.34);
     this.spawnRing(x, y, 48, 0xffe066, 3, 0.24);
     this.spawnHitSparks(x, y, 0, this.lowFx ? 10 : 20, 0xff922b, true);
@@ -880,6 +1052,60 @@ export class VfxManager {
       this.drawAmbient(biome, playerX - W / 2, this.ambientT);
       this.ambientT = 0;
     }
+    if (this.portalState === 'entering') {
+      this.portalAnimT += dt;
+      const enterDef = PIXEL_EFFECTS['portal-enter'];
+      const phase = enterDef.duration <= 0 ? 1 : this.portalAnimT / enterDef.duration;
+      if (phase >= 1) {
+        this.portalVfx.setVisible(false);
+        this.portalState = 'closed';
+        this.portalAnimT = 0;
+      } else {
+        const idx = Math.floor(phase * enterDef.frames);
+        if (Number(this.portalVfx.frame.name) !== idx) this.portalVfx.setFrame(idx);
+        this.portalVfx.setAlpha(Math.min(1, (1 - phase) / 0.25));
+      }
+    } else if (gateOpen) {
+      if (this.portalState === 'closed') {
+        this.triggerPortalOpen(biome);
+      } else if (this.portalState === 'opening') {
+        this.portalAnimT += dt;
+        const openDef = PIXEL_EFFECTS['portal-open'];
+        const phase = openDef.duration <= 0 ? 1 : this.portalAnimT / openDef.duration;
+        if (phase >= 1) {
+          const loopDef = PIXEL_EFFECTS['portal-loop'];
+          this.portalState = 'open';
+          this.portalAnimT = 0;
+          this.portalVfx
+            .setDepth(7)
+            .setTexture('portal-loop', 0)
+            .setOrigin(loopDef.x / loopDef.width, loopDef.y / loopDef.height)
+            .setPosition(PORTAL_X, PORTAL_VFX_Y)
+            .setScale(PORTAL_VFX_SCALE)
+            .setTint(BIOME_PORTAL_TINT[this.portalBiome])
+            .setAlpha(1)
+            .setVisible(true);
+        } else {
+          const idx = Math.floor(phase * openDef.frames);
+          if (Number(this.portalVfx.frame.name) !== idx) this.portalVfx.setFrame(idx);
+          this.portalRunes.setAlpha(0.45 + 0.55 * phase);
+        }
+      } else if (this.portalState === 'open') {
+        this.portalAnimT += dt;
+        const loopDef = PIXEL_EFFECTS['portal-loop'];
+        const idx = Math.floor((this.portalAnimT % loopDef.duration) / loopDef.duration * loopDef.frames);
+        if (Number(this.portalVfx.frame.name) !== idx) this.portalVfx.setFrame(idx);
+        this.portalRunes.setAlpha(0.62 + 0.32 * Math.sin(this.elapsed * 4.5));
+      }
+    } else if (this.portalState !== 'closed') {
+      this.portalArch.setVisible(false);
+      this.portalRunes.setVisible(false);
+      this.portalVfx.setVisible(false);
+      this.portalLabel.setVisible(false);
+      this.portalState = 'closed';
+      this.portalAnimT = 0;
+    }
+
     this.drawFloorEffects(gateOpen, portalText);
     this.drawDynamicVfx();
     this.lightCount = 0;
@@ -1159,17 +1385,18 @@ export class VfxManager {
       ba.fillStyle(lp.color, lp.alpha).fillEllipse(lp.x, lp.y, lp.rx, lp.ry);
     }
 
-    // Walk-through glowing portal on right edge when wave cleared or boss defeated
+    // Soft ambient light pool under Thạch Môn portal when open
     if (gateOpen) {
-      const pulse = 0.65 + 0.35 * Math.sin(this.elapsed * 8);
-      ba.fillStyle(0xffe066, 0.22 * pulse).fillEllipse(W - 22, FLOOR - 56, 74, 148);
-      ba.fillStyle(0x5ef2ff, 0.32 * pulse).fillEllipse(W - 20, FLOOR - 56, 38, 112);
-      ba.fillStyle(0x5ef2ff, 0.24 * pulse).fillEllipse(W - 24, FLOOR + 2, 92, 18);
-      ba.lineStyle(3, 0xffe066, 0.92 * pulse).strokeEllipse(W - 22, FLOOR - 56, 34, 104);
+      if (!this.lowFx) {
+        const tint = BIOME_PORTAL_TINT[this.portalBiome];
+        const pulse = 0.72 + 0.28 * Math.sin(this.elapsed * 4.5);
+        ba.fillStyle(tint, 0.2 * pulse).fillEllipse(PORTAL_X, FLOOR + 2, 108, 18);
+        ba.fillStyle(tint, 0.1 * pulse).fillEllipse(PORTAL_X, FLOOR - 54, 62, 108);
+      }
       this.portalLabel
         .setText(portalText)
         .setVisible(true)
-        .setY(FLOOR - 120 + Math.sin(this.elapsed * 6) * 5);
+        .setY(FLOOR - 146 + Math.sin(this.elapsed * 5) * 4);
     } else {
       this.portalLabel.setVisible(false);
     }
