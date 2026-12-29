@@ -1,4 +1,6 @@
-import { attackKind, attackPose, slashArt, startAttack, type AttackAnimation } from '../combo-visuals';
+import { showMotionActor, walkPose, type ActorPose } from '../actor-motion';
+import { villageActivity, sparringActivity } from '../village-activity';
+import { attackKind, attackMotion, attackPhase, attackPose, slashArt, startAttack, type AttackAnimation } from '../combo-visuals';
 import { decodePracticeAttacks, encodePracticeAttack, PRACTICE_POSE_BATCH, PRACTICE_SEQUENCE_SIZE, type PracticeAttackCue } from '../lobby-practice';
 import { showProjectileArt } from '../projectile-art';
 import { WEAPONS } from '../weapons';
@@ -16,7 +18,7 @@ import { ATLAS_KEY, PLAYER_SCALE } from '../sprites';
 import { finishedChapters, reunionUnlocked, type StoryProgress } from '../story-progress';
 import type { HudSettings, WeaponId } from '../types';
 import {
-  VILLAGE_START_X, VILLAGE_WIDTH, VILLAGE_WALK_SPEED, VILLAGE_RUN_SPEED, VILLAGE_STOPS, distanceVolume, stopAvailable, stopPosition,
+  VILLAGE_START_X, VILLAGE_WIDTH, VILLAGE_WALK_SPEED, VILLAGE_RUN_SPEED, VILLAGE_STOPS, distanceVolume, stopAvailable,
   targetVillageCamera, villageWindowCount, type VillageStop,
 } from '../village';
 import type { OnlineLobbyClient } from '../online-lobby';
@@ -86,7 +88,9 @@ export class LobbyView {
   private roomLabel!: Phaser.GameObjects.Text;
   private chatTicker!: Phaser.GameObjects.Text;
   private remotePool: { sprite: Phaser.GameObjects.Sprite; weapon: Phaser.GameObjects.Image; label: Phaser.GameObjects.Text; uid?: string; pose?: string; attack?: AttackAnimation; cues: PracticeAttackCue[]; nextCue: number }[] = [];
-  private actors: { stop: VillageStop; prop?: Phaser.GameObjects.Image; x: number; available: boolean }[] = [];
+  private actors: { stop: VillageStop; prop?: Phaser.GameObjects.Image; x: number; face: -1 | 1; available: boolean }[] = [];
+  private trainees: Phaser.GameObjects.Sprite[];
+  private practiceContact = -1;
   private story!: StoryProgress;
   private active?: VillageStop;
   private x = VILLAGE_START_X;
@@ -137,22 +141,19 @@ export class LobbyView {
     for (const stop of VILLAGE_STOPS) {
       let prop: Phaser.GameObjects.Image | undefined;
       if (stop.art !== 'none') {
-        if (stop.art.startsWith('npc_')) {
-          prop = scene.add.image(stop.x, GROUND + 2, stop.art).setOrigin(0.5, 1);
-          const height = stop.id === 'den' ? 43 : stop.id === 'qua' ? 63 : 55;
-          prop.setScale(height / prop.height);
-          if (stop.id === 'nameless') prop.setAlpha(0.48);
-        } else if (stop.art === 'codex') {
+        if (stop.art === 'codex') {
           prop = scene.add.image(stop.x, GROUND + 2, ATLAS_KEY, 'lobby_codex')
             .setOrigin(0.5, 0.94).setScale(0.92 / SPRITE_DENSITY);
         } else {
-          prop = scene.add.image(stop.x, GROUND + 2, stop.art).setOrigin(0.5, 1)
-            .setScale(stop.id === 'courier' ? 0.82 : 0.9);
+          prop = scene.add.image(stop.x, GROUND + 2, stop.art).setOrigin(0.5, 1);
         }
         this.world.add(prop);
       }
-      this.actors.push({ stop, prop, x: stop.x, available: false });
+      this.actors.push({ stop, prop, x: stop.x, face: 1, available: false });
     }
+    this.trainees = [286, 348].map(x => scene.add.sprite(x, GROUND + 2, 'villager-guard'));
+    this.trainees[1].setTint(0xdae4f1);
+    this.world.add(this.trainees);
     this.shadow = scene.add.ellipse(this.x, GROUND + 1, 42, 8, 0x0a111c, 0.62);
     this.hero = scene.add.sprite(this.x, GROUND, heroArt('knight')).setOrigin(0.5, 1);
     this.monument = scene.add.sprite(1110, GROUND, heroArt('ironclad')).setOrigin(0.5, 1)
@@ -345,27 +346,34 @@ export class LobbyView {
       if (kind) {
         const face = event.dir === -1 ? -1 : 1;
         const route = event.comboRoute ?? 'standard';
-        this.attack = startAttack(weaponId, kind, route, face, time, p.slashT);
+        this.attack = startAttack(weaponId, kind, route, face, this.practice.time, p.slashT);
         this.pendingPoses.push(encodePracticeAttack(this.nextAttack, { kind, route, face }));
         if (this.pendingPoses.length > PRACTICE_POSE_BATCH) this.pendingPoses.shift();
         this.nextAttack = (this.nextAttack + 1) % PRACTICE_SEQUENCE_SIZE;
         const { effect, scale, angle } = slashArt(weaponId, kind, route, face);
-        this.effects.play(effect, event.x ?? p.x, y, face, scale, angle, WEAPONS[weaponId].accentNum);
+        if (effect === 'skill-quake' || effect === 'skill-thunder-slam' || effect === 'skill-blood-ritual' ||
+            effect === 'ground-slam' || effect === 'skill-shadow-detonate') {
+          this.effects.play(effect, event.x ?? p.x, y, face, scale, angle, WEAPONS[weaponId].accentNum);
+        }
         if (kind === 'ulti') this.audio.ulti(weaponId);
         else if (kind === 'skill1' || kind === 'skill2') this.audio.skill(weaponId);
         else this.audio.slash(weaponId, kind);
       } else if (event.type === 'chargeReady') this.audio.chargeReady();
     }
-    if (this.attack && (p.blocking || time - this.attack.startedAt >= this.attack.duration)) this.attack = undefined;
-    const motion = this.attack && attackPose(this.attack, time);
+    if (this.attack && (p.blocking || this.practice.time - this.attack.startedAt >= this.attack.duration)) this.attack = undefined;
+    const motion = this.attack && attackPose(this.attack, this.practice.time);
     const bob = moving && p.y >= FLOOR && !motion ? Math.abs(Math.sin(time * period)) * 3 : 0;
     const face = this.attack?.face ?? p.face;
     showActorArt(this.hero, `rig-${skinId}`, 64);
     this.hero.setPosition(p.x, y - bob).setFlipX(face < 0)
       .setAngle(face * (motion ? motion.lean : p.blocking ? -9 : p.dashT > 0 ? 17 : 0));
     if (motion) this.hero.setScale(this.hero.scaleX / motion.stretch, this.hero.scaleY * motion.stretch);
-    placeHeldWeapon(this.weapon, this.hero, skinId, weaponId,
-      motion ? motion.blade : p.blocking ? -32 : p.chargeHoldT > 0.11 ? -52 : bob * 2, motion?.offhand);
+    placeHeldWeapon(this.weapon, this.hero, skinId, weaponId, {
+      motion: this.attack ? attackMotion(this.attack, this.practice.time) : (p.blocking ? 'guard' : p.dashT > 0 ? 'dash' : p.y < FLOOR ? 'jump'
+        : p.chargeHoldT > .11 ? 'ready' : moving ? 'walk' : 'idle'),
+      phase: this.attack ? attackPhase(this.attack, this.practice.time) : (time * (running ? 3.8 : 2.9)) % 1,
+      trailColor: this.attack ? WEAPONS[weaponId].accentNum : undefined,
+    });
     this.shadow.setX(this.x);
     for (let i = 0; i < this.practice.projs.length; i++) {
       let sprite = this.projectiles[i];
@@ -429,7 +437,10 @@ export class LobbyView {
           slot.nextCue = time + 0.082;
           slot.attack = startAttack(rp.weaponId, attack.kind, attack.route, attack.face, time, 0.19);
           const { effect, scale, angle } = slashArt(rp.weaponId, attack.kind, attack.route, attack.face);
-          this.effects.play(effect, rp.x + attack.face * 10, GROUND, attack.face, scale, angle, WEAPONS[rp.weaponId].accentNum);
+          if (effect === 'skill-quake' || effect === 'skill-thunder-slam' || effect === 'skill-blood-ritual' ||
+              effect === 'ground-slam' || effect === 'skill-shadow-detonate') {
+            this.effects.play(effect, rp.x + attack.face * 10, GROUND, attack.face, scale, angle, WEAPONS[rp.weaponId].accentNum);
+          }
         }
         if (slot.attack && time - slot.attack.startedAt >= slot.attack.duration) slot.attack = undefined;
         const remoteMotion = slot.attack && attackPose(slot.attack, time);
@@ -438,8 +449,12 @@ export class LobbyView {
         showActorArt(slot.sprite, `rig-${rp.characterId}`, 59);
         slot.sprite.setVisible(true).setPosition(rp.x, GROUND - stride).setFlipX(remoteFace < 0)
           .setAngle(remoteFace * (remoteMotion ? remoteMotion.lean : rp.pose === 'block' ? -9 : 0));
-        placeHeldWeapon(slot.weapon, slot.sprite, rp.characterId, rp.weaponId,
-          remoteMotion ? remoteMotion.blade : rp.pose === 'block' ? -32 : stride * 2, remoteMotion?.offhand);
+        placeHeldWeapon(slot.weapon, slot.sprite, rp.characterId, rp.weaponId, {
+          motion: slot.attack ? attackMotion(slot.attack, time) : (rp.pose === 'block' ? 'guard' : rp.pose === 'dash' ? 'dash'
+            : rp.pose === 'jump' ? 'jump' : rp.pose.startsWith('run') ? 'walk' : 'idle'),
+          phase: slot.attack ? attackPhase(slot.attack, time) : (time * 2.9) % 1,
+          trailColor: slot.attack ? WEAPONS[rp.weaponId].accentNum : undefined,
+        });
         slot.label.setVisible(true).setX(rp.x);
         if (slot.label.text !== rp.name) slot.label.setText(rp.name);
       }
@@ -460,33 +475,38 @@ export class LobbyView {
     let nearest = 58;
     for (const [i, npc] of this.actors.entries()) {
       if (!npc.available) continue;
-      const target = stopPosition(npc.stop, time, i);
+      const activity = villageActivity(npc.stop, time, i);
       const approaching = Math.abs(npc.x - this.x) < 58;
       const prev = npc.x;
-      if (!approaching) npc.x += (target - npc.x) * follow;
+      if (!approaching) npc.x += (activity.x - npc.x) * follow;
       const d = Math.abs(npc.x - this.x);
       if (d <= nearest) { best = npc.stop; nearest = d; }
-      if (npc.prop) {
-        const visible = npc.x > this.cameraX - 100 && npc.x < this.cameraX + this.viewportWidth + 100;
-        npc.prop.setVisible(visible);
-        if (!visible) continue;
-        npc.prop.setPosition(npc.x, GROUND + 2).setFlipX(approaching ? this.x < npc.x : npc.x < prev);
-        const work = approaching ? 0 : Math.max(0, Math.sin(time * 2.9 + i * 1.41));
-        if (npc.stop.id === 'den') {
-          npc.prop.setY(GROUND - 5 + Math.sin(time * 3) * 3);
-        } else if (npc.stop.id === 'nameless') {
-          npc.prop.setY(GROUND - 2 + Math.sin(time * 1.8) * 2).setAlpha(0.38 + work * 0.14);
-        } else if (npc.stop.id === 'man' || npc.stop.id === 'merchant' || npc.stop.id === 'herbalist') {
-          npc.prop.setAngle(work * (npc.stop.id === 'man' ? 8 : 5));
-        } else if (npc.stop.id === 'shrine' && work > 0.1) {
-          npc.prop.setY(GROUND + 2 - work * 3);
-        }
-        if (npc.stop.id === 'forge') {
-          npc.prop.setAngle(time % 2.8 < 0.18 && !approaching ? 9 : 0);
-        } else if (npc.stop.art.startsWith('villager-') && !approaching && Math.abs(npc.x - prev) > 0.08) {
-          npc.prop.y -= Math.abs(Math.sin(time * 8 + i)) * 2;
-        }
-      }
+      if (!npc.prop) continue;
+      const visible = npc.x > this.cameraX - 100 && npc.x < this.cameraX + this.viewportWidth + 100;
+      npc.prop.setVisible(visible);
+      if (!visible || npc.stop.art === 'codex' || npc.stop.art === 'none') continue;
+      const walking = !approaching && Math.abs(npc.x - prev) > dt * 6;
+      npc.face = approaching ? this.x < npc.x ? -1 : 1
+        : walking ? npc.x < prev ? -1 : 1 : activity.face ?? npc.face;
+      const pose: ActorPose = approaching ? 'idle' : walking ? walkPose(time + i * .13) : activity.pose;
+      const height = npc.stop.id === 'den' ? 43 : npc.stop.id === 'qua' ? 63 : npc.stop.id === 'courier' ? 45 : 49;
+      showMotionActor(npc.prop, 'village', npc.stop.art, npc.face, pose, height);
+      const floating = npc.stop.id === 'den' || npc.stop.id === 'nameless';
+      npc.prop.setPosition(npc.x, GROUND + 2 - (floating ? 4 + Math.sin(time * 2) * 3 : 0))
+        .setAlpha(npc.stop.id === 'nameless' ? .52 : 1);
+    }
+    const practice = sparringActivity(time);
+    const yardVisible = this.cameraX < 405 && this.cameraX + this.viewportWidth > 270;
+    for (const [i, trainee] of this.trainees.entries()) {
+      trainee.setVisible(yardVisible);
+      if (!yardVisible) continue;
+      const face = i === 0 ? 1 : -1;
+      showMotionActor(trainee, 'village', 'villager-guard', face, practice.poses[i], 42);
+      trainee.setPosition((i === 0 ? 288 : 350) + face * practice.step[i], GROUND + 2);
+    }
+    if (practice.contact && this.practiceContact !== practice.beat) {
+      this.practiceContact = practice.beat;
+      if (yardVisible) this.effects.play('contact-edge', 319, GROUND - 22, practice.beat % 2 ? -1 : 1, .39, 0, 0xffd18c);
     }
     if (best !== this.active || !this.prompt.text) {
       this.active = best;

@@ -38,3 +38,6 @@ Stock effects included:
 - shadow/dark-explosion, shadow/soul-drain, shadow/shadow-flames, shadow/hex-sigil, shadow/shadow-tendrils
 - arcane/arcane-beam, holy/divine-shield
 - (legacy preserved) fire/torch, rune-zap, rune-ember
+
+V5 contact reactions contact-edge.webp and contact-heavy.webp are rendered
+from PixelFX impacts/hit-spark and impacts/blunt-hit with Mot Kiem palettes.

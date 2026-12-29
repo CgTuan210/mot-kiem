@@ -12,8 +12,7 @@ import { GAME_FONT } from './ui/typeface';
 import type { GameViewport, renderViewport } from './viewport';
 import { WEAPONS } from './weapons';
 import { POTION_ART, potionAnimKey, potionFxKey, type PotionId } from './potion-art-data';
-import { V5_SLASH_SIZE, slashFrame } from './art-v5-data';
-import { SKINS, type CosmeticSkinId } from './skins';
+import { SKINS } from './skins';
 
 interface Spark {
   x: number;
@@ -38,13 +37,6 @@ interface Ring {
   maxLife: number;
   color: number;
   lineW: number;
-}
-
-interface V5SlashEffect {
-  sprite: Phaser.GameObjects.Image;
-  tier: CosmeticSkinId;
-  elapsed: number;
-  cooldown: number;
 }
 
 interface Starburst {
@@ -114,7 +106,6 @@ const MAX_CUT_LINES = 24;
 const GHOST_POOL_SIZE = 18;
 const TEXT_POOL_SIZE = 16;
 const PIXEL_EFFECT_POOL_SIZE = 20;
-const V5_SLASH_POOL_SIZE = 4;
 const BACKDROP_MARGIN_X = 420;
 const BACKDROP_MARGIN_Y = 320;
 const BACKDROP_TEXTURE = 'arena-backdrop';
@@ -175,8 +166,6 @@ export class VfxManager {
   }));
   private rings: Ring[] = [];
   private pixelEffects: PixelEffectPool;
-  private v5Slashes: V5SlashEffect[] = [];
-  private v5SlashCursor = 0;
   private potionEffects = new Set<Phaser.GameObjects.Sprite>();
   private bursts: Starburst[] = [];
   private cutLines: CutLine[] = [];
@@ -297,16 +286,6 @@ export class VfxManager {
     this.pixelEffects = new PixelEffectPool(PIXEL_EFFECT_POOL_SIZE,
       () => scene.add.image(0, 0, 'sword-slash', 0).setDepth(31));
 
-    for (let i = 0; i < V5_SLASH_POOL_SIZE; i++) {
-      const texKey = scene.textures.exists('v5-slash-common') ? 'v5-slash-common' : 'sword-slash';
-      const sprite = scene.add
-        .image(0, 0, texKey, 0)
-        .setOrigin(V5_SLASH_SIZE.x / V5_SLASH_SIZE.width, V5_SLASH_SIZE.y / V5_SLASH_SIZE.height)
-        .setDepth(31.5)
-        .setVisible(false);
-      this.v5Slashes.push({ sprite, tier: 'common', elapsed: 0, cooldown: 0 });
-    }
-
     this.initMotes('forest');
   }
 
@@ -344,7 +323,6 @@ export class VfxManager {
     this.sparks.length = 0;
     this.rings.length = 0;
     this.pixelEffects.clear();
-    for (const effect of this.v5Slashes) effect.sprite.setVisible(false);
     for (const effect of this.potionEffects) effect.destroy();
     this.potionEffects.clear();
     this.bursts.length = 0;
@@ -519,7 +497,6 @@ export class VfxManager {
     weaponLevel = 0,
     route: ComboRoute = 'standard',
     cooldown?: number,
-    cosmeticSkin?: CosmeticSkinId | null,
     skinId?: SkinId
   ) {
     const { effect, scale, angle, step } = slashArt(weapon, kind, route, dir);
@@ -534,34 +511,17 @@ export class VfxManager {
               ? WEAPONS[weapon].accentNum
               : undefined;
     const fxY = GROUND_ANCHORED_FX.has(effect) ? FLOOR : y;
-    this.spawnPixelEffect(effect, x, fxY, dir, scale, angle, tint, cooldown);
-
-    if (step === 3) {
-      this.spawnPixelEffect('combo-finisher', x + dir * 24, y, dir, 0.78, 0, tint ?? WEAPONS[weapon].accentNum);
-    }
-
-    if (shouldOverlayCosmeticSlash(kind) && cosmeticSkin && this.backdrop.scene.textures.exists(`v5-slash-${cosmeticSkin}`)) {
-      const slot = this.v5Slashes[this.v5SlashCursor];
-      this.v5SlashCursor = (this.v5SlashCursor + 1) % this.v5Slashes.length;
-      const cd = Math.max(0.08, cooldown ?? WEAPONS[weapon].slashCd);
-      slot.tier = cosmeticSkin;
-      slot.elapsed = 0;
-      slot.cooldown = cd;
-      const startFrame = slashFrame(cosmeticSkin, 0, cd) ?? 1;
-      slot.sprite
-        .setTexture(`v5-slash-${cosmeticSkin}`, startFrame)
-        .setPosition(x, y)
-        .setScale(dir * scale * 0.85, scale * 0.85)
-        .setAngle(angle)
-        .setAlpha(0.95)
-        .setVisible(true);
+    // Directional blade sweeps are drawn from the animated wrist and tip.
+    // Keep PixelFX for the cast's radial, ground, and contact accents.
+    if (GROUND_ANCHORED_FX.has(effect) || effect === 'skill-shadow-detonate' ||
+        effect === 'skill-blood-ritual' || effect === 'hero-execute') {
+      this.spawnPixelEffect(effect, x, fxY, dir, scale, angle, tint, cooldown);
     }
 
     const tier = getWeaponVisualTier(weaponLevel);
     if (tier === 0) return;
     const hue = tint ?? WEAPONS[weapon].accentNum;
     const strong = kind === 'combo3' || kind === 'charge' || kind === 'execute' || kind === 'ulti';
-    this.spawnCutLine(x + dir * 26, y - 28, -0.3 * dir, 38 * scale, hue, 0xffffff);
     if (tier >= 2 && strong) this.spawnHitSparks(x + dir * 40, y - 30, dir, this.lowFx ? 4 : 8, hue);
     if (tier === 3 && strong) this.spawnRing(x + dir * 35, y - 33, 48 * scale, hue, 2.5, 0.22);
   }
@@ -847,14 +807,6 @@ export class VfxManager {
     }
 
     this.pixelEffects.update(dt);
-
-    for (const effect of this.v5Slashes) {
-      if (!effect.sprite.visible) continue;
-      effect.elapsed += dt;
-      const frame = slashFrame(effect.tier, effect.elapsed, effect.cooldown);
-      if (frame === null) effect.sprite.setVisible(false);
-      else if (Number(effect.sprite.frame.name) !== frame) effect.sprite.setFrame(frame);
-    }
 
     for (let i = this.bursts.length - 1; i >= 0; i--) {
       this.bursts[i].life -= dt;

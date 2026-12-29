@@ -1,3 +1,4 @@
+import { CONTACT_PHASE } from './figure-motion';
 import { comboChain, groundComboStep, type ComboMotion, type ComboRoute } from './combos';
 import type { EnemyKind, GameEvent, SlashKind, WeaponId } from './types';
 import { WEAPONS } from './weapons';
@@ -127,6 +128,8 @@ export function attackKind(event: GameEvent): SlashKind | undefined {
 
 export interface AttackAnimation {
   motion: ComboMotion;
+  kind: SlashKind;
+  repeats: number;
   face: -1 | 1;
   startedAt: number;
   duration: number;
@@ -142,22 +145,40 @@ const MOTION_KEYS: Record<ComboMotion, readonly [number, number, number]> = {
   drop: [-132, 108, 26],
 };
 
-export function startAttack(weapon: WeaponId, kind: SlashKind, route: ComboRoute, face: -1 | 1, time: number, actionTime: number): AttackAnimation {
+export function startAttack(weapon: WeaponId, kind: SlashKind, route: ComboRoute, face: -1 | 1, time: number, actionTime: number, contact = false): AttackAnimation {
   const beat = groundComboStep(kind);
   const effect = beat ? undefined : slashArt(weapon, kind, route, 1).effect;
-  const motion = beat ? comboChain(weapon, route)[beat - 1].motion
-    : effect === 'thrust' ? 'thrust'
-      : effect === 'ground-slam' ? 'drop'
-        : effect === 'heavy-cleave' ? 'cleave'
-          : effect === 'double-slash' || effect === 'dagger-flurry' ? 'cross'
-            : effect === 'spin-slash' ? 'sweep' : 'cut';
-  const duration = Math.max(0.18, actionTime + 0.06);
-  return { motion, face, startedAt: time - duration * 0.11, duration };
+  const thrust = effect === 'thrust' || effect === 'skill-dragon-lance' || (weapon === 'spear' && kind === 'skill1');
+  const drop = effect === 'ground-slam' || effect === 'skill-quake' || effect === 'skill-thunder-slam';
+  const motion: ComboMotion = beat ? comboChain(weapon, route)[beat - 1].motion
+    : thrust ? 'thrust' : drop ? 'drop'
+      : effect === 'heavy-cleave' || effect === 'skill-armor-break' ? 'cleave'
+        : effect === 'double-slash' || effect === 'dagger-flurry' ? 'cross'
+          : effect === 'spin-slash' || effect === 'skill-scythe-reap' ? 'sweep' : kind === 'air2' ? 'rise' : 'cut';
+  const repeats = kind === 'skill1' && weapon === 'spear' ? 4
+    : kind === 'skill2' && weapon === 'sword' ? 3
+      : kind === 'ulti' && (weapon === 'dualblades' || weapon === 'scythe') ? 4 : 1;
+  const duration = Math.max(.18, actionTime + .06, repeats * .085);
+  // Cast projectiles spawn in the activation tick and the casting hand leads their release.
+  const release = contact || (kind === 'skill1' && weapon === 'sword') || (drop && kind !== 'airPlunge') ||
+    (kind === 'ulti' && weapon !== 'dualblades');
+  return { motion, kind, repeats, face, startedAt: time - duration / repeats * (release ? CONTACT_PHASE : .11), duration };
+}
+
+export function attackPhase(attack: AttackAnimation, now: number) {
+  const elapsed = Math.max(0, (now - attack.startedAt) / attack.duration);
+  return elapsed >= 1 ? 1 : (elapsed * attack.repeats) % 1;
+}
+
+export function attackMotion(attack: AttackAnimation, now: number): ComboMotion {
+  if (attack.motion === 'cross' && attack.repeats > 1 &&
+      Math.floor((now - attack.startedAt) * attack.repeats / attack.duration) % 2 === 1) return 'rise';
+  return attack.motion;
 }
 
 export function attackPose(attack: AttackAnimation, now: number) {
-  const phase = Math.max(0, Math.min(1, (now - attack.startedAt) / attack.duration));
-  const { motion } = attack;
+  const phase = attackPhase(attack, now);
+  const motion = attackMotion(attack, now);
   const [wind, strike, follow] = MOTION_KEYS[motion];
   // Fast impact, with a distinct windup and a longer recovery.
   const swing = phase < 0.19 ? wind * (phase / 0.19)

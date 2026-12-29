@@ -45,6 +45,8 @@ SPECS: list[tuple[str, str, str, dict[str, Any], bool, int, float]] = [
     ("ground-slam", "melee/hammer-smash", "V5_BRONZE", {}, False, 18, 0.52),
     ("combo-finisher", "impacts/crit-hit", "V5_STEEL", {}, False, 14, 0.32),
     ("air-crescent", "melee/spin-slash", "V5_JADE", {"radius": 30}, False, 14, 0.26),
+    ("contact-edge", "impacts/hit-spark", "V5_STEEL", {"light": 0.25}, False, 12, 0.30),
+    ("contact-heavy", "impacts/blunt-hit", "V5_BRONZE", {"light": 0.25}, False, 14, 0.43),
     # Hero signatures & weapon skills
     ("hero-dash", "motkiem/hero-dash", "V5_STEEL", {}, False, 10, 0.24),
     ("hero-guard", "impacts/shield-block", "V5_STEEL", {}, False, 14, 0.32),
