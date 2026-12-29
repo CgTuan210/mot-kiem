@@ -10,6 +10,7 @@ workflows:
       vars:
         XCODE_WORKSPACE: "ios/App/App.xcworkspace"
         XCODE_SCHEME: "App"
+        VITE_API_BASE: "https://api.motkiem.workers.dev"
     triggering:
       events:
         - push
