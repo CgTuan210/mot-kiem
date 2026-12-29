@@ -15,6 +15,7 @@ import {
   DPAD_LEFT,
   DPAD_RIGHT,
   resolveDpadDirection,
+  tonicHudState,
   type ActionBtnId,
   type TouchButtonDef,
 } from './controls';
@@ -35,6 +36,9 @@ import {
   setCharacterLevelInRun,
   setWeaponInRun,
   step,
+  TONIC_HEAL_RATIO,
+  TONIC_MIN_HEAL,
+  tryUseTonic,
   swipeBox,
 } from './logic';
 import { BOSS_DIALOGUE } from './lobby';
@@ -139,6 +143,7 @@ const fmtHp = (v: number) => (Number.isInteger(v) ? String(v) : v.toFixed(1));
 const MAP_REGION_WIDTH = 480;
 const MAP_WORLD_W = CHAPTERS.length * MAP_REGION_WIDTH;
 const FIGHT_SPRITE_SCALE = 1.13;
+const KNIGHT_FIGHT_SCALE = 1.13; // Visual only; colliders and enemy scale stay unchanged.
 const ATLAS_SPRITE_SCALE = FIGHT_SPRITE_SCALE / SPRITE_DENSITY;
 const MAP_NODE_POS = STORY_STAGES.map((_, i) => ({
   x: Math.floor(i / 3) * MAP_REGION_WIDTH + 88 + (i % 3) * 142,
@@ -328,6 +333,7 @@ class Fight extends Phaser.Scene {
     drawKey?: string;
   }[] = [];
   private lifecycleBound = false;
+  private tonicShakeUntil = 0;
 
   // Visual / spring animation state
   animTime = 0;
@@ -1589,7 +1595,7 @@ class Fight extends Phaser.Scene {
       }
       case 'merchant':
       case 'man': {
-        const goods = `Thuốc hồi 20 HP. Xu ${s.coins} · Thuốc ${s.tonic}/10.`;
+        const goods = `Thuốc hồi ${Math.round(TONIC_HEAL_RATIO * 100)}% HP tối đa (ít nhất ${TONIC_MIN_HEAL}). Xu ${s.coins} · Thuốc ${s.tonic}/10.`;
         const line = station.id === 'man' ? (s.endings.includes('reunion') ? 'Con về rồi. Chén của con ở đây.' :
           chapters >= 5 ? 'Mẹ vẫn để sẵn một chén, mong có ngày con về.' : 'Ngồi xuống uống ngụm nước đã.') :
           chapters >= 4 ? 'Ta giữ gùi cạnh cửa. Những món trong đó phải về đúng người.' : 'Đường trên núi dài. Mang theo chút thuốc.';
@@ -1825,7 +1831,6 @@ class Fight extends Phaser.Scene {
     const s = this.progress.chronicle;
     if (this.g.stageIndex === 3 && this.g.segmentIndex === 0 && this.g.enemies.every((enemy) => enemy.hp <= 0) &&
         s.started.includes('herbalist') && !s.herbalistEscorted && this.escortX >= 660 && Math.abs(this.g.p.x - 697) < 44) return { kind: 'escort' } as const;
-    if (s.tonic && this.g.p.hp < this.g.p.maxHp) return { kind: 'tonic' } as const;
   }
 
   private drawStoryPoints(dt: number) {
@@ -1861,7 +1866,7 @@ class Fight extends Phaser.Scene {
     const descriptions = { burial: 'An táng', lantern: 'Đèn hồn', painting: 'Nhặt mảnh tranh',
       relic: 'Nhặt di vật', letter: 'Nhặt thư', herb: 'Hái thuốc', ore: 'Nhặt quặng tổ' };
     const label = action?.kind === 'point' ? descriptions[action.near.kind] : action?.kind === 'trade' ?
-      'Trả phí đò' : action?.kind === 'escort' ? 'Đưa cô hái thuốc qua bến' : action ? 'Dùng thuốc' : '';
+      'Trả phí đò' : action?.kind === 'escort' ? 'Đưa cô hái thuốc qua bến' : '';
     this.storyAction.setVisible(Boolean(label) && !this.isAnyModalOpen());
     if (label) this.setTextIfChanged(this.storyAction, `${label}  [P]`);
   }
@@ -1895,20 +1900,38 @@ class Fight extends Phaser.Scene {
       .setFlipX(p.x < x);
   }
 
+  private drinkTonic() {
+    const k = this.keys;
+    const blockHeld = Boolean(k && (k.L.isDown || k.S.isDown || k.DOWN.isDown || k.SHIFT.isDown)) ||
+      this.isBlockingByTouch() || this.blockTapT > 0;
+    const result = tryUseTonic(this.g, this.progress.chronicle, {
+      inBattle: this.uiMode === 'play' && !this.isAnyModalOpen(),
+      blockHeld,
+    });
+    if (!result) {
+      // Failed uses are silent; only the HUD control gives a brief local nudge.
+      if (this.uiMode === 'play' && !this.isAnyModalOpen()) this.tonicShakeUntil = this.animTime + 0.18;
+      return;
+    }
+    this.storeStory(result.story); // Persist immediately; stage-clear saves keep this same inventory.
+    this.sfx.checkpoint();
+    this.vfx.spawnRing(this.g.p.x, this.g.p.y - 28, 34, 0x51cf66, 2.5, 0.28);
+    this.vfx.spawnText(this.g.p.x, this.g.p.y - 78, `+${fmtHp(result.healed)} HP`, '#8ce99a', 14, false, 1.0);
+  }
+
   private interactInStage() {
-    if (this.uiMode !== 'play' || this.g.mode !== 'chronicle' || this.isAnyModalOpen() ||
+    if (this.uiMode !== 'play' || this.isAnyModalOpen() ||
         (this.g.state !== 'play' && this.g.state !== 'gate')) return;
-    const action = this.storyInteraction(this.scenePoints());
-    if (!action) return;
+    const action = this.g.mode === 'chronicle' ? this.storyInteraction(this.scenePoints()) : undefined;
+    if (!action) {
+      this.drinkTonic();
+      return;
+    }
     const story = this.progress.chronicle;
     this.sfx.uiClick();
     if (action.kind === 'escort') {
       this.storeStory({ ...story, herbalistEscorted: true });
       this.talk([{ name: 'Cô hái thuốc', line: 'Ta sang bến an toàn rồi. Khi qua ba vùng, giúp ta tìm đủ thảo dược nhé.' }]);
-    } else if (action.kind === 'tonic') {
-      this.g.p.hp = Math.min(this.g.p.maxHp, this.g.p.hp + 20);
-      this.storeStory({ ...story, tonic: story.tonic - 1 });
-      this.sfx.checkpoint();
     } else if (action.kind === 'trade') {
       const chooseBoon = (offset: number) => {
         const choices: DialogueOption[] = this.g.runBoons.slice(offset, offset + 2).map((boon) => ({
@@ -2130,6 +2153,7 @@ class Fight extends Phaser.Scene {
 
   private fireActionEnter(btnId: ActionBtnId) {
     if (this.uiMode !== 'play' || this.isAnyModalOpen()) return;
+    if (btnId === 'tonic') { this.drinkTonic(); return; }
     if (this.g.state === 'won' || this.g.state === 'lost') {
       this.tryAdvanceEndState();
       return;
@@ -2233,7 +2257,7 @@ class Fight extends Phaser.Scene {
           }
           this.actionPointers.set(p.id, next);
           if (next === 'slash') this.slashTouchPointerId = p.id;
-          if (next) this.fireActionEnter(next);
+          if (next && next !== 'tonic') this.fireActionEnter(next); // Tonic requires a deliberate new tap.
         }
       }
     });
@@ -2265,7 +2289,8 @@ class Fight extends Phaser.Scene {
       const label = this.add
         .text(def.cx, def.cy + def.r * 0.44, def.label, {
           fontFamily: FONT,
-          fontSize: def.id === 'slash' ? '13px' : def.r <= 23 ? '9.5px' : '11px',
+          fontSize: def.id === 'tonic' ? '12px' : def.id === 'slash' ? '13px' : def.r <= 23 ? '9.5px' : '11px',
+          align: 'center',
           fontStyle: 'bold',
           color: '#f7efd8',
           stroke: '#090912',
@@ -2297,7 +2322,7 @@ class Fight extends Phaser.Scene {
     this.setTextIfChanged(this.uiBtnTxt, v ? 'NÚT: BẬT' : 'NÚT: TẮT', v ? '#ffe066' : '#b8c4db');
     this.setTextIfChanged(
       this.hintTxt,
-      v ? '' : 'A/D Đi • Space Nhảy • J Chém/Giữ Tụ • K Lướt • S Chặn • Q/E Kỹ 1-2 • F Tuyệt'
+      v ? '' : 'A/D Đi • Space Nhảy • J Chém/Giữ Tụ • K Lướt • S Chặn • Q/E Kỹ 1-2 • F Tuyệt • P Tương tác/Thuốc'
     );
   }
 
@@ -3224,7 +3249,7 @@ class Fight extends Phaser.Scene {
       const btnLerp = 1 - Math.exp(-18 * rawDt);
       for (const entry of this.touchBtnVisuals) {
         entry.pressed = pressedSet.has(entry.def.id);
-        const targetScale = entry.pressed ? 0.9 : 1;
+        const targetScale = entry.pressed && entry.def.id !== 'tonic' ? 0.9 : 1;
         const delta = targetScale - entry.scale;
         entry.scale = Math.abs(delta) < 0.001 ? targetScale : entry.scale + delta * btnLerp;
       }
@@ -3366,6 +3391,7 @@ class Fight extends Phaser.Scene {
     }
 
     // Player sprite
+    const knightScale = this.g.skinId === 'knight' ? KNIGHT_FIGHT_SCALE : 1;
     const importedHero = this.g.skinId === 'knight' && this.g.weaponId === 'sword' ? this.pilotHero : undefined;
     this.playerSprite.setVisible(this.g.state !== 'respawn').setAlpha(
       p.inv > 0 && p.hitFlash <= 0 && p.parryFlashT <= 0 && p.ultiT <= 0 && Math.floor(p.inv * 14) % 2 === 1
@@ -3383,8 +3409,8 @@ class Fight extends Phaser.Scene {
         face: p.face,
         angle: p.face * (lean + bladeAngle * 0.12),
         weaponAngle: bladeAngle,
-        scaleX: this.pSquashX * (1 - breath),
-        scaleY: this.pSquashY * (1 + breath),
+        scaleX: knightScale * this.pSquashX * (1 - breath),
+        scaleY: knightScale * this.pSquashY * (1 + breath),
         flash: p.hitFlash > 0,
       });
     } else {
@@ -3393,7 +3419,7 @@ class Fight extends Phaser.Scene {
       if (this.playerSprite.texture.key !== ATLAS_KEY) this.playerSprite.setTexture(ATLAS_KEY, pFrame).setOrigin(0.5, 0.94);
       else if (this.playerSprite.frame.name !== pFrame) this.playerSprite.setFrame(pFrame);
       this.playerSprite.setPosition(p.x, p.y + 2).setFlipX(p.face < 0).setAngle(0)
-        .setScale(PLAYER_SCALE * FIGHT_SPRITE_SCALE * this.pSquashX, PLAYER_SCALE * FIGHT_SPRITE_SCALE * this.pSquashY);
+        .setScale(PLAYER_SCALE * FIGHT_SPRITE_SCALE * knightScale * this.pSquashX, PLAYER_SCALE * FIGHT_SPRITE_SCALE * knightScale * this.pSquashY);
       if (p.hitFlash > 0) this.playerSprite.setTintFill(0xfff9ec);
       else this.playerSprite.clearTint();
     }
@@ -4022,10 +4048,12 @@ class Fight extends Phaser.Scene {
     const chargeFrac = p.chargeHoldT > 0.05 ? Math.min(1, p.chargeHoldT / Math.max(0.1, weapon.chargeTime)) : 0;
 
     for (const entry of this.touchBtnVisuals) {
-      const { def, gfx, label, pressed, scale } = entry;
+      const { def, gfx, label, scale } = entry;
+      const pressed = entry.pressed && def.id !== 'tonic';
       const effScale = scale * hudS;
       const r = def.r * effScale;
-      const cx = def.cx;
+      const shakeRemaining = def.id === 'tonic' ? Math.max(0, this.tonicShakeUntil - this.animTime) : 0;
+      const cx = def.cx + (shakeRemaining > 0 ? Math.sin(shakeRemaining * 95) * 2.5 * (shakeRemaining / 0.18) : 0);
       const cy = def.cy;
 
       let fill = def.fill;
@@ -4063,6 +4091,11 @@ class Fight extends Phaser.Scene {
         cdFrac = Math.min(1, p.skill1Cd / Math.max(0.1, weapon.skill1.cd));
       } else if (def.id === 'skill2' && p.skill2Cd > 0) {
         cdFrac = Math.min(1, p.skill2Cd / Math.max(0.1, weapon.skill2.cd));
+      } else if (def.id === 'tonic') {
+        const tonic = tonicHudState(this.progress.chronicle.tonic, this.g.tonicCd, this.g.mode === 'training');
+        labelText = tonic.label;
+        dimmed = tonic.dimmed;
+        cdFrac = tonic.cooldownFraction;
       } else if (def.id === 'ulti') {
         if (p.charge >= 3) {
           rim = 0xffe066;
@@ -4073,7 +4106,7 @@ class Fight extends Phaser.Scene {
       }
 
       const guardActive = def.id === 'block' && p.blocking;
-      const drawKey = `${effScale.toFixed(2)}/${hudA.toFixed(2)}/${pressed}/${fill}/${rim}/${glow.toFixed(2)}/${cdFrac.toFixed(2)}/${chargeFrac.toFixed(2)}/${guardActive}/${dimmed}/${labelText}`;
+      const drawKey = `${cx.toFixed(2)}/${effScale.toFixed(2)}/${hudA.toFixed(2)}/${pressed}/${fill}/${rim}/${glow.toFixed(2)}/${cdFrac.toFixed(2)}/${chargeFrac.toFixed(2)}/${guardActive}/${dimmed}/${labelText}`;
       if (drawKey === entry.drawKey) continue;
       entry.drawKey = drawKey;
       gfx.clear();
@@ -4152,7 +4185,8 @@ class Fight extends Phaser.Scene {
         gfx.fillStyle(p.charge >= 3 ? 0xffe066 : ic, dimmed ? 0.4 : 0.98).fillCircle(cx, iy, 3 * effScale);
       }
 
-      label.setPosition(cx, cy + r * 0.44).setScale(effScale).setAlpha(Math.max(0.55, hudA));
+      label.setPosition(cx, def.id === 'tonic' ? cy : cy + r * 0.44).setScale(effScale)
+        .setAlpha(def.id === 'tonic' && dimmed ? 0.48 : Math.max(0.55, hudA));
       this.setTextIfChanged(
         label,
         labelText,

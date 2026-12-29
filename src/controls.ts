@@ -1,7 +1,7 @@
-import { H, W } from './logic';
+import { H, TONIC_COOLDOWN, W } from './logic';
 import type { HudSettings } from './types';
 
-export type ActionBtnId = 'slash' | 'block' | 'dash' | 'jump' | 'skill1' | 'skill2' | 'ulti';
+export type ActionBtnId = 'slash' | 'block' | 'dash' | 'jump' | 'skill1' | 'skill2' | 'ulti' | 'tonic';
 
 export interface TouchRect {
   x: number; // left edge
@@ -60,7 +60,7 @@ export const DPAD_ZONE: TouchRect = {
   h: 148,
 };
 
-// Non-overlapping ergonomic right-hand cluster: core 4 + Skill 1 / Skill 2 / Ulti.
+// Non-overlapping ergonomic right-hand cluster: core 4 + skills, ultimate and tonic.
 export const ACTION_BUTTONS: Record<ActionBtnId, TouchButtonDef> = {
   slash: makeCircleBtn('slash', 'CHÉM', 0x6e2436, 0xff8c79, W - 76, H - 64, 36),
   block: makeCircleBtn('block', 'CHẶN', 0x184b4d, 0x7ef2db, W - 166, H - 58, 30),
@@ -68,7 +68,8 @@ export const ACTION_BUTTONS: Record<ActionBtnId, TouchButtonDef> = {
   dash: makeCircleBtn('dash', 'LƯỚT', 0x403065, 0xd0bfff, W - 144, H - 138, 24),
   skill1: makeCircleBtn('skill1', 'KỸ 1', 0x1b3a4b, 0x66d9e8, W - 234, H - 62, 22),
   skill2: makeCircleBtn('skill2', 'KỸ 2', 0x3b2c4a, 0xe599f7, W - 216, H - 126, 22),
-  ulti: makeCircleBtn('ulti', 'TUYỆT', 0x5c3b16, 0xffd43b, W - 288, H - 94, 23),
+  ulti: makeCircleBtn('ulti', 'TUYỆT', 0x5c3b16, 0xffd43b, W - 288, H - 108, 23),
+  tonic: makeCircleBtn('tonic', 'THUỐC', 0x244635, 0x98d4a4, W - 288, H - 52, 22),
 };
 
 export const ACTION_BUTTON_LIST: TouchButtonDef[] = [
@@ -79,7 +80,16 @@ export const ACTION_BUTTON_LIST: TouchButtonDef[] = [
   ACTION_BUTTONS.skill1,
   ACTION_BUTTONS.skill2,
   ACTION_BUTTONS.ulti,
+  ACTION_BUTTONS.tonic,
 ];
+
+export function tonicHudState(count: number, cooldown: number, training: boolean) {
+  return {
+    label: `THUỐC\nx${count}`,
+    dimmed: count === 0 || training,
+    cooldownFraction: Math.max(0, Math.min(1, cooldown / TONIC_COOLDOWN)),
+  };
+}
 
 export function pointInRect(x: number, y: number, r: TouchRect): boolean {
   return x >= r.x && x <= r.x + r.w && y >= r.y && y <= r.y + r.h;

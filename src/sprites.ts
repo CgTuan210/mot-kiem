@@ -298,6 +298,8 @@ function drawPlayerPose(skin: SkinConfig, weapon: WeaponId | null, pose: PlayerP
   }
   b.line(cx - 1, headY + 1.5, cx + 4, headY + 1.5, armorSpec, 0.5);
   b.line(cx - 2 - capeLen * 0.4, shY + capeDrop + 3, cx - capeLen * 0.62, shY + capeDrop + 1, capeHi, 0.5);
+  // Subtle one-pixel interior rim on the knight's cape and armor, before drawing weapons.
+  if (skin.id === 'knight') b.rimLight('#f0e8d5', 0.22);
 
   if (strike) {
     const handX = cx + strike.handX;

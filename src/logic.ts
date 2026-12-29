@@ -46,6 +46,7 @@ import type {
   WeaponId,
 } from './types';
 import { WEAPONS } from './weapons';
+import type { StoryProgress } from './story-progress';
 
 export * from './types';
 
@@ -60,6 +61,12 @@ export const COMBO_CHAIN_WINDOW = 0.85;
 export const GATE_TRIGGER_X = W - 36;
 export const SAVEPOINT_X = 180;
 export const EXECUTE_RANGE = 116;
+
+// Tonic restores ceil(max HP × 13%), with a minimum of 20 HP.
+export const TONIC_HEAL_RATIO = 0.13;
+export const TONIC_MIN_HEAL = 20;
+export const TONIC_COOLDOWN = 1.5;
+export const tonicHealAmount = (maxHp: number) => Math.max(TONIC_MIN_HEAL, Math.ceil(maxHp * TONIC_HEAL_RATIO));
 
 export interface NewGameOptions {
   weapon?: WeaponId;
@@ -408,6 +415,7 @@ export function newGame(opts: NewGameOptions = {}) {
     segTimer: 0,
     over: 0,
     freeze: 0,
+    tonicCd: 0,
     respawnT: 0,
     deaths: 0,
     postureBreaks: 0,
@@ -470,6 +478,23 @@ export function newGame(opts: NewGameOptions = {}) {
 }
 
 export type Game = ReturnType<typeof newGame>;
+
+/** Single consumption path for the HUD and the existing keyboard interaction. */
+export function tryUseTonic(g: Game, story: StoryProgress, context: { inBattle: boolean; blockHeld: boolean }) {
+  const p = g.p;
+  const casting = p.ultiT > 0 ||
+    (p.slashT > 0 && (p.slashKind === 'skill1' || p.slashKind === 'skill2' || p.slashKind === 'ulti'));
+  if (!context.inBattle || g.mode === 'training' || (g.state !== 'play' && g.state !== 'gate') ||
+      story.tonic <= 0 || p.hp <= 0 || p.hp >= p.maxHp ||
+      context.blockHeld || p.blocking || casting || g.tonicCd > 0) return null;
+
+  const nextHp = addHp(p.hp, tonicHealAmount(p.maxHp), p.maxHp);
+  const healed = Math.round((nextHp - p.hp) * 100) / 100;
+  if (healed <= 0) return null;
+  p.hp = nextHp;
+  g.tonicCd = TONIC_COOLDOWN;
+  return { story: { ...story, tonic: story.tonic - 1 }, healed };
+}
 
 export const hasBoon = (g: Game, id: BoonId) => g.runBoons.indexOf(id) !== -1;
 
@@ -1412,6 +1437,7 @@ export function step(g: Game, i: Input, dt: number): GameEvent[] {
   const inWalkState = g.state === 'gate' || g.state === 'stageClear';
 
   g.time += dt;
+  g.tonicCd = Math.max(0, g.tonicCd - dt);
   g.stageTime += dt;
   g.segTimer += dt;
   if (g.captureHitboxes) g.debugMeleeT = Math.max(0, g.debugMeleeT - dt);
