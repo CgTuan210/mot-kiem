@@ -3,7 +3,7 @@
   // - TELEGRAM_CLIENT_ID
   // - TELEGRAM_CLIENT_SECRET
   // - SESSION_SECRET
-  "name": "mot-kiem-api",
+  "name": "api",
   "main": "src/index.ts",
   "compatibility_date": "2026-12-29",
   "observability": {
