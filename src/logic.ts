@@ -5,6 +5,7 @@ import { bossKillXp, characterHpBonus, clampCharacterLevel, enemyKillXp } from '
 import { ENEMIES, getScaledEnemyHp } from './enemies';
 import { DEFENSE_BRANCH_GUARD_MULT, clampWeaponLevel, emptyMaterials, getMasteryLevel, getRegionalMaterial, getWeaponDamageMult, weaponBranchAtLevel, type WeaponBranch } from './forge';
 import { computeSkillModifiers } from './skills';
+import { ZERO_EQUIPMENT_BONUSES, type EquipmentBonuses } from './equipment';
 import { SKINS } from './skins';
 import {
   STAGES,
@@ -16,6 +17,7 @@ import {
   type SegmentConfig,
 } from './stages';
 import type { SavedCheckpoint } from './progress';
+import type { StoryProgress } from './story-progress';
 import type {
   ArenaTrap,
   BossClone,
@@ -60,6 +62,9 @@ export const COMBO_CHAIN_WINDOW = 0.85;
 export const GATE_TRIGGER_X = W - 36;
 export const SAVEPOINT_X = 180;
 export const EXECUTE_RANGE = 116;
+export const SCYTHE_POISON_DPS = 2;
+export const SCYTHE_POISON_DUR = 5;
+export const SCYTHE_POISON_ICD = 25;
 
 export interface NewGameOptions {
   weapon?: WeaponId;
@@ -75,6 +80,8 @@ export interface NewGameOptions {
   equippedRune?: RuneId | null;
   runBoons?: BoonId[];
   checkpoint?: SavedCheckpoint | null;
+  equipmentBonuses?: Partial<EquipmentBonuses>;
+  noHitstop?: boolean;
   rng?: () => number;
 }
 
@@ -83,8 +90,8 @@ const addHp = (hp: number, heal: number, maxHp: number) =>
   Math.min(maxHp, Math.round((hp + heal) * 100) / 100);
 const hasOwn = (obj: object, key: string) => Object.prototype.hasOwnProperty.call(obj, key);
 
-function makePlayer(skinId: SkinId, startX: number, level: number) {
-  const maxHp = SKINS[skinId].maxHp + characterHpBonus(level);
+function makePlayer(skinId: SkinId, startX: number, level: number, maxHpBonus = 0) {
+  const maxHp = SKINS[skinId].maxHp + characterHpBonus(level) + maxHpBonus;
   return {
     x: startX,
     y: FLOOR,
@@ -137,6 +144,7 @@ function makePlayer(skinId: SkinId, startX: number, level: number) {
     healCd: 0,
     lightningHitCount: 0,
     lightningIcd: 0,
+    poisonIcd: 0,
     onPlatform: false,
   };
 }
@@ -185,6 +193,9 @@ function makeBoss(bossId: BossId, ngPlus = false): BossState {
     burnStacks: 0,
     burnT: 0,
     burnTickT: 0,
+    poisonT: 0,
+    poisonTickT: 0,
+    poisonTicksLeft: 0,
     chillT: 0,
     chillIcd: 0,
     playerSpamCount: 0,
@@ -249,6 +260,9 @@ function makeEnemy(
     burnStacks: 0,
     burnT: 0,
     burnTickT: 0,
+    poisonT: 0,
+    poisonTickT: 0,
+    poisonTicksLeft: 0,
     chillT: 0,
     chillIcd: 0,
     shieldedByWarden: false,
@@ -438,6 +452,16 @@ export function newGame(opts: NewGameOptions = {}) {
     weaponBranch: weaponBranchAtLevel(weaponLevel, opts.weaponBranch),
     masteryXp: Math.max(0, Math.floor(opts.masteryXp ?? 0)),
     equippedRune: (opts.equippedRune ?? null) as RuneId | null,
+    equipmentBonuses: {
+      maxHpBonus: Math.max(0, Math.round(opts.equipmentBonuses?.maxHpBonus ?? ZERO_EQUIPMENT_BONUSES.maxHpBonus)),
+      dmgReduceBonus: Math.min(0.35, Math.max(0, opts.equipmentBonuses?.dmgReduceBonus ?? ZERO_EQUIPMENT_BONUSES.dmgReduceBonus)),
+      blockBonus: Math.min(0.15, Math.max(0, opts.equipmentBonuses?.blockBonus ?? ZERO_EQUIPMENT_BONUSES.blockBonus)),
+      dmgMultBonus: Math.max(0, opts.equipmentBonuses?.dmgMultBonus ?? ZERO_EQUIPMENT_BONUSES.dmgMultBonus),
+      parryWindowBonus: Math.min(0.08, Math.max(0, opts.equipmentBonuses?.parryWindowBonus ?? ZERO_EQUIPMENT_BONUSES.parryWindowBonus)),
+      postureMultBonus: Math.max(0, opts.equipmentBonuses?.postureMultBonus ?? ZERO_EQUIPMENT_BONUSES.postureMultBonus),
+    } as EquipmentBonuses,
+    tonicCd: 0,
+    noHitstop: Boolean(opts.noHitstop),
     runBoons: (opts.runBoons ?? cp?.runBoons ?? []).slice() as BoonId[],
     pendingBoon: false,
     boonChoices: [] as BoonDef[],
@@ -451,7 +475,7 @@ export function newGame(opts: NewGameOptions = {}) {
     nextTotemId: 1,
     savepoint: null as SavepointState | null,
     checkpoint: safeCp,
-    p: makePlayer(skinId, startX, characterLevel),
+    p: makePlayer(skinId, startX, characterLevel, Math.max(0, Math.round(opts.equipmentBonuses?.maxHpBonus ?? 0))),
     b: makeBoss(getCampaignStage(stageIndex, mode).bossId, mode === 'ngPlus'),
     enemies: [] as Enemy[],
     pendingSpawns: [] as PendingSpawn[],
@@ -521,7 +545,7 @@ export function advanceSegment(g: Game): Game {
   const prevHp = g.p.hp;
   const prevCharge = g.p.charge;
   const healBonus = g.mode === 'bossRush' ? Math.round(g.p.maxHp * 0.25) : 0;
-  g.p = makePlayer(g.skinId, 86, g.characterLevel);
+  g.p = makePlayer(g.skinId, 86, g.characterLevel, g.equipmentBonuses.maxHpBonus);
   g.p.hp = addHp(prevHp, healBonus, g.p.maxHp);
   g.p.charge = prevCharge;
   loadSegment(g, nextIdx, false);
@@ -538,7 +562,7 @@ export function advanceStage(g: Game): Game {
   g.chestBonusMaterials = emptyMaterials();
   const prevHp = g.p.hp;
   const prevCharge = g.p.charge;
-  g.p = makePlayer(g.skinId, 86, g.characterLevel);
+  g.p = makePlayer(g.skinId, 86, g.characterLevel, g.equipmentBonuses.maxHpBonus);
   g.p.hp = addHp(prevHp, skin.healOnStage, g.p.maxHp);
   g.p.charge = prevCharge;
   loadSegment(g, 0, false);
@@ -548,7 +572,7 @@ export function advanceStage(g: Game): Game {
 export function respawnAtCheckpoint(g: Game): Game {
   if (!g.checkpoint) return retryStage(g);
   const prevCharge = Math.min(g.p.charge, 1);
-  g.p = makePlayer(g.skinId, g.checkpoint.x, g.characterLevel);
+  g.p = makePlayer(g.skinId, g.checkpoint.x, g.characterLevel, g.equipmentBonuses.maxHpBonus);
   g.p.charge = prevCharge;
   g.p.inv = 1.0;
   g.comboHits = 0;
@@ -571,9 +595,34 @@ export function retryStage(g: Game): Game {
   g.executions = 0;
   g.runBoons = [];
   g.chestBonusMaterials = emptyMaterials();
-  g.p = makePlayer(g.skinId, 110, g.characterLevel);
+  g.tonicCd = 0;
+  g.p = makePlayer(g.skinId, 110, g.characterLevel, g.equipmentBonuses.maxHpBonus);
   loadSegment(g, 0, false);
   return g;
+}
+
+export const TONIC_CD = 3.5;
+
+export function useTonic(g: Game, story: StoryProgress, blockHeld = false) {
+  if (
+    (g.state !== 'play' && g.state !== 'gate') ||
+    blockHeld ||
+    g.p.hp <= 0 ||
+    g.p.hp >= g.p.maxHp ||
+    g.tonicCd > 0 ||
+    (g.mode !== 'training' && story.tonic <= 0)
+  ) {
+    return { ok: false as const };
+  }
+  const before = g.p.hp;
+  g.p.hp = Math.min(g.p.maxHp, g.p.hp + 20);
+  const healed = g.p.hp - before;
+  g.tonicCd = TONIC_CD;
+  return {
+    ok: true as const,
+    healed,
+    story: g.mode === 'training' ? story : { ...story, tonic: story.tonic - 1 },
+  };
 }
 
 export const box = (x: number, y: number, w: number, h: number): Rect => ({
@@ -590,6 +639,11 @@ const clampX = (x: number, pad = 26) => Math.max(pad, Math.min(W - pad, x));
 const bossEdgePad = (w: number) => Math.max(40, Math.round(w * 0.5));
 
 export const playerBodyBox = (g: Game): Rect => box(g.p.x, g.p.y, 24, 46);
+
+export const parryBox = (g: Game): Rect => {
+  const left = g.p.face > 0 ? g.p.x - 12 : g.p.x - 41;
+  return { x: left, y: g.p.y - 54, w: 53, h: 54 };
+};
 
 export const bossBodyBox = (g: Game): Rect =>
   box(
@@ -719,6 +773,7 @@ function computePlayerAttackMult(g: Game, targetX: number, kind: SlashKind): num
   }
   if (p.windBonusT > 0 && g.equippedRune === 'wind') mult *= 1.1;
   if (hasBoon(g, 'blood_pact') && p.hp <= p.maxHp * 0.6) mult *= 1.22;
+  if (g.equipmentBonuses.dmgMultBonus > 0) mult *= 1 + g.equipmentBonuses.dmgMultBonus;
   return mult;
 }
 
@@ -729,6 +784,7 @@ function computePostureMult(g: Game, kind: SlashKind, targetChillT: number): num
   if (kind === 'ulti') mult *= mods.ultiPostureMult;
   if (targetChillT > 0) mult *= hasBoon(g, 'element_amp') ? 1.29 : 1.2;
   if (hasBoon(g, 'blood_pact') && g.p.hp <= g.p.maxHp * 0.6) mult *= 1.15;
+  if (g.equipmentBonuses.postureMultBonus > 0) mult *= 1 + g.equipmentBonuses.postureMultBonus;
   return mult;
 }
 
@@ -853,7 +909,12 @@ function applyDamageToBoss(
   const b = g.b;
   const p = g.p;
   const armorBreak =
-    g.weaponId === 'greatsword' || kind === 'charge' || kind === 'skill1' || kind === 'ulti' || kind === 'execute';
+    g.weaponId === 'greatsword' ||
+    g.weaponId === 'hammer' ||
+    kind === 'charge' ||
+    kind === 'skill1' ||
+    kind === 'ulti' ||
+    kind === 'execute';
 
   // Shadow King visible anti-spam counter stance (NOT instant input reading)
   if (
@@ -896,7 +957,8 @@ function applyDamageToBoss(
   // Lava Colossus stone armor reduction until broken or exposed
   if (b.armorHp > 0 && b.armorExposedT <= 0) {
     if (armorBreak) {
-      b.armorHp = Math.max(0, b.armorHp - Math.max(3, Math.round(dmg * 1.4)));
+      const armorDmg = g.weaponId === 'hammer' ? Math.max(5, Math.round(dmg * 2.2)) : Math.max(3, Math.round(dmg * 1.4));
+      b.armorHp = Math.max(0, b.armorHp - armorDmg);
       if (b.armorHp === 0) {
         b.armorExposedT = 4.0;
         addBossPosture(g, 36, ev);
@@ -912,9 +974,10 @@ function applyDamageToBoss(
 
   dmg = Math.round(dmg * 100) / 100;
   b.hp = subHp(b.hp, dmg);
+  tryApplyScythePoison(g, b, kind);
   b.hitFlash = kind === 'combo3' || kind === 'charge' || kind === 'ulti' || kind === 'execute' ? 0.2 : 0.12;
   if (!(b.phase === 'attack' && (b.attack === 'charge' || b.attack === 'slam'))) {
-    b.recoilVx = dir * (g.weaponId === 'greatsword' ? 175 : 95);
+    b.recoilVx = dir * (g.weaponId === 'greatsword' || g.weaponId === 'hammer' ? 175 : 95);
   }
   if (g.weaponId === 'dualblades' && kind !== 'proj' && kind !== 'skill2') {
     b.marks = Math.min(5, b.marks + 1);
@@ -973,6 +1036,7 @@ function applyDamageToEnemy(
   const fromFront = (g.p.x < e.x && e.dir === -1) || (g.p.x > e.x && e.dir === 1);
   const armorBreak =
     g.weaponId === 'greatsword' ||
+    g.weaponId === 'hammer' ||
     kind === 'charge' ||
     kind === 'skill1' ||
     kind === 'ulti' ||
@@ -989,7 +1053,8 @@ function applyDamageToEnemy(
 
   if (e.armorHp > 0) {
     if (armorBreak) {
-      e.armorHp = Math.max(0, e.armorHp - Math.max(4, Math.round(dmg * 1.8)));
+      const armorDmg = g.weaponId === 'hammer' ? Math.max(6, Math.round(dmg * 2.4)) : Math.max(4, Math.round(dmg * 1.8));
+      e.armorHp = Math.max(0, e.armorHp - armorDmg);
       dmg *= 0.65;
     } else {
       e.armorHp = Math.max(0, e.armorHp - Math.max(0.6, dmg * 0.45));
@@ -1039,9 +1104,10 @@ function applyDamageToEnemy(
   } else {
     e.hp = subHp(e.hp, dmg);
   }
+  tryApplyScythePoison(g, e, kind);
   e.hitFlash = kind === 'combo3' || kind === 'ulti' || kind === 'charge' || kind === 'execute' ? 0.18 : 0.12;
   const cfg = ENEMIES[e.kind];
-  e.recoilVx = dir * (g.weaponId === 'greatsword' ? 190 : g.weaponId === 'spear' && kind === 'skill2' ? 280 : 115) * cfg.recoilMult;
+  e.recoilVx = dir * (g.weaponId === 'greatsword' || g.weaponId === 'hammer' ? 190 : g.weaponId === 'spear' && kind === 'skill2' ? 280 : 115) * cfg.recoilMult;
   if (g.weaponId === 'dualblades' && kind !== 'proj' && kind !== 'skill2') {
     e.marks = Math.min(5, e.marks + 1);
   }
@@ -1355,8 +1421,43 @@ function tryExecuteTarget(g: Game, ev: GameEvent[]): boolean {
   return true;
 }
 
+function isNormalAttackKind(kind: SlashKind | 'proj'): boolean {
+  return (
+    kind === 'combo1' ||
+    kind === 'combo2' ||
+    kind === 'combo3' ||
+    kind === 'air' ||
+    kind === 'air2' ||
+    kind === 'airPlunge' ||
+    kind === 'dashThrust'
+  );
+}
+
+function tryApplyScythePoison(
+  g: Game,
+  target: { poisonT: number; poisonTickT: number; poisonTicksLeft: number },
+  kind: SlashKind | 'proj'
+) {
+  if (g.weaponId === 'scythe' && isNormalAttackKind(kind) && g.p.poisonIcd <= 0) {
+    target.poisonT = SCYTHE_POISON_DUR;
+    target.poisonTickT = 1.0;
+    target.poisonTicksLeft = SCYTHE_POISON_DUR;
+    g.p.poisonIcd = SCYTHE_POISON_ICD;
+  }
+}
+
 function tickStatus(
-  target: { hp: number; burnStacks: number; burnT: number; burnTickT: number; chillT: number; chillIcd: number },
+  target: {
+    hp: number;
+    burnStacks: number;
+    burnT: number;
+    burnTickT: number;
+    poisonT: number;
+    poisonTickT: number;
+    poisonTicksLeft: number;
+    chillT: number;
+    chillIcd: number;
+  },
   dt: number,
   amp: number,
   allowKill: boolean
@@ -1374,6 +1475,17 @@ function tickStatus(
     if (target.burnT <= 0) {
       target.burnStacks = 0;
       target.burnT = 0;
+    }
+  }
+  if (target.poisonTicksLeft > 0) {
+    target.poisonT = Math.max(0, target.poisonT - dt);
+    target.poisonTickT -= dt;
+    while (target.poisonTickT <= 1e-6 && target.poisonTicksLeft > 0) {
+      target.poisonTickT += 1.0;
+      target.poisonTicksLeft -= 1;
+      // Poison ignores armorHp, shields, and Warden reduction completely.
+      target.hp = allowKill ? subHp(target.hp, SCYTHE_POISON_DPS) : Math.max(1, subHp(target.hp, SCYTHE_POISON_DPS));
+      if (target.poisonTicksLeft === 0) target.poisonT = 0;
     }
   }
 }
@@ -1400,6 +1512,7 @@ export function step(g: Game, i: Input, dt: number): GameEvent[] {
     }
     return ev;
   }
+  if (g.noHitstop) g.freeze = 0;
   if (g.freeze > 0) {
     g.freeze -= dt;
     return ev;
@@ -1423,6 +1536,7 @@ export function step(g: Game, i: Input, dt: number): GameEvent[] {
   p.cancelWindowT = Math.max(0, p.cancelWindowT - dt);
   p.skill1Cd = Math.max(0, p.skill1Cd - dt);
   p.skill2Cd = Math.max(0, p.skill2Cd - dt);
+  g.tonicCd = Math.max(0, g.tonicCd - dt);
   p.inv = Math.max(0, p.inv - dt);
   p.blockCd = Math.max(0, p.blockCd - dt);
   p.stunT = Math.max(0, p.stunT - dt);
@@ -1434,6 +1548,7 @@ export function step(g: Game, i: Input, dt: number): GameEvent[] {
   p.windBonusT = Math.max(0, p.windBonusT - dt);
   p.healCd = Math.max(0, p.healCd - dt);
   p.lightningIcd = Math.max(0, p.lightningIcd - dt);
+  p.poisonIcd = Math.max(0, p.poisonIcd - dt);
   p.comboWindowT = Math.max(0, p.comboWindowT - dt);
   if (p.comboWindowT <= 0) p.comboStep = 0;
   b.hitFlash = Math.max(0, b.hitFlash - dt);
@@ -1471,7 +1586,7 @@ export function step(g: Game, i: Input, dt: number): GameEvent[] {
     p.blocking = true;
     p.slashT = 0;
     p.didParry = false;
-    p.parryT = BASE_PARRY_WINDOW + weapon.parryWindowBonus + skin.parryWindowBonus;
+    p.parryT = BASE_PARRY_WINDOW + weapon.parryWindowBonus + skin.parryWindowBonus + g.equipmentBonuses.parryWindowBonus;
     if (!inWalkState) p.face = getNearestTargetX(g) >= p.x ? 1 : -1;
   } else if (!i.block && p.blocking) {
     p.blocking = false;
@@ -1819,7 +1934,7 @@ export function step(g: Game, i: Input, dt: number): GameEvent[] {
         pierce: true,
       });
       g.freeze = 0.09;
-    } else {
+    } else if (g.weaponId === 'bloodblade') {
       p.bloodSeals = Math.min(5, p.bloodSeals + 2);
       doMeleeHit(weapon.range + 60, 84, weapon.ulti.dmg * 0.55, weapon.ulti.posture * 0.6, 'ulti', 1);
       spawnProj(g, {
@@ -1837,6 +1952,34 @@ export function step(g: Game, i: Input, dt: number): GameEvent[] {
         pierce: true,
       });
       g.freeze = 0.11;
+    } else if (g.weaponId === 'scythe') {
+      p.ultiDir = p.face;
+      p.ultiT = 0.28;
+      p.inv = Math.max(p.inv, 0.36);
+      p.ultiHitsLeft = 4;
+      p.ultiNextHitT = 0;
+      spawnProj(g, {
+        owner: 'player',
+        kind: 'purplewave',
+        x: p.x + p.face * 32,
+        y: p.y,
+        vx: p.face * 680,
+        vy: 0,
+        w: 50,
+        h: 68,
+        dmg: weapon.ulti.dmg * 0.45,
+        postureDmg: weapon.ulti.posture * 0.5,
+        life: 1.15,
+        pierce: true,
+      });
+      g.freeze = 0.08;
+    } else if (g.weaponId === 'hammer') {
+      doMeleeHit(weapon.range + 40, 90, weapon.ulti.dmg * 0.5, weapon.ulti.posture * 0.5, 'ulti', 1);
+      const castId = g.nextProjId;
+      spawnProj(g, { owner: 'player', kind: 'quake', x: clampX(p.x - 66, 24), y: p.y, vx: -225, vy: 0, w: 56, h: 94, dmg: weapon.ulti.dmg * 0.65, postureDmg: weapon.ulti.posture * 0.65, life: 0.72, castId, pierce: true });
+      spawnProj(g, { owner: 'player', kind: 'quake', x: clampX(p.x + 66, 24), y: p.y, vx: 225, vy: 0, w: 56, h: 94, dmg: weapon.ulti.dmg * 0.65, postureDmg: weapon.ulti.posture * 0.65, life: 0.72, castId, pierce: true });
+      ev.push({ type: 'slam', x: p.x, y: p.y, stageIndex: g.stageIndex });
+      g.freeze = 0.14;
     }
   }
   // 3b. Active Skill 1
@@ -1863,13 +2006,18 @@ export function step(g: Game, i: Input, dt: number): GameEvent[] {
       }
     } else if (g.weaponId === 'spear') {
       if (doMeleeHit(weapon.range + 30, 62, weapon.skill1.dmg, weapon.skill1.posture, 'skill1', 4)) g.freeze = 0.08;
-    } else {
+    } else if (g.weaponId === 'bloodblade') {
       // Bloodblade: Blood Sacrifice (-12% maxHp, floor 1 HP, +35% buff + 2 Blood Seals)
       const cost = Math.min(p.hp - 1, Math.round(p.maxHp * 0.12));
       if (cost > 0) p.hp = subHp(p.hp, cost);
       p.bloodBuffT = 5.0;
       p.bloodSeals = Math.min(5, p.bloodSeals + 2);
       ev.push({ type: 'hit', x: p.x, y: p.y - 44, dmg: cost, source: 'cost', weaponId: 'bloodblade' });
+    } else if (g.weaponId === 'scythe') {
+      p.x = clampX(p.x + p.face * 92);
+      if (doMeleeHit(weapon.range + 28, 70, weapon.skill1.dmg, weapon.skill1.posture, 'skill1', 2)) g.freeze = 0.06;
+    } else if (g.weaponId === 'hammer') {
+      if (doMeleeHit(weapon.range + 26, 84, weapon.skill1.dmg, weapon.skill1.posture, 'skill1')) g.freeze = 0.12;
     }
   }
   // 3c. Active Skill 2
@@ -1918,7 +2066,7 @@ export function step(g: Game, i: Input, dt: number): GameEvent[] {
     } else if (g.weaponId === 'spear') {
       // Wide knockback sweep both sides
       if (doMeleeHit(186, 72, weapon.skill2.dmg, weapon.skill2.posture, 'skill2', 1, 0)) g.freeze = 0.07;
-    } else {
+    } else if (g.weaponId === 'bloodblade') {
       // Bloodblade: Blood Drain Slash (consumes seals, capped heal!)
       const seals = p.bloodSeals;
       p.bloodSeals = 0;
@@ -1927,6 +2075,14 @@ export function step(g: Game, i: Input, dt: number): GameEvent[] {
         applyCappedHeal(g, Math.min(15, seals * 3), ev, 'blood');
         g.freeze = 0.08;
       }
+    } else if (g.weaponId === 'scythe') {
+      if (doMeleeHit(144, 74, weapon.skill2.dmg, weapon.skill2.posture, 'skill2', 1, 0)) g.freeze = 0.07;
+    } else if (g.weaponId === 'hammer') {
+      const castId = g.nextProjId;
+      spawnProj(g, { owner: 'player', kind: 'quake', x: clampX(p.x - 62, 24), y: p.y, vx: -195, vy: 0, w: 48, h: 86, dmg: weapon.skill2.dmg, postureDmg: weapon.skill2.posture, life: 0.65, castId, pierce: true });
+      spawnProj(g, { owner: 'player', kind: 'quake', x: clampX(p.x + 62, 24), y: p.y, vx: 195, vy: 0, w: 48, h: 86, dmg: weapon.skill2.dmg, postureDmg: weapon.skill2.posture, life: 0.65, castId, pierce: true });
+      ev.push({ type: 'slam', x: p.x, y: p.y, stageIndex: g.stageIndex });
+      g.freeze = 0.12;
     }
   }
   // 3d. Charge Attack release
@@ -2489,23 +2645,27 @@ export function step(g: Game, i: Input, dt: number): GameEvent[] {
         else hazards.push({ rect: bossRect, dmg: mv.dmg, source: b.attack, unblockable: b.unblockable });
       }
     }
-  } else {
-    for (const e of g.enemies) {
-      if (e.phase === 'attack' && !e.attackHitDone && e.kind !== 'archer' && e.kind !== 'mage' && e.kind !== 'warden' && e.kind !== 'iceSeer') {
-        hazards.push({
-          rect: enemyAttackBox(e),
-          dmg: ENEMIES[e.kind].dmg,
-          source: e.kind,
-          unblockable: e.unblockable,
-          enemyRef: e,
-        });
-      }
+  }
+  for (const e of g.enemies) {
+    if (e.hp > 0 && e.phase === 'attack' && !e.attackHitDone && e.kind !== 'archer' && e.kind !== 'mage' && e.kind !== 'warden' && e.kind !== 'iceSeer') {
+      hazards.push({
+        rect: enemyAttackBox(e),
+        dmg: ENEMIES[e.kind].dmg,
+        source: e.kind,
+        unblockable: e.unblockable,
+        enemyRef: e,
+      });
     }
   }
 
   const pBody = playerBodyBox(g);
-  const overlapping = hazards.filter((h) => overlap(h.rect, pBody));
-  const hitHazard = overlapping[0];
+  const bodyHits = hazards.filter((h) => overlap(h.rect, pBody));
+  const canParry = p.dashT <= 0 && p.ultiT <= 0 && p.blocking && p.parryT > 0;
+  const parryHits = canParry
+    ? hazards.filter((h) => !h.unblockable && overlap(h.rect, parryBox(g)))
+    : [];
+  const hitHazard = parryHits[0] ?? bodyHits[0];
+  const overlapping = parryHits.length > 0 ? parryHits : bodyHits;
 
   const tryEnemyLeech = (hz: Hazard) => {
     let src: Enemy | undefined = hz.enemyRef;
@@ -2602,7 +2762,8 @@ export function step(g: Game, i: Input, dt: number): GameEvent[] {
         source: hitHazard.source,
       });
     } else if (!hitHazard.unblockable && p.blocking && p.inv <= 0) {
-      const taken = Math.max(1, Math.round(hitHazard.dmg * (1 - skin.blockReduction)));
+      const blockRed = Math.min(0.92, skin.blockReduction + g.equipmentBonuses.blockBonus);
+      const taken = Math.max(1, Math.round(hitHazard.dmg * (1 - blockRed)));
       if (g.mode !== 'training') p.hp = subHp(p.hp, taken);
       tryEnemyLeech(hitHazard);
       const branchGuardMult = g.weaponBranch === 'defense' ? DEFENSE_BRANCH_GUARD_MULT : 1;
@@ -2639,7 +2800,12 @@ export function step(g: Game, i: Input, dt: number): GameEvent[] {
       if (p.hp <= 0) handlePlayerDeath(g, ev);
     } else if (p.inv <= 0) {
       const hyperArmor = p.slashT > 0 && p.slashKind === 'combo3' && weapon.hit3HyperArmor > 0 && !hitHazard.unblockable;
-      const dmg = hyperArmor ? Math.max(1, Math.round(hitHazard.dmg * (1 - weapon.hit3HyperArmor))) : hitHazard.dmg;
+      const armorRed = g.equipmentBonuses.dmgReduceBonus;
+      const rawAfterHyper = hyperArmor ? hitHazard.dmg * (1 - weapon.hit3HyperArmor) : hitHazard.dmg;
+      const dmg =
+        hyperArmor || armorRed > 0
+          ? Math.max(1, Math.round(rawAfterHyper * (1 - armorRed)))
+          : hitHazard.dmg;
 
       if (g.mode !== 'training') {
         p.hp = subHp(p.hp, dmg);
@@ -2686,5 +2852,6 @@ export function step(g: Game, i: Input, dt: number): GameEvent[] {
   if (p.blocking) p.parryT = Math.max(0, p.parryT - dt);
 
   checkWaveOrBossClear(g, ev);
+  if (g.noHitstop) g.freeze = 0;
   return ev;
 }

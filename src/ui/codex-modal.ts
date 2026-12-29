@@ -57,6 +57,7 @@ export class CodexModal {
   private alphaBtnTxts: { val: number; bg: Phaser.GameObjects.Rectangle; txt: Phaser.GameObjects.Text }[] = [];
   private lowFxBg: Phaser.GameObjects.Rectangle;
   private lowFxTxt: Phaser.GameObjects.Text;
+  private motionBtns: { key: 'noShake' | 'noHitstop' | 'noFlash'; label: string; bg: Phaser.GameObjects.Rectangle; txt: Phaser.GameObjects.Text }[] = [];
 
   constructor(scene: Phaser.Scene, private cb: CodexModalCallbacks) {
     this.container = scene.add.container(0, 0).setDepth(86).setVisible(false);
@@ -184,23 +185,23 @@ export class CodexModal {
 
     // ---- SETTINGS PANE ----
     this.settingsPane = scene.add.container(0, 0).setVisible(false);
-    const setCard = scene.add.rectangle(W / 2, 234, 620, 290, 0x091118, 0.92).setStrokeStyle(1.5, 0x3b4d56, 0.9);
+    const setCard = scene.add.rectangle(W / 2, 240, 648, 326, 0x091118, 0.92).setStrokeStyle(1.5, 0x3b4d56, 0.9);
     this.settingsPane.add(setCard);
 
     this.settingsPane.add(
-      scene.add.text(136, 126, 'Kích thước nút cảm ứng', { fontFamily: FONT, fontSize: '16px', fontStyle: 'bold', color: '#f5e3ba' })
+      scene.add.text(116, 108, 'Kích thước nút cảm ứng', { fontFamily: FONT, fontSize: '16px', fontStyle: 'bold', color: '#f5e3ba' })
     );
     [
       { val: 0.85, lbl: 'Nhỏ (85%)' },
       { val: 1.0, lbl: 'Chuẩn (100%)' },
       { val: 1.15, lbl: 'Lớn (115%)' },
     ].forEach((opt, i) => {
-      const x = 408 + i * 102;
+      const x = 412 + i * 106;
       const bg = scene.add
-        .rectangle(x, 134, 92, 34, 0x16242d)
+        .rectangle(x, 118, 96, 32, 0x16242d)
         .setStrokeStyle(1.5, 0x445660)
         .setInteractive({ useHandCursor: true });
-      const txt = scene.add.text(x, 134, opt.lbl, { fontFamily: FONT, fontSize: '15px', fontStyle: 'bold', color: '#dce7f2' }).setOrigin(0.5);
+      const txt = scene.add.text(x, 118, opt.lbl, { fontFamily: FONT, fontSize: '13px', fontStyle: 'bold', color: '#dce7f2' }).setOrigin(0.5);
       bg.on('pointerdown', (p: Phaser.Input.Pointer) => {
         p.event.stopPropagation();
         const next = updateHudSettingsAction(this.cb.getProgress(), { btnScale: opt.val });
@@ -213,19 +214,19 @@ export class CodexModal {
     });
 
     this.settingsPane.add(
-      scene.add.text(136, 198, 'Độ mờ nút cảm ứng', { fontFamily: FONT, fontSize: '16px', fontStyle: 'bold', color: '#f5e3ba' })
+      scene.add.text(116, 162, 'Độ mờ nút cảm ứng', { fontFamily: FONT, fontSize: '16px', fontStyle: 'bold', color: '#f5e3ba' })
     );
     [
       { val: 0.5, lbl: 'Mờ (50%)' },
       { val: 0.72, lbl: 'Vừa (72%)' },
       { val: 0.95, lbl: 'Rõ (95%)' },
     ].forEach((opt, i) => {
-      const x = 408 + i * 102;
+      const x = 412 + i * 106;
       const bg = scene.add
-        .rectangle(x, 206, 92, 34, 0x16242d)
+        .rectangle(x, 172, 96, 32, 0x16242d)
         .setStrokeStyle(1.5, 0x445660)
         .setInteractive({ useHandCursor: true });
-      const txt = scene.add.text(x, 206, opt.lbl, { fontFamily: FONT, fontSize: '15px', fontStyle: 'bold', color: '#dce7f2' }).setOrigin(0.5);
+      const txt = scene.add.text(x, 172, opt.lbl, { fontFamily: FONT, fontSize: '13px', fontStyle: 'bold', color: '#dce7f2' }).setOrigin(0.5);
       bg.on('pointerdown', (p: Phaser.Input.Pointer) => {
         p.event.stopPropagation();
         const next = updateHudSettingsAction(this.cb.getProgress(), { btnAlpha: opt.val });
@@ -238,16 +239,45 @@ export class CodexModal {
     });
 
     this.settingsPane.add(
-      scene.add.text(136, 270, 'Chế độ giảm hiệu ứng (Low-FX)', { fontFamily: FONT, fontSize: '16px', fontStyle: 'bold', color: '#f5e3ba' })
+      scene.add.text(116, 214, 'Hiệu ứng chiến đấu', { fontFamily: FONT, fontSize: '16px', fontStyle: 'bold', color: '#f5e3ba' })
     );
     this.settingsPane.add(
-      scene.add.text(136, 294, 'Giảm hạt sáng & ánh sáng nền cho iPhone 11 / máy yếu.', { fontFamily: FONT, fontSize: '15px', color: '#adb5bd' })
+      scene.add.text(116, 236, 'Tắt rung, khựng hình hoặc chớp màn hình.', { fontFamily: FONT, fontSize: '13px', color: '#adb5bd' })
+    );
+    ([
+      { key: 'noShake', label: 'Rung' },
+      { key: 'noHitstop', label: 'Khựng' },
+      { key: 'noFlash', label: 'Chớp' },
+    ] as const).forEach((opt, i) => {
+      const x = 412 + i * 106;
+      const bg = scene.add
+        .rectangle(x, 226, 96, 32, 0x16242d)
+        .setStrokeStyle(1.5, 0x445660)
+        .setInteractive({ useHandCursor: true });
+      const txt = scene.add.text(x, 226, '', { fontFamily: FONT, fontSize: '13px', fontStyle: 'bold', color: '#dce7f2' }).setOrigin(0.5);
+      bg.on('pointerdown', (p: Phaser.Input.Pointer) => {
+        p.event.stopPropagation();
+        const prog = this.cb.getProgress();
+        const next = updateHudSettingsAction(prog, { [opt.key]: !prog.hudSettings[opt.key] });
+        this.cb.setProgress(next);
+        this.cb.onSettingsChanged(next);
+        this.refresh();
+      });
+      this.motionBtns.push({ key: opt.key, label: opt.label, bg, txt });
+      this.settingsPane.add([bg, txt]);
+    });
+
+    this.settingsPane.add(
+      scene.add.text(116, 274, 'Chế độ giảm hiệu ứng (Low-FX)', { fontFamily: FONT, fontSize: '16px', fontStyle: 'bold', color: '#f5e3ba' })
+    );
+    this.settingsPane.add(
+      scene.add.text(116, 296, 'Giảm hạt sáng & ánh sáng nền cho iPhone 11 / máy yếu.', { fontFamily: FONT, fontSize: '13px', color: '#adb5bd' })
     );
     this.lowFxBg = scene.add
-      .rectangle(560, 282, 136, 36, 0x16242d)
+      .rectangle(570, 286, 136, 34, 0x16242d)
       .setStrokeStyle(1.5, 0x445660)
       .setInteractive({ useHandCursor: true });
-    this.lowFxTxt = scene.add.text(560, 282, '', { fontFamily: FONT, fontSize: '16px', fontStyle: 'bold', color: '#dce7f2' }).setOrigin(0.5);
+    this.lowFxTxt = scene.add.text(570, 286, '', { fontFamily: FONT, fontSize: '15px', fontStyle: 'bold', color: '#dce7f2' }).setOrigin(0.5);
     this.lowFxBg.on('pointerdown', (p: Phaser.Input.Pointer) => {
       p.event.stopPropagation();
       const prog = this.cb.getProgress();
@@ -256,10 +286,10 @@ export class CodexModal {
       this.cb.onSettingsChanged(next);
       this.refresh();
     });
-    const mixer = scene.add.rectangle(W / 2, 343, 230, 37, 0x16242d)
+    const mixer = scene.add.rectangle(W / 2, 356, 236, 36, 0x16242d)
       .setStrokeStyle(1.5, 0x659185).setInteractive({ useHandCursor: true });
-    const mixerLabel = scene.add.text(W / 2, 343, 'ÂM LƯỢNG TỪNG NHÓM', {
-      fontFamily: FONT, fontSize: '17px', color: '#e4edeb',
+    const mixerLabel = scene.add.text(W / 2, 356, 'ÂM LƯỢNG TỪNG NHÓM', {
+      fontFamily: FONT, fontSize: '16px', color: '#e4edeb',
     }).setOrigin(0.5);
     mixer.on('pointerdown', (p: Phaser.Input.Pointer) => {
       p.event.stopPropagation();
@@ -340,6 +370,15 @@ export class CodexModal {
       const act = Math.abs(prog.hudSettings.btnAlpha - a.val) < 0.05;
       a.bg.setFillStyle(act ? 0x1b5e43 : 0x16242d).setStrokeStyle(act ? 2 : 1, act ? 0xffe066 : 0x445660);
       a.txt.setColor(act ? '#ffe066' : '#dce7f2');
+    }
+    for (const m of this.motionBtns) {
+      const off = prog.hudSettings[m.key];
+      m.bg
+        .setFillStyle(off ? 0x1b5e43 : 0x16242d)
+        .setStrokeStyle(1.5, off ? 0x8ce99a : 0x445660);
+      m.txt
+        .setText(`${m.label}: ${off ? 'TẮT' : 'BẬT'}`)
+        .setColor(off ? '#8ce99a' : '#dce7f2');
     }
     this.lowFxBg
       .setFillStyle(prog.hudSettings.lowFx ? 0x1b5e43 : 0x16242d)

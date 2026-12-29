@@ -10,6 +10,7 @@ import {
   VILLAGE_START_X, VILLAGE_STOPS, distanceVolume, stopAvailable, stopPosition,
   targetVillageCamera, villagePosition, villageWindowCount, type VillageStop,
 } from '../village';
+import type { OnlineLobbyClient } from '../online-lobby';
 import type { GameViewport } from '../viewport';
 import { GAME_FONT as FONT } from './typeface';
 
@@ -57,6 +58,9 @@ export class LobbyView {
   private action: Phaser.GameObjects.Text;
   private interactButton: Phaser.GameObjects.Rectangle;
   private runLabel: Phaser.GameObjects.Text;
+  private roomLabel!: Phaser.GameObjects.Text;
+  private chatTicker!: Phaser.GameObjects.Text;
+  private remotePool: { sprite: Phaser.GameObjects.Sprite; label: Phaser.GameObjects.Text }[] = [];
   private actors: { stop: VillageStop; prop?: Phaser.GameObjects.Image; x: number; available: boolean }[] = [];
   private story!: StoryProgress;
   private active?: VillageStop;
@@ -72,7 +76,13 @@ export class LobbyView {
   private footTime = 0;
   private readonly soundTicks = SOUND_SOURCES.map(() => -1);
 
-  constructor(scene: Phaser.Scene, private audio: Sfx, onStation: (station: VillageStop) => void, onMenu: () => void) {
+  constructor(
+    scene: Phaser.Scene,
+    private audio: Sfx,
+    onStation: (station: VillageStop) => void,
+    onMenu: () => void,
+    onSwitchRoom?: () => void,
+  ) {
     this.container = scene.add.container(0, 0).setDepth(73).setVisible(false);
     this.world = scene.add.container(0, 0);
     this.sky = scene.add.rectangle(0, 0, W, GROUND, 0x161e2b).setOrigin(0);
@@ -136,6 +146,20 @@ export class LobbyView {
       return { bg, caption };
     };
     button(711, 34, 110, 34, 'MENU', onMenu);
+    if (onSwitchRoom) {
+      this.roomLabel = button(574, 34, 136, 34, 'OFFLINE', onSwitchRoom).caption;
+    }
+    this.chatTicker = text(34, 304, '', 12, '#dce7f2').setBackgroundColor('#0b111ab0').setPadding(6, 3).setVisible(false);
+    this.container.add(this.chatTicker);
+    for (let i = 0; i < 7; i++) {
+      const sprite = scene.add.sprite(0, GROUND, ATLAS_KEY, 'p_knight_sword_idle0')
+        .setOrigin(0.5, 0.94).setScale(PLAYER_SCALE * 0.92).setAlpha(0.92).setVisible(false);
+      const label = scene.add.text(0, GROUND - 66, '', {
+        fontFamily: FONT, fontSize: '11px', color: '#ffe0a0', stroke: '#090d14', strokeThickness: 2,
+      }).setOrigin(0.5, 1).setVisible(false);
+      this.world.add([sprite, label]);
+      this.remotePool.push({ sprite, label });
+    }
     for (const dir of [-1, 1] as const) {
       button(dir < 0 ? 70 : 164, 407, 82, 47, dir < 0 ? '◀' : '▶', (p) => {
         if (this.walkPointer !== null) return;
@@ -218,7 +242,16 @@ export class LobbyView {
     callback(this.active);
   }
 
-  update(dt: number, time: number, keyboard: -1 | 0 | 1, sprint: boolean, skin: SkinId, weapon: WeaponId, lightEffects: boolean) {
+  update(
+    dt: number,
+    time: number,
+    keyboard: -1 | 0 | 1,
+    sprint: boolean,
+    skin: SkinId,
+    weapon: WeaponId,
+    lightEffects: boolean,
+    online?: OnlineLobbyClient,
+  ) {
     const dir = keyboard || this.touchDirection;
     const running = sprint || this.running;
     const oldX = this.x;
@@ -231,6 +264,44 @@ export class LobbyView {
     if (this.hero.frame.name !== frame) this.hero.setFrame(frame);
     this.hero.setX(this.x).setFlipX(this.face < 0);
     this.shadow.setX(this.x);
+    if (online) {
+      online.sendMove(this.x, this.face, pose);
+      if (this.roomLabel) {
+        const tag =
+          online.status === 'active'
+            ? `${online.roomId === 'room-1' ? 'PHÒNG 1' : 'PHÒNG 2'} · ${online.remotes.size + 1}/8`
+            : online.status === 'read_only'
+              ? 'CHỈ ĐỌC'
+              : online.status === 'shutdown'
+                ? 'TẠM ĐÓNG'
+                : 'OFFLINE';
+        if (this.roomLabel.text !== tag) this.roomLabel.setText(tag);
+      }
+      const remotes = Array.from(online.remotes.values());
+      const interp = 1 - Math.exp(-dt * 12);
+      for (let i = 0; i < this.remotePool.length; i++) {
+        const slot = this.remotePool[i];
+        const rp = remotes[i];
+        if (!rp) {
+          slot.sprite.setVisible(false);
+          slot.label.setVisible(false);
+          continue;
+        }
+        rp.x += (rp.targetX - rp.x) * interp;
+        const rFrame = `p_${rp.characterId}_${rp.weaponId}_${rp.pose}`;
+        if (slot.sprite.frame.name !== rFrame) slot.sprite.setFrame(rFrame);
+        slot.sprite.setVisible(true).setX(rp.x).setFlipX(rp.face < 0);
+        slot.label.setVisible(true).setX(rp.x);
+        if (slot.label.text !== rp.name) slot.label.setText(rp.name);
+      }
+      if (online.messages.length > 0) {
+        const lines = online.messages.slice(-3).map((m) => `${m.name}: ${m.text}`).join('\n');
+        this.chatTicker.setVisible(true);
+        if (this.chatTicker.text !== lines) this.chatTicker.setText(lines);
+      } else {
+        this.chatTicker.setVisible(false);
+      }
+    }
     const viewX = targetVillageCamera(this.x, this.viewportWidth, this.viewportInset);
     const follow = 1 - Math.exp(-dt * 8);
     this.cameraX += (viewX - this.cameraX) * follow;

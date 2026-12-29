@@ -1,4 +1,4 @@
-import { newStory, recordStoryClear, sanitizeStory, type StoryProgress } from './story-progress';
+import { finishedChapters, newStory, recordStoryClear, sanitizeStory, type StoryProgress } from './story-progress';
 import { characterLevelForXp, clampCharacterXp } from './character-progress';
 import {
   DEFAULT_HUD_SETTINGS,
@@ -19,7 +19,22 @@ import {
   type WeaponBranch,
 } from './forge';
 import { MAX_SKILL_POINTS, SKILLS, canUnlockSkill } from './skills';
-import { SKINS } from './skins';
+import { COSMETIC_SKINS, SKINS, isCosmeticSkinId, type CosmeticSkinId } from './skins';
+import {
+  ARMOR_ITEMS,
+  ARMOR_SLOTS,
+  RINGS,
+  armorItemId,
+  defaultEquippedArmor,
+  isArmorItemId,
+  isArmorSlot,
+  isArmorTier,
+  isRingId,
+  type ArmorItemId,
+  type ArmorSlot,
+  type ArmorTier,
+  type RingId,
+} from './equipment';
 import { STAGES, STORY_STAGES, LEGACY_STAGE_IDS, buildBossRushSegments, buildTrainingSegments, findStageIndex } from './stages';
 import type {
   BoonId,
@@ -73,12 +88,25 @@ export interface ProgressData {
   weaponMastery: Record<WeaponId, number>;
   unlockedRunes: RuneId[];
   equippedRunes: Record<WeaponId, RuneId | null>;
+  unlockedCosmetics: CosmeticSkinId[];
+  equippedCosmetic: CosmeticSkinId | null;
+  ownedArmor: ArmorItemId[];
+  equippedArmor: Record<ArmorSlot, ArmorTier | null>;
+  ownedRings: RingId[];
+  equippedRing: RingId | null;
   hudSettings: HudSettings;
   seenTips: string[];
   checkpoint: SavedCheckpoint | null;
   chronicleCheckpoint: SavedCheckpoint | null;
   chronicle: StoryProgress;
+  xu: number;
+  starterCharacter: SkinId | null;
+  unlockedCharacters: SkinId[];
+  cloudVersion: number;
 }
+
+export const CHARACTER_UNLOCK_XU = 250_000;
+export const SCYTHE_PRICE_XU = 200_000;
 
 const PROGRESS_KEY_V7 = 'motkiem_progress_v7';
 const PROGRESS_KEY_V6 = 'motkiem_progress_v6';
@@ -86,7 +114,7 @@ const PROGRESS_KEY_V5 = 'motkiem_progress_v5';
 const PROGRESS_KEY_V4 = 'motkiem_progress_v4';
 const MAX_STAGE_INDEX = STAGES.length - 1;
 
-const ALL_WEAPONS: WeaponId[] = ['sword', 'greatsword', 'dualblades', 'spear', 'bloodblade'];
+const ALL_WEAPONS: WeaponId[] = ['sword', 'greatsword', 'dualblades', 'spear', 'bloodblade', 'scythe', 'hammer'];
 const ALL_RUNES: RuneId[] = ['fire', 'ice', 'lightning', 'blood', 'wind'];
 const ALL_BOONS: BoonId[] = [
   'dodge_empower',
@@ -115,6 +143,8 @@ const defaultWeaponLevels = (): Record<WeaponId, number> => ({
   dualblades: 0,
   spear: 0,
   bloodblade: 0,
+  scythe: 0,
+  hammer: 0,
 });
 
 const defaultWeaponBranches = (): Record<WeaponId, WeaponBranch | null> => ({
@@ -123,6 +153,8 @@ const defaultWeaponBranches = (): Record<WeaponId, WeaponBranch | null> => ({
   dualblades: null,
   spear: null,
   bloodblade: null,
+  scythe: null,
+  hammer: null,
 });
 
 const defaultEquippedRunes = (): Record<WeaponId, RuneId | null> => ({
@@ -131,6 +163,8 @@ const defaultEquippedRunes = (): Record<WeaponId, RuneId | null> => ({
   dualblades: null,
   spear: null,
   bloodblade: null,
+  scythe: null,
+  hammer: null,
 });
 
 export function defaultProgress(): ProgressData {
@@ -156,11 +190,21 @@ export function defaultProgress(): ProgressData {
     weaponMastery: defaultWeaponLevels(),
     unlockedRunes: [],
     equippedRunes: defaultEquippedRunes(),
+    unlockedCosmetics: [],
+    equippedCosmetic: null,
+    ownedArmor: [],
+    equippedArmor: defaultEquippedArmor(),
+    ownedRings: [],
+    equippedRing: null,
     hudSettings: { ...DEFAULT_HUD_SETTINGS },
     seenTips: [],
     checkpoint: null,
     chronicleCheckpoint: null,
     chronicle: newStory(),
+    xu: 0,
+    starterCharacter: null,
+    unlockedCharacters: [],
+    cloudVersion: 1,
   };
 }
 
@@ -305,6 +349,9 @@ function sanitizeProgress(raw: unknown, legacyWeaponScale = false): ProgressData
         ? Math.max(0.4, Math.min(1.0, rawHud.btnAlpha))
         : DEFAULT_HUD_SETTINGS.btnAlpha,
     lowFx: Boolean(rawHud && rawHud.lowFx),
+    noShake: Boolean(rawHud && rawHud.noShake),
+    noHitstop: Boolean(rawHud && rawHud.noHitstop),
+    noFlash: Boolean(rawHud && rawHud.noFlash),
   };
 
   const rawCh = p.challenges;
@@ -350,11 +397,89 @@ function sanitizeProgress(raw: unknown, legacyWeaponScale = false): ProgressData
     weaponMastery,
     unlockedRunes,
     equippedRunes,
+    unlockedCosmetics: (() => {
+      const out: CosmeticSkinId[] = [];
+      if (Array.isArray(p.unlockedCosmetics)) {
+        for (const id of p.unlockedCosmetics) {
+          if (isCosmeticSkinId(id) && out.indexOf(id) === -1) out.push(id);
+        }
+      }
+      return out;
+    })(),
+    equippedCosmetic: (() => {
+      if (!isCosmeticSkinId(p.equippedCosmetic)) return null;
+      return Array.isArray(p.unlockedCosmetics) && p.unlockedCosmetics.indexOf(p.equippedCosmetic) !== -1
+        ? p.equippedCosmetic
+        : null;
+    })(),
+    ownedArmor: (() => {
+      const out: ArmorItemId[] = [];
+      if (Array.isArray(p.ownedArmor)) {
+        for (const id of p.ownedArmor) {
+          if (isArmorItemId(id) && out.indexOf(id) === -1) out.push(id);
+        }
+      }
+      return out;
+    })(),
+    equippedArmor: (() => {
+      const out = defaultEquippedArmor();
+      const ownedSet = new Set(Array.isArray(p.ownedArmor) ? p.ownedArmor.filter(isArmorItemId) : []);
+      if (p.equippedArmor && typeof p.equippedArmor === 'object') {
+        for (const slot of ARMOR_SLOTS) {
+          const tier = (p.equippedArmor as Record<string, unknown>)[slot];
+          if (isArmorTier(tier) && ownedSet.has(armorItemId(slot, tier))) {
+            out[slot] = tier;
+          }
+        }
+      }
+      return out;
+    })(),
+    ownedRings: (() => {
+      const out: RingId[] = [];
+      if (Array.isArray(p.ownedRings)) {
+        for (const id of p.ownedRings) {
+          if (isRingId(id) && out.indexOf(id) === -1) out.push(id);
+        }
+      }
+      return out;
+    })(),
+    equippedRing: (() => {
+      if (!isRingId(p.equippedRing)) return null;
+      return Array.isArray(p.ownedRings) && p.ownedRings.indexOf(p.equippedRing) !== -1
+        ? p.equippedRing
+        : null;
+    })(),
     hudSettings,
     seenTips: Array.isArray(p.seenTips) ? p.seenTips.filter((t): t is string => typeof t === 'string') : [],
     checkpoint: sanitizeCheckpoint(p.checkpoint),
     chronicleCheckpoint: sanitizeCheckpoint(p.chronicleCheckpoint),
     chronicle: sanitizeStory(p.chronicle),
+    xu:
+      typeof p.xu === 'number' && Number.isFinite(p.xu)
+        ? Math.max(0, Math.min(999_999_999, Math.floor(p.xu)))
+        : 0,
+    starterCharacter: (() => {
+      if (isValidSkinId(p.starterCharacter)) return p.starterCharacter;
+      const legacyHero = sanitizeStory(p.chronicle).hero;
+      return isValidSkinId(legacyHero) ? legacyHero : null;
+    })(),
+    unlockedCharacters: (() => {
+      const starter = isValidSkinId(p.starterCharacter)
+        ? p.starterCharacter
+        : sanitizeStory(p.chronicle).hero;
+      const out = new Set<SkinId>();
+      if (starter && isValidSkinId(starter)) out.add(starter);
+      if (Array.isArray(p.unlockedCharacters)) {
+        for (const id of p.unlockedCharacters) {
+          if (isValidSkinId(id)) out.add(id);
+        }
+      }
+      return Array.from(out);
+    })(),
+    cloudVersion:
+      typeof p.cloudVersion === 'number' && Number.isFinite(p.cloudVersion) && p.cloudVersion >= 1
+        ? Math.floor(p.cloudVersion)
+        : 1,
   };
 }
 
@@ -774,6 +899,9 @@ export function updateHudSettingsAction(data: ProgressData, patch: Partial<HudSe
           ? Math.max(0.4, Math.min(1.0, patch.btnAlpha))
           : data.hudSettings.btnAlpha,
       lowFx: patch.lowFx !== undefined ? patch.lowFx : data.hudSettings.lowFx,
+      noShake: patch.noShake !== undefined ? patch.noShake : data.hudSettings.noShake,
+      noHitstop: patch.noHitstop !== undefined ? patch.noHitstop : data.hudSettings.noHitstop,
+      noFlash: patch.noFlash !== undefined ? patch.noFlash : data.hudSettings.noFlash,
     },
   };
   saveProgress(next);
@@ -800,6 +928,153 @@ export function clearCheckpointData(): void {
   const data = loadProgress();
   data.checkpoint = null;
   saveProgress(data);
+}
+
+export function isCharacterUnlocked(data: ProgressData, id: SkinId): boolean {
+  if (!data.starterCharacter) return true;
+  return data.unlockedCharacters.indexOf(id) !== -1;
+}
+
+export function lockStarterCharacterAction(data: ProgressData, id: SkinId): ProgressData | null {
+  if (data.starterCharacter || !isValidSkinId(id)) return null;
+  const next: ProgressData = {
+    ...data,
+    starterCharacter: id,
+    unlockedCharacters: [id],
+    chronicle: { ...data.chronicle, hero: id },
+  };
+  saveProgress(next);
+  return next;
+}
+
+export function unlockCharacterWithXuAction(data: ProgressData, id: SkinId): ProgressData | null {
+  if (!data.starterCharacter || !isValidSkinId(id)) return null;
+  if (data.unlockedCharacters.indexOf(id) !== -1) return null;
+  if (data.xu < CHARACTER_UNLOCK_XU) return null;
+  const next: ProgressData = {
+    ...data,
+    xu: data.xu - CHARACTER_UNLOCK_XU,
+    unlockedCharacters: [...data.unlockedCharacters, id],
+  };
+  saveProgress(next);
+  return next;
+}
+
+export function applyServerSyncAction(
+  data: ProgressData,
+  sync: { xu?: number; starterCharacter?: SkinId | null; unlockedCharacters?: SkinId[]; cloudVersion?: number }
+): ProgressData {
+  const starter = sync.starterCharacter !== undefined ? sync.starterCharacter : data.starterCharacter;
+  const unlocked = sync.unlockedCharacters !== undefined
+    ? Array.from(new Set([...(starter ? [starter] : []), ...sync.unlockedCharacters.filter(isValidSkinId)]))
+    : data.unlockedCharacters;
+  const next: ProgressData = {
+    ...data,
+    xu: typeof sync.xu === 'number' && Number.isFinite(sync.xu) ? Math.max(0, Math.floor(sync.xu)) : data.xu,
+    starterCharacter: starter && isValidSkinId(starter) ? starter : null,
+    unlockedCharacters: unlocked,
+    cloudVersion: typeof sync.cloudVersion === 'number' && sync.cloudVersion >= 1 ? Math.floor(sync.cloudVersion) : data.cloudVersion,
+    chronicle: starter && !data.chronicle.hero ? { ...data.chronicle, hero: starter } : data.chronicle,
+  };
+  saveProgress(next);
+  return next;
+}
+
+export function canBuyScythe(data: ProgressData): boolean {
+  if (data.unlockedWeapons.indexOf('scythe') !== -1) return false;
+  return (
+    finishedChapters(data.chronicle) >= 1 ||
+    (Boolean(data.records[0]) && Boolean(data.records[1]) && Boolean(data.records[2]))
+  );
+}
+
+export function buyScytheAction(data: ProgressData): ProgressData | null {
+  if (!canBuyScythe(data) || data.xu < SCYTHE_PRICE_XU) return null;
+  const next: ProgressData = {
+    ...data,
+    xu: data.xu - SCYTHE_PRICE_XU,
+    unlockedWeapons: data.unlockedWeapons.concat(['scythe']),
+  };
+  saveProgress(next);
+  return next;
+}
+
+export function buyCosmeticSkinAction(data: ProgressData, id: CosmeticSkinId): ProgressData | null {
+  if (!isCosmeticSkinId(id)) return null;
+  if (data.unlockedCosmetics.indexOf(id) !== -1) return null;
+  const price = COSMETIC_SKINS[id].priceXu;
+  if (data.xu < price) return null;
+  const next: ProgressData = {
+    ...data,
+    xu: data.xu - price,
+    unlockedCosmetics: data.unlockedCosmetics.concat([id]),
+  };
+  saveProgress(next);
+  return next;
+}
+
+export function equipCosmeticSkinAction(data: ProgressData, id: CosmeticSkinId | null): ProgressData {
+  if (id !== null && data.unlockedCosmetics.indexOf(id) === -1) return data;
+  const next: ProgressData = {
+    ...data,
+    equippedCosmetic: id,
+  };
+  saveProgress(next);
+  return next;
+}
+
+export function buyArmorAction(data: ProgressData, id: ArmorItemId): ProgressData | null {
+  if (!isArmorItemId(id)) return null;
+  if (data.ownedArmor.indexOf(id) !== -1) return null;
+  const price = ARMOR_ITEMS[id].priceXu;
+  if (data.xu < price) return null;
+  const next: ProgressData = {
+    ...data,
+    xu: data.xu - price,
+    ownedArmor: data.ownedArmor.concat([id]),
+  };
+  saveProgress(next);
+  return next;
+}
+
+export function equipArmorAction(data: ProgressData, slot: ArmorSlot, tier: ArmorTier | null): ProgressData {
+  if (!isArmorSlot(slot)) return data;
+  if (tier !== null) {
+    if (!isArmorTier(tier)) return data;
+    if (data.ownedArmor.indexOf(armorItemId(slot, tier)) === -1) return data;
+  }
+  const next: ProgressData = {
+    ...data,
+    equippedArmor: { ...data.equippedArmor, [slot]: tier },
+  };
+  saveProgress(next);
+  return next;
+}
+
+export function buyRingAction(data: ProgressData, id: RingId): ProgressData | null {
+  if (!isRingId(id)) return null;
+  if (data.ownedRings.indexOf(id) !== -1) return null;
+  const price = RINGS[id].priceXu;
+  if (data.xu < price) return null;
+  const next: ProgressData = {
+    ...data,
+    xu: data.xu - price,
+    ownedRings: data.ownedRings.concat([id]),
+  };
+  saveProgress(next);
+  return next;
+}
+
+export function equipRingAction(data: ProgressData, id: RingId | null): ProgressData {
+  if (id !== null) {
+    if (!isRingId(id) || data.ownedRings.indexOf(id) === -1) return data;
+  }
+  const next: ProgressData = {
+    ...data,
+    equippedRing: id,
+  };
+  saveProgress(next);
+  return next;
 }
 
 export const ALL_RUNE_IDS = ALL_RUNES;

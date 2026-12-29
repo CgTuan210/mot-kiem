@@ -1,4 +1,6 @@
 import { preloadV5, filterV5 } from './art-v5';
+import { preloadPotions, registerPotionArt } from './potion-art';
+import { POTION_ART, V5_FIGHT_ART_SCALE, potionHudState, potionIconKey, type PotionId } from './potion-art-data';
 import { V5_NPCS, V5_NPC_PORTRAITS } from './art-v5-data';
 import { ArtGallery } from './ui/art-gallery';
 import { ArtPilotRig, preloadArtPilot, swingAngle } from './art-pilot';
@@ -29,6 +31,7 @@ import {
   bossBodyBox,
   enemyAttackBox,
   newGame,
+  parryBox,
   pickBoon,
   playerBodyBox,
   retryStage,
@@ -36,6 +39,7 @@ import {
   setWeaponInRun,
   step,
   swipeBox,
+  useTonic,
 } from './logic';
 import { BOSS_DIALOGUE } from './lobby';
 import { BOONS } from './boons';
@@ -45,9 +49,15 @@ import type { VillageStop } from './village';
 import { SPRITE_DENSITY } from './pixel-buf';
 import { PIXEL_EFFECTS, loadPixelEffects } from './pixel-effects';
 import {
+  CHARACTER_UNLOCK_XU,
+  applyServerSyncAction,
   awardCharacterXp,
+  buyScytheAction,
+  canBuyScythe,
   computeStars,
   finishChronicleStage,
+  isCharacterUnlocked,
+  lockStarterCharacterAction,
   saveChronicle,
   getAvailableSkillPoints,
   loadProgress,
@@ -55,9 +65,21 @@ import {
   recordBossRushClear,
   recordStageClear,
   saveCheckpointData,
+  unlockCharacterWithXuAction,
   type ProgressData,
   type SavedCheckpoint,
 } from './progress';
+import {
+  buyCosmeticOnline,
+  buyEquipmentOnline,
+  buyScytheOnline,
+  consumeSessionFromUrlHash,
+  fetchMe,
+  lockStarterOnline,
+  unlockCharacterOnline,
+} from './api-client';
+import { computeEquipmentBonuses } from './equipment';
+import { OnlineLobbyClient } from './online-lobby';
 import { Sfx } from './sfx';
 import { SKIN_LIST, SKINS } from './skins';
 import {
@@ -138,7 +160,7 @@ if (typeof window !== 'undefined') {
 const fmtHp = (v: number) => (Number.isInteger(v) ? String(v) : v.toFixed(1));
 const MAP_REGION_WIDTH = 480;
 const MAP_WORLD_W = CHAPTERS.length * MAP_REGION_WIDTH;
-const FIGHT_SPRITE_SCALE = 1.13;
+const FIGHT_SPRITE_SCALE = V5_FIGHT_ART_SCALE;
 const ATLAS_SPRITE_SCALE = FIGHT_SPRITE_SCALE / SPRITE_DENSITY;
 const MAP_NODE_POS = STORY_STAGES.map((_, i) => ({
   x: Math.floor(i / 3) * MAP_REGION_WIDTH + 88 + (i % 3) * 142,
@@ -192,6 +214,7 @@ class Fight extends Phaser.Scene {
   codexModal!: CodexModal;
   boonModal!: BoonModal;
   private lobby!: LobbyView;
+  private onlineLobby = new OnlineLobbyClient();
   private storyDialogue!: StoryDialogue;
   private audioMixer!: AudioMixer;
   private endingVista!: EndingVista;
@@ -323,11 +346,14 @@ class Fight extends Phaser.Scene {
     def: TouchButtonDef;
     gfx: Phaser.GameObjects.Graphics;
     label: Phaser.GameObjects.Text;
+    icon?: Phaser.GameObjects.Image;
     pressed: boolean;
     scale: number;
     drawKey?: string;
   }[] = [];
   private lifecycleBound = false;
+  private tonicShakeUntil = 0;
+  private selectedPotion: PotionId = 'heal';
 
   // Visual / spring animation state
   animTime = 0;
@@ -341,6 +367,7 @@ class Fight extends Phaser.Scene {
   bSquashY = 1;
   wasGrounded = true;
   private landingT = 0;
+  private capeLagX = 110;
   ghostTimer = 0;
   bossGhostTimer = 0;
   crashed = false;
@@ -348,6 +375,7 @@ class Fight extends Phaser.Scene {
   preload() {
     loadPixelEffects(this);
     preloadV5(this);
+    preloadPotions(this);
     preloadArtPilot(this);
     this.load.image('east-village', new URL('./assets/east-village.webp', import.meta.url).href);
     this.load.image('sword-courtyard', new URL('./assets/sword-courtyard.webp', import.meta.url).href);
@@ -361,10 +389,11 @@ class Fight extends Phaser.Scene {
       initIosSystemUi();
       generateAllSprites(this);
       filterV5(this);
+      registerPotionArt(this);
       this.cameras.main.setOrigin(0.5, FLOOR / H);
       this.uiCamera = this.cameras.add(0, 0, W, H, false, 'UI').setOrigin(0, 0);
       this.vfx = new VfxManager(this, this.uiCamera);
-      this.vfx.setLowFx(Boolean(this.progress.hudSettings.lowFx));
+      this.syncMotionSettings();
 
       this.platformGfx = this.add.graphics().setDepth(5);
       this.hazardGfx = this.add.graphics().setDepth(6);
@@ -436,8 +465,48 @@ class Fight extends Phaser.Scene {
       this.buildWorldMap();
       this.buildQuickPicker();
       this.buildModals();
-      this.artGallery = new ArtGallery(this);
-      this.lobby = new LobbyView(this, this.sfx, (station) => this.interactInLobby(station), () => this.enterMenu());
+      this.artGallery = new ArtGallery(this, {
+        getProgress: () => this.progress,
+        setProgress: (next) => {
+          this.progress = next;
+          this.refreshMenu();
+        },
+        onBuyCosmetic: (id) => {
+          this.sfx.checkpoint();
+          void buyCosmeticOnline(id).then((res) => {
+            if (!res?.ok) return;
+            this.progress = applyServerSyncAction(this.progress, { xu: res.xu });
+            this.refreshMenu();
+            this.artGallery.refresh();
+          });
+        },
+        onBuyEquipment: (kind, itemId) => {
+          this.sfx.checkpoint();
+          void buyEquipmentOnline(kind, itemId).then((res) => {
+            if (!res?.ok) return;
+            this.progress = applyServerSyncAction(this.progress, { xu: res.xu });
+            this.refreshMenu();
+            this.artGallery.refresh();
+          });
+        },
+        onClose: () => {
+          this.refreshMenu();
+        },
+      });
+      this.lobby = new LobbyView(
+        this,
+        this.sfx,
+        (station) => this.interactInLobby(station),
+        () => this.enterMenu(),
+        () => {
+          const nextRoom = this.onlineLobby.roomId === 'room-1' ? 'room-2' : 'room-1';
+          const charId = isCharacterUnlocked(this.progress, this.selectedSkin)
+            ? this.selectedSkin
+            : (this.progress.starterCharacter ?? 'knight');
+          const weapon = this.progress.unlockedWeapons.includes(this.selectedWeapon) ? this.selectedWeapon : 'sword';
+          this.onlineLobby.connect(nextRoom, charId, weapon);
+        },
+      );
       this.storyDialogue = new StoryDialogue(this, this.sfx);
       this.audioMixer = new AudioMixer(this, this.sfx);
       this.endingVista = new EndingVista(this);
@@ -466,6 +535,7 @@ class Fight extends Phaser.Scene {
       this.scale.on(Phaser.Scale.Events.RESIZE, this.resizeViewport, this);
       this.events.once(Phaser.Scenes.Events.SHUTDOWN, () => {
         this.scale.off(Phaser.Scale.Events.RESIZE, this.resizeViewport, this);
+        this.onlineLobby.disconnect();
         this.sfx.dispose();
       });
       this.bindLifecycleCleanup();
@@ -479,6 +549,17 @@ class Fight extends Phaser.Scene {
         this.selectedWeapon = 'sword';
       }
       this.enterMenu();
+      consumeSessionFromUrlHash();
+      void fetchMe().then((profile) => {
+        if (!profile) return;
+        this.progress = applyServerSyncAction(this.progress, {
+          xu: profile.xu,
+          starterCharacter: profile.starterCharacter,
+          unlockedCharacters: profile.unlockedCharacters,
+          cloudVersion: profile.saveVersion,
+        });
+        this.refreshMenu();
+      });
     } catch (err) {
       this.crashed = true;
       showFatalError(err);
@@ -496,6 +577,22 @@ class Fight extends Phaser.Scene {
     this.ignoreRecursive(this.uiCamera, obj);
   }
 
+  private makeWeaponCardIcon(x: number, y: number, id: WeaponId, index: number, maxW: number, maxH: number) {
+    if (index < 5) {
+      return this.add.image(x, y, 'weapon-cards', index).setDisplaySize(maxW, maxH);
+    }
+    const key = id === 'scythe' ? 'weapon_scythe' : 'weapon_hammer';
+    const img = this.add.image(x, y, key);
+    const scale = Math.min(maxW / Math.max(1, img.width), maxH / Math.max(1, img.height));
+    return img.setScale(scale);
+  }
+
+  private shortWeaponName(id: WeaponId): string {
+    if (id === 'scythe') return 'Liềm';
+    if (id === 'spear') return 'Thương';
+    return WEAPONS[id].name;
+  }
+
   private buildModals() {
     this.forgeModal = new ForgeModal(this, {
       getProgress: () => this.progress,
@@ -510,6 +607,15 @@ class Fight extends Phaser.Scene {
         this.selectedWeapon = id;
         this.refreshMenu();
         this.refreshWorldMap();
+      },
+      onBuyScythe: () => {
+        this.sfx.checkpoint();
+        void buyScytheOnline().then((res) => {
+          if (!res?.ok) return;
+          this.progress = applyServerSyncAction(this.progress, { xu: res.xu });
+          this.refreshMenu();
+          this.forgeModal.refresh();
+        });
       },
       onClose: () => {
         if (this.progress.unlockedWeapons.indexOf(this.selectedWeapon) === -1) {
@@ -538,7 +644,7 @@ class Fight extends Phaser.Scene {
       onAudioSettings: () => this.audioMixer.show(),
       onSettingsChanged: (next) => {
         this.progress = next;
-        this.vfx.setLowFx(Boolean(next.hudSettings.lowFx));
+        this.syncMotionSettings();
         this.resizeViewport();
         for (const entry of this.touchBtnVisuals) entry.drawKey = '';
       },
@@ -893,7 +999,27 @@ class Fight extends Phaser.Scene {
     add(inventory, text(700, 53, 'KHO ĐỒ', 12, '#ead5aa', true).setOrigin(0.5));
     add(text(441, 82, 'NHÂN VẬT', 10, '#bca17b', true).setLetterSpacing(1));
     this.menuSkinName = text(441, 98, '', 17, '#f4ead9', true);
-    this.menuSkinDesc = text(441, 122, '', 11, '#c6d8d1');
+    this.menuSkinDesc = text(441, 122, '', 11, '#c6d8d1').setInteractive({ useHandCursor: true });
+    this.menuSkinDesc.on('pointerdown', (p: Phaser.Input.Pointer) => {
+      p.event.stopPropagation();
+      if (isCharacterUnlocked(this.progress, this.selectedSkin)) return;
+      const next = unlockCharacterWithXuAction(this.progress, this.selectedSkin);
+      if (next) {
+        this.progress = next;
+        this.sfx.checkpoint();
+        void unlockCharacterOnline(this.selectedSkin).then((res) => {
+          if (!res?.ok) return;
+          this.progress = applyServerSyncAction(this.progress, {
+            xu: res.xu,
+            unlockedCharacters: res.unlockedCharacters,
+          });
+          this.refreshMenu();
+        });
+      } else {
+        this.sfx.uiClick();
+      }
+      this.refreshMenu();
+    });
     add(this.menuSkinName, this.menuSkinDesc);
 
     const skinPrev = button(676, 110, 40, 36, 0x17262b, 0x50605d, () => this.cycleSkin(-1));
@@ -904,11 +1030,12 @@ class Fight extends Phaser.Scene {
 
     add(text(441, 151, 'VŨ KHÍ', 10, '#d1b686', true).setLetterSpacing(1));
     WEAPON_LIST.forEach((weapon, index) => {
-      const firstRow = index < 3;
-      const col = firstRow ? index : index - 3;
-      const x = (firstRow ? 489 : 541) + col * 104;
-      const y = firstRow ? 190 : 245;
-      const bg = button(x, y, 97, 51, 0x111e23, 0x415352, () => {
+      const firstRow = index < 4;
+      const col = firstRow ? index : index - 4;
+      const cardW = firstRow ? 72 : 94;
+      const x = firstRow ? 477 + col * 77 : 488 + col * 105;
+      const y = firstRow ? 190 : 244;
+      const bg = button(x, y, cardW, 49, 0x111e23, 0x415352, () => {
         this.selectedWeapon = weapon.id;
         if (!this.progress.unlockedWeapons.includes(weapon.id)) {
           this.forgeModal.show();
@@ -917,9 +1044,9 @@ class Fight extends Phaser.Scene {
         this.menuComboTime = 0;
         this.refreshMenu();
       });
-      const icon = this.add.image(x, y - 6, 'weapon-cards', index).setDisplaySize(69, 47.4);
-      const label = text(x, y + 15, weapon.name, 10, '#b9c8c0', true).setOrigin(0.5);
-      const rank = text(x + 43, y - 23, '', 9, '#ecd4a1', true).setOrigin(1, 0);
+      const icon = this.makeWeaponCardIcon(x, y - 7, weapon.id, index, firstRow ? 52 : 64, firstRow ? 32 : 36);
+      const label = text(x, y + 15, weapon.name.replace('Liềm Hắc Nguyệt', 'Liềm'), firstRow ? 8.5 : 9.5, '#b9c8c0', true).setOrigin(0.5);
+      const rank = text(x + cardW / 2 - 4, y - 22, '', 9, '#ecd4a1', true).setOrigin(1, 0);
       this.menuWeaponCards.push({ id: weapon.id, bg, title: label, icon, rank });
       add(bg, icon, label, rank);
     });
@@ -1292,17 +1419,18 @@ class Fight extends Phaser.Scene {
     this.pickerContainer.add([dim, card, heading, this.pickerHeroSprite, prevBtn, nextBtn, this.pickerSkinName, this.pickerSkinDesc]);
 
     WEAPON_LIST.forEach((w, idx) => {
-      const row = idx < 3 ? 0 : 1;
-      const col = idx < 3 ? idx : idx - 3;
-      const wx = row === 0 ? W / 2 - 48 + col * 124 : W / 2 + 14 + col * 124;
-      const wy = row === 0 ? 206 : 268;
+      const row = idx < 4 ? 0 : 1;
+      const col = idx < 4 ? idx : idx - 4;
+      const cardW = row === 0 ? 90 : 116;
+      const wx = row === 0 ? 342 + col * 96 : 358 + col * 128;
+      const wy = row === 0 ? 204 : 266;
       const bg = this.add
-        .rectangle(wx, wy, 116, 52, 0x161e33, 0.94)
+        .rectangle(wx, wy, cardW, 50, 0x161e33, 0.94)
         .setStrokeStyle(2, 0x4b5b7e, 0.85)
         .setInteractive({ useHandCursor: true });
-      const icon = this.add.image(wx, wy - 7, 'weapon-cards', idx).setDisplaySize(52, 36);
+      const icon = this.makeWeaponCardIcon(wx, wy - 7, w.id, idx, row === 0 ? 44 : 50, row === 0 ? 28 : 32);
       const wt = this.add
-        .text(wx, wy + 15, w.name, { fontFamily: FONT, fontSize: '15px', fontStyle: 'bold', color: w.accentHex })
+        .text(wx, wy + 15, this.shortWeaponName(w.id), { fontFamily: FONT, fontSize: row === 0 ? '11px' : '12px', fontStyle: 'bold', color: w.accentHex })
         .setOrigin(0.5);
       bg.on('pointerdown', (p: Phaser.Input.Pointer) => {
         p.event.stopPropagation();
@@ -1336,16 +1464,21 @@ class Fight extends Phaser.Scene {
 
   private refreshQuickPicker() {
     const skin = SKINS[this.selectedSkin];
-    this.pickerSkinName.setText(skin.name);
-    this.pickerSkinDesc.setText(skin.passiveDesc);
-    this.pickerHeroSprite.setFrame(`p_${this.selectedSkin}_${this.selectedWeapon}_idle0`);
+    const unlockedChar = isCharacterUnlocked(this.progress, this.selectedSkin);
+    this.pickerSkinName.setText(unlockedChar ? skin.name : `🔒 ${skin.name}`);
+    this.pickerSkinDesc.setText(
+      unlockedChar
+        ? `${skin.passiveDesc} · ${this.progress.xu.toLocaleString('vi-VN')} Xu`
+        : `Mở bằng ${CHARACTER_UNLOCK_XU.toLocaleString('vi-VN')} Xu (có ${this.progress.xu.toLocaleString('vi-VN')} Xu)`,
+    );
+    this.pickerHeroSprite.setFrame(`p_${this.selectedSkin}_${this.selectedWeapon}_idle0`).setAlpha(unlockedChar ? 1 : 0.45);
     for (const c of this.pickerWeaponCards) {
       const unlocked = this.progress.unlockedWeapons.indexOf(c.id) !== -1;
       const active = c.id === this.selectedWeapon;
       const w = WEAPONS[c.id];
       c.bg.setFillStyle(active ? 0x243356 : unlocked ? 0x12182a : 0x1c141c, 0.95);
       c.bg.setStrokeStyle(active ? 2.5 : 1.5, active ? 0xffe066 : unlocked ? 0x4b5b7e : 0x6b3b4b, active ? 1 : 0.75);
-      c.title.setText(unlocked ? `${w.name}${this.progress.weaponLevels[c.id] ? ' +' + this.progress.weaponLevels[c.id] : ''}` : `🔒 ${w.name}`);
+      c.title.setText(unlocked ? `${this.shortWeaponName(c.id)}${this.progress.weaponLevels[c.id] ? ' +' + this.progress.weaponLevels[c.id] : ''}` : `🔒 ${this.shortWeaponName(c.id)}`);
     }
   }
 
@@ -1358,8 +1491,14 @@ class Fight extends Phaser.Scene {
 
   private refreshMenu() {
     const skin = SKINS[this.selectedSkin];
-    this.menuSkinName.setText(skin.name);
-    this.menuSkinDesc.setText(skin.passiveDesc);
+    const unlockedChar = isCharacterUnlocked(this.progress, this.selectedSkin);
+    this.menuSkinName.setText(unlockedChar ? skin.name : `🔒 ${skin.name}`);
+    this.menuSkinDesc.setText(
+      unlockedChar
+        ? `${skin.passiveDesc} · ${this.progress.xu.toLocaleString('vi-VN')} Xu`
+        : `Chưa mở · ${CHARACTER_UNLOCK_XU.toLocaleString('vi-VN')} Xu (bạn có ${this.progress.xu.toLocaleString('vi-VN')} Xu)`,
+    );
+    this.menuHero?.setAlpha(unlockedChar ? 1 : 0.48);
 
     const safeWeapon = this.progress.unlockedWeapons.indexOf(this.selectedWeapon) !== -1 ? this.selectedWeapon : 'sword';
     const selected = WEAPONS[safeWeapon];
@@ -1385,7 +1524,7 @@ class Fight extends Phaser.Scene {
       card.icon.setAlpha(unlocked ? 1 : 0.54);
       card.rank.setText(unlocked ? (clv ? '+' + clv : '') : '🔒');
       card.title
-        .setText(WEAPONS[card.id].name)
+        .setText(this.shortWeaponName(card.id))
         .setColor(active ? '#fde5ba' : unlocked ? '#b9c8c0' : '#a88c95');
     }
 
@@ -1443,6 +1582,7 @@ class Fight extends Phaser.Scene {
 
   private enterNavigation(mode: 'menu' | 'lobby' | 'map') {
     this.uiMode = mode;
+    if (mode !== 'lobby') this.onlineLobby.disconnect();
     this.sfx.playTheme(mode === 'menu' ? 'menu' : 'village');
     this.storyPointGfx.clear();
     this.drawnStoryPoints = undefined;
@@ -1500,8 +1640,21 @@ class Fight extends Phaser.Scene {
   private enterLobby() {
     const rememberPosition = this.uiMode === 'map' && this.visitedLobby;
     this.enterNavigation('lobby');
+    if (!this.progress.starterCharacter) {
+      const starter = this.progress.chronicle.hero ?? this.selectedSkin;
+      const locked = lockStarterCharacterAction(this.progress, starter);
+      if (locked) {
+        this.progress = locked;
+        void lockStarterOnline(starter);
+      }
+    }
+    if (!isCharacterUnlocked(this.progress, this.selectedSkin)) {
+      this.selectedSkin = this.progress.starterCharacter ?? 'knight';
+    }
     const story = this.progress.chronicle;
     this.lobby.open(story, rememberPosition);
+    const lobbyWeapon = this.progress.unlockedWeapons.includes(this.selectedWeapon) ? this.selectedWeapon : 'sword';
+    this.onlineLobby.connect(this.onlineLobby.roomId, this.selectedSkin, lobbyWeapon);
     this.visitedLobby = true;
     if (story.pendingChapterChoice !== null && story.cleared.includes(STORY_BEATS[story.pendingChapterChoice].id)) {
       this.finalSpeechShown = false;
@@ -1594,6 +1747,25 @@ class Fight extends Phaser.Scene {
           chapters >= 5 ? 'Mẹ vẫn để sẵn một chén, mong có ngày con về.' : 'Ngồi xuống uống ngụm nước đã.') :
           chapters >= 4 ? 'Ta giữ gùi cạnh cửa. Những món trong đó phải về đúng người.' : 'Đường trên núi dài. Mang theo chút thuốc.';
         const choices: DialogueOption[] = [];
+        if (station.id === 'merchant' && canBuyScythe(this.progress)) {
+          choices.push({ label: 'Mua Liềm Hắc Nguyệt · 200.000 Xu', choose: () => {
+            const next = buyScytheAction(this.progress);
+            if (!next) {
+              this.sfx.uiClick();
+              this.talk([{ name, voice: 'default', line: `Cần 200.000 Xu (hiện có ${this.progress.xu.toLocaleString('vi-VN')} Xu).` }]);
+              return;
+            }
+            this.progress = next;
+            this.sfx.checkpoint();
+            this.refreshMenu();
+            void buyScytheOnline().then((res) => {
+              if (!res?.ok) return;
+              this.progress = applyServerSyncAction(this.progress, { xu: res.xu });
+              this.refreshMenu();
+            });
+            this.talk([{ name, voice: 'default', line: 'Liềm Hắc Nguyệt đã thuộc về ngươi. Độc của nó xuyên mọi lớp giáp.' }]);
+          } });
+        }
         if (exchangeTonic(s, true) !== s) choices.push({ label: 'Mua · 4 Xu', choose: () => {
           this.storeStory(exchangeTonic(s, true));
           this.interactInLobby(station);
@@ -1795,10 +1967,6 @@ class Fight extends Phaser.Scene {
     this.sfx.playTheme('ending', rates[ending]);
     this.endingVista.show(ending, next.hero ?? this.selectedSkin);
     const choices: DialogueOption[] = [{ label: 'Về làng', choose: () => this.enterLobby() }];
-    if (ending !== 'reunion' && !reunionUnlocked(next)) choices.push({ label: 'Chọn ký ức khác', choose: () => {
-      this.storeStory({ ...next, hero: null });
-      this.enterMenu();
-    } });
     this.talk([{ name: card.name, line: card.line, choices }]);
   }
 
@@ -1895,6 +2063,36 @@ class Fight extends Phaser.Scene {
       .setFlipX(p.x < x);
   }
 
+  // Selection hook for the inventory/picker when it becomes available.
+  // Defaults to heal so the existing tonic HUD and interaction remain unchanged.
+  setSelectedPotion(id: PotionId) {
+    this.selectedPotion = id;
+    for (const entry of this.touchBtnVisuals) if (entry.def.id === 'tonic') entry.drawKey = undefined;
+  }
+
+  private drinkTonic() {
+    // TODO: energy logic — call spawnPotionFx('energy', ...) only after a successful use.
+    // TODO: buff_dmg logic — call spawnPotionFx('buff_dmg', ...) only after a successful use.
+    // Neither inventory nor gameplay exists in this checkout. Do NOT consume heal as a substitute.
+    if (this.selectedPotion !== 'heal') {
+      if (this.uiMode === 'play' && !this.isAnyModalOpen()) this.tonicShakeUntil = this.animTime + 0.18;
+      return;
+    }
+    if (this.uiMode !== 'play' || this.isAnyModalOpen()) return;
+    const k = this.keys;
+    const blockHeld = Boolean(k && (k.L.isDown || k.S.isDown || k.DOWN.isDown || k.SHIFT.isDown)) ||
+      this.isBlockingByTouch() || this.blockTapT > 0;
+    const result = useTonic(this.g, this.progress.chronicle, blockHeld);
+    if (!result.ok) {
+      this.tonicShakeUntil = this.animTime + 0.18;
+      return;
+    }
+    this.storeStory(result.story); // Persist immediately; stage-clear saves keep this same inventory.
+    this.sfx.checkpoint();
+    this.vfx.spawnPotionFx('heal', this.g.p.x, this.g.p.y - 28);
+    this.vfx.spawnText(this.g.p.x, this.g.p.y - 78, `+${fmtHp(result.healed)} HP`, '#8ce99a', 14, false, 1.0);
+  }
+
   private interactInStage() {
     if (this.uiMode !== 'play' || this.g.mode !== 'chronicle' || this.isAnyModalOpen() ||
         (this.g.state !== 'play' && this.g.state !== 'gate')) return;
@@ -1967,6 +2165,7 @@ class Fight extends Phaser.Scene {
 
   private startMatch(stageIdx = this.selectedStage, resumeCheckpoint = false, mode: GameMode = 'story') {
     this.progress = loadProgress();
+    this.onlineLobby.disconnect();
     this.uiMode = 'play';
     this.lastRewards = null;
     this.storyDialogue.hide();
@@ -1976,15 +2175,27 @@ class Fight extends Phaser.Scene {
     this.brokenLamps.clear();
     this.pointCache = undefined;
     this.escortX = 0;
+    const requestedSkin = cp?.skinId ?? ((runMode === 'chronicle' || runMode === 'chronicleNgPlus') ? this.progress.chronicle.hero : null) ?? this.selectedSkin;
+    if (!this.progress.starterCharacter) {
+      const locked = lockStarterCharacterAction(this.progress, requestedSkin);
+      if (locked) {
+        this.progress = locked;
+        void lockStarterOnline(requestedSkin);
+      }
+    }
+    const chosenSkin = isCharacterUnlocked(this.progress, requestedSkin)
+      ? requestedSkin
+      : (this.progress.starterCharacter ?? 'knight');
+    this.selectedSkin = chosenSkin;
     if (runMode === 'chronicle' && !this.progress.chronicle.hero) {
-      this.storeStory({ ...this.progress.chronicle, hero: cp?.skinId ?? this.selectedSkin });
+      this.storeStory({ ...this.progress.chronicle, hero: chosenSkin });
     }
     const chosenW = cp ? cp.weaponId : this.progress.unlockedWeapons.indexOf(this.selectedWeapon) !== -1 ? this.selectedWeapon : 'sword';
     this.selectedWeapon = chosenW;
     this.selectedStage = cp ? cp.stageIndex : stageIdx;
     this.g = newGame({
       weapon: chosenW,
-      skin: cp?.skinId ?? ((runMode === 'chronicle' || runMode === 'chronicleNgPlus') ? this.progress.chronicle.hero : null) ?? this.selectedSkin,
+      skin: chosenSkin,
       stageIndex: this.selectedStage,
       mode: runMode,
       unlockedSkills: this.progress.unlockedSkills,
@@ -1993,9 +2204,11 @@ class Fight extends Phaser.Scene {
       weaponLevel: this.progress.weaponLevels[chosenW] ?? 0,
       masteryXp: this.progress.weaponMastery[chosenW] ?? 0,
       equippedRune: this.progress.equippedRunes[chosenW] ?? null,
+      equipmentBonuses: computeEquipmentBonuses(this.progress.equippedArmor, this.progress.equippedRing),
       checkpoint: cp,
+      noHitstop: Boolean(this.progress.hudSettings.noHitstop),
     });
-    this.vfx.setLowFx(Boolean(this.progress.hudSettings.lowFx));
+    this.syncMotionSettings();
     this.syncTrailsToCurrent();
     this.resetBuffers();
     this.clearActiveTouches();
@@ -2062,6 +2275,7 @@ class Fight extends Phaser.Scene {
     for (const entry of this.touchBtnVisuals) {
       entry.gfx.setVisible(v && this.touchUiVisible);
       entry.label.setVisible(v && this.touchUiVisible);
+      entry.icon?.setVisible(v && this.touchUiVisible);
     }
   }
 
@@ -2141,6 +2355,7 @@ class Fight extends Phaser.Scene {
     else if (btnId === 'skill1') this.skill1BufT = 0.14;
     else if (btnId === 'skill2') this.skill2BufT = 0.14;
     else if (btnId === 'ulti') this.ultiBufT = 0.16;
+    else if (btnId === 'tonic') this.drinkTonic();
   }
 
   private buildInput() {
@@ -2170,6 +2385,7 @@ class Fight extends Phaser.Scene {
       if (this.artGallery.visible) { if (e.code === 'Escape') this.artGallery.hide(); return; }
       if (this.isAnyModalOpen()) return;
       if (e.code === 'KeyP' && this.uiMode === 'play') this.interactInStage();
+      if (e.code === 'KeyC' && this.uiMode === 'play') this.drinkTonic();
       if (e.code === 'Enter' && this.uiMode === 'play') this.tryAdvanceEndState();
       if (e.code === 'KeyR' && this.uiMode === 'play') this.restartCurrentStage();
       if (this.uiMode === 'menu' && (e.code === 'Enter' || e.code === 'Space')) {
@@ -2274,7 +2490,11 @@ class Fight extends Phaser.Scene {
         .setOrigin(0.5)
         .setDepth(56)
         ;
-      this.touchBtnVisuals.push({ def, gfx, label, pressed: false, scale: 1 });
+      const icon = def.id === 'tonic'
+        ? this.add.image(def.cx, def.cy - 5, potionIconKey(this.selectedPotion))
+          .setOrigin(0.5).setDepth(55.5).setScale(POTION_ART.scale).setVisible(false)
+        : undefined;
+      this.touchBtnVisuals.push({ def, gfx, label, icon, pressed: false, scale: 1 });
     }
 
     const isTouchCapable =
@@ -2293,6 +2513,7 @@ class Fight extends Phaser.Scene {
     for (const entry of this.touchBtnVisuals) {
       entry.gfx.setVisible(show);
       entry.label.setVisible(show);
+      entry.icon?.setVisible(show);
     }
     this.setTextIfChanged(this.uiBtnTxt, v ? 'NÚT: BẬT' : 'NÚT: TẮT', v ? '#ffe066' : '#b8c4db');
     this.setTextIfChanged(
@@ -2322,9 +2543,20 @@ class Fight extends Phaser.Scene {
     this.chargeReleaseBufT = 0;
   }
 
+  private syncMotionSettings() {
+    const hud = this.progress.hudSettings;
+    this.vfx?.setLowFx(Boolean(hud.lowFx));
+    this.vfx?.setMotionSettings({ noShake: Boolean(hud.noShake), noFlash: Boolean(hud.noFlash) });
+    if (this.g) {
+      this.g.noHitstop = Boolean(hud.noHitstop);
+      if (this.g.noHitstop) this.g.freeze = 0;
+    }
+  }
+
   private syncTrailsToCurrent() {
     this.pilotSwingTime = -1;
     this.landingT = 0;
+    this.capeLagX = this.g.p.x;
     this.wasGrounded = this.g.p.y >= FLOOR || Boolean(this.g.p.onPlatform);
     this.bossHpTrail = this.g.b.hp;
     this.bossTrailHold = 0;
@@ -2507,7 +2739,7 @@ class Fight extends Phaser.Scene {
         case 'slash': {
           const sk = e.slashKind ?? 'combo1';
           this.sfx.slash(this.g.weaponId, sk);
-          this.vfx.spawnSlash(p.x + dir * 10, p.y + 2, dir, this.g.weaponId, sk, rune, this.g.weaponLevel, e.comboRoute, p.slashCd);
+          this.vfx.spawnSlash(p.x + dir * 10, p.y + 2, dir, this.g.weaponId, sk, rune, this.g.weaponLevel, e.comboRoute, p.slashCd, this.progress.equippedCosmetic);
           if (e.comboBeat === 3 || (e.comboBeat === 1 && e.comboRoute === 'advance')) {
             const move = comboChain(weapon.id, e.comboRoute ?? 'standard')[e.comboBeat - 1];
             this.vfx.spawnText(p.x, p.y - 69, move.name, weapon.accentHex, 15, true, 0.55);
@@ -2535,7 +2767,7 @@ class Fight extends Phaser.Scene {
           const sk = e.type;
           this.sfx.skill(this.g.weaponId);
           this.haptics.hit(this.g.stageIndex, sk);
-          this.vfx.spawnSlash(p.x + p.face * 12, p.y + 2, p.face, this.g.weaponId, sk, rune, this.g.weaponLevel);
+          this.vfx.spawnSlash(p.x + p.face * 12, p.y + 2, p.face, this.g.weaponId, sk, rune, this.g.weaponLevel, 'standard', undefined, this.progress.equippedCosmetic);
           this.vfx.spawnGhost(this.playerSprite, weapon.accentNum, 0.5, 0.18);
           this.vfx.addCameraPunch(dir * 5, 0, 0.28, 0.015);
           const sName = sk === 'skill1' ? weapon.skill1.name : weapon.skill2.name;
@@ -2551,14 +2783,15 @@ class Fight extends Phaser.Scene {
           }
           this.sfx.hit(this.g.weaponId, sk);
           this.haptics.hit(this.g.stageIndex, sk);
-          const isHeavy = sk === 'combo3' || sk === 'charge' || sk === 'execute' || sk === 'ulti' || this.g.weaponId === 'greatsword';
+          const isHeavyWeapon = this.g.weaponId === 'greatsword' || this.g.weaponId === 'hammer';
+          const isHeavy = sk === 'combo3' || sk === 'charge' || sk === 'execute' || sk === 'ulti' || isHeavyWeapon;
           this.vfx.spawnHitSparks(ex, ey, dir, isHeavy ? 18 : 11, skin.slashMidNum, true);
           this.vfx.spawnCutLine(ex, ey, (Math.random() - 0.5) * 1.1, isHeavy ? 80 : 42, skin.slashMidNum);
           if (isHeavy) {
             this.vfx.spawnRing(ex, ey, 54 * weapon.slashScale, skin.slashMidNum, 3.5, 0.24);
           }
-          const shakeMag = this.g.weaponId === 'greatsword' ? 0.44 : this.g.weaponId === 'dualblades' ? 0.14 : 0.25;
-          this.vfx.addCameraPunch(dir * (this.g.weaponId === 'greatsword' ? 7 : 3), 0, shakeMag, isHeavy ? 0.02 : 0);
+          const shakeMag = isHeavyWeapon ? 0.44 : this.g.weaponId === 'dualblades' || this.g.weaponId === 'scythe' ? 0.16 : 0.25;
+          this.vfx.addCameraPunch(dir * (isHeavyWeapon ? 7 : 3), 0, shakeMag, isHeavy ? 0.02 : 0);
           if (this.g.bossActive) {
             this.bSquashX = 0.86;
             this.bSquashY = 1.12;
@@ -2581,7 +2814,7 @@ class Fight extends Phaser.Scene {
         case 'execute': {
           this.sfx.execute();
           this.haptics.execute();
-          this.vfx.spawnSlash(p.x + dir * 18, p.y + 2, dir, this.g.weaponId, 'execute', rune, this.g.weaponLevel);
+          this.vfx.spawnSlash(p.x + dir * 18, p.y + 2, dir, this.g.weaponId, 'execute', rune, this.g.weaponLevel, 'standard', undefined, this.progress.equippedCosmetic);
           this.vfx.spawnPostureBreak(ex, ey);
           this.vfx.spawnCutLine(ex, ey, -0.3 * dir, 220, 0xffe066, 0xffffff);
           this.vfx.flashScreen(0xfff3bf, 0.34);
@@ -2699,7 +2932,7 @@ class Fight extends Phaser.Scene {
         case 'ulti': {
           this.sfx.ulti(this.g.weaponId);
           this.haptics.hit(2, 'ulti');
-          this.vfx.spawnSlash(p.x + dir * 16, p.y + 2, dir, this.g.weaponId, 'ulti', rune, this.g.weaponLevel);
+          this.vfx.spawnSlash(p.x + dir * 16, p.y + 2, dir, this.g.weaponId, 'ulti', rune, this.g.weaponLevel, 'standard', undefined, this.progress.equippedCosmetic);
           this.vfx.flashScreen(skin.slashMidNum, 0.18);
           this.vfx.addCameraPunch(dir * 11, -3, 0.68, 0.04);
           this.vfx.spawnText(p.x, p.y - 72, `${weapon.ulti.name.toUpperCase()}!`, '#ffe066', 19, true, 0.92);
@@ -2708,6 +2941,9 @@ class Fight extends Phaser.Scene {
         case 'parry': {
           this.sfx.parry();
           this.haptics.perfectBlock();
+          this.pSquashX = 1.18;
+          this.pSquashY = 0.86;
+          this.vfx.spawnRing(ex, ey, 72, 0xffe066, 4, 0.24);
           this.vfx.spawnPixelEffect('parry', ex, ey + 38, dir, 1.27);
           this.vfx.flashScreen(0xfff9db, 0.14);
           this.vfx.addCameraPunch(-dir * 8, 0, 0.6, 0.036);
@@ -3117,8 +3353,11 @@ class Fight extends Phaser.Scene {
         const direction = left === right ? 0 : left ? -1 : 1;
         const weapon = this.progress.unlockedWeapons.includes(this.selectedWeapon) ? this.selectedWeapon : 'sword';
         const canMove = !this.isAnyModalOpen();
+        const lobbyChar = isCharacterUnlocked(this.progress, this.selectedSkin)
+          ? this.selectedSkin
+          : (this.progress.starterCharacter ?? this.progress.chronicle.hero ?? 'knight');
         this.lobby.update(rawDt, this.animTime, canMove ? direction : 0, canMove && Boolean(this.keys?.SHIFT.isDown),
-          this.progress.chronicle.hero ?? this.selectedSkin, weapon, this.progress.hudSettings.lowFx);
+          lobbyChar, weapon, this.progress.hudSettings.lowFx, this.onlineLobby);
         return;
       }
 
@@ -3232,6 +3471,7 @@ class Fight extends Phaser.Scene {
       const sLerp = 1 - Math.exp(-15 * rawDt);
       this.pSquashX += (1 - this.pSquashX) * sLerp;
       this.pSquashY += (1 - this.pSquashY) * sLerp;
+      this.capeLagX += (this.g.p.x - this.capeLagX) * Math.min(1, rawDt * 10);
       this.bSquashX += (1 - this.bSquashX) * sLerp;
       this.bSquashY += (1 - this.bSquashY) * sLerp;
 
@@ -3287,6 +3527,10 @@ class Fight extends Phaser.Scene {
     gfx.clear();
     const hero = playerBodyBox(this.g);
     gfx.lineStyle(1.5, 0x66e8ef).strokeRect(hero.x, hero.y, hero.w, hero.h);
+    if (p.blocking && p.parryT > 0) {
+      const pb = parryBox(this.g);
+      gfx.lineStyle(1.5, 0xffe066).strokeRect(pb.x, pb.y, pb.w, pb.h);
+    }
     gfx.fillStyle(0x66e8ef).fillCircle(p.x, p.y, 2);
     if (bossActive && b.hp > 0) {
       const body = bossBodyBox(this.g);
@@ -3389,12 +3633,21 @@ class Fight extends Phaser.Scene {
       });
     } else {
       this.pilotHero?.hide();
+      const airborne = p.y < FLOOR && !p.onPlatform;
+      const stride = !airborne && this.lastMove !== 0 ? Math.sin(this.animTime * 18) : 0;
+      const breath = Math.sin(this.animTime * 4) * 0.02;
+      const chargeSquat = p.chargeHoldT > 0.11 ? 0.08 : 0;
+      const lean = p.dashT > 0 ? 10 : this.lastMove !== 0 ? 5 + stride * 2 : p.chargeHoldT > 0.11 ? -5 : 0;
       const pFrame = `p_${this.g.skinId}_${this.g.weaponId}_${this.getPlayerPose()}`;
       if (this.playerSprite.texture.key !== ATLAS_KEY) this.playerSprite.setTexture(ATLAS_KEY, pFrame).setOrigin(0.5, 0.94);
       else if (this.playerSprite.frame.name !== pFrame) this.playerSprite.setFrame(pFrame);
-      this.playerSprite.setPosition(p.x, p.y + 2).setFlipX(p.face < 0).setAngle(0)
-        .setScale(PLAYER_SCALE * FIGHT_SPRITE_SCALE * this.pSquashX, PLAYER_SCALE * FIGHT_SPRITE_SCALE * this.pSquashY);
+      this.playerSprite.setPosition(p.x, p.y + 2).setFlipX(p.face < 0).setAngle(p.face * lean)
+        .setScale(
+          PLAYER_SCALE * FIGHT_SPRITE_SCALE * this.pSquashX * (1 - breath + chargeSquat),
+          PLAYER_SCALE * FIGHT_SPRITE_SCALE * this.pSquashY * (1 + breath - chargeSquat)
+        );
       if (p.hitFlash > 0) this.playerSprite.setTintFill(0xfff9ec);
+      else if (p.parryFlashT > 0) this.playerSprite.setTint(0xfff3bf);
       else this.playerSprite.clearTint();
     }
 
@@ -3957,6 +4210,17 @@ class Fight extends Phaser.Scene {
       }
     }
 
+    if (this.g.state !== 'respawn' && Math.abs(p.x - this.capeLagX) > 2) {
+      const lag = Math.max(-22, Math.min(22, this.capeLagX - p.x));
+      const sway = Math.sin(this.animTime * 16) * 2.5;
+      const capeLight = Phaser.Display.Color.HexStringToColor(skin.capeLight).color;
+      const capeDark = Phaser.Display.Color.HexStringToColor(skin.capeDark).color;
+      const sx = p.x - p.face * 5;
+      const sy = p.y - 34;
+      ag.fillStyle(capeDark, 0.85).fillTriangle(sx, sy, sx + lag * 0.65, sy + 12 + sway * 0.5, sx + lag, sy + 22 + sway);
+      ag.fillStyle(capeLight, 0.72).fillTriangle(sx, sy + 2, sx + lag * 0.55, sy + 10 + sway * 0.4, sx + lag * 0.85, sy + 18 + sway * 0.8);
+    }
+
     if (p.blocking) {
       const parry = p.parryT > 0;
       const sx = p.x + p.face * 24;
@@ -4025,7 +4289,10 @@ class Fight extends Phaser.Scene {
       const { def, gfx, label, pressed, scale } = entry;
       const effScale = scale * hudS;
       const r = def.r * effScale;
-      const cx = def.cx;
+      const shakeX = def.id === 'tonic' && this.tonicShakeUntil > this.animTime
+        ? Math.sin((this.tonicShakeUntil - this.animTime) * 65) * 4 * effScale
+        : 0;
+      const cx = def.cx + shakeX;
       const cy = def.cy;
 
       let fill = def.fill;
@@ -4034,6 +4301,7 @@ class Fight extends Phaser.Scene {
       let cdFrac = 0;
       let labelText = def.label;
       let dimmed = false;
+      let potionIcon = '';
 
       if (def.id === 'slash') {
         if (execReady) {
@@ -4063,6 +4331,12 @@ class Fight extends Phaser.Scene {
         cdFrac = Math.min(1, p.skill1Cd / Math.max(0.1, weapon.skill1.cd));
       } else if (def.id === 'skill2' && p.skill2Cd > 0) {
         cdFrac = Math.min(1, p.skill2Cd / Math.max(0.1, weapon.skill2.cd));
+      } else if (def.id === 'tonic') {
+        const tonic = potionHudState(this.selectedPotion, this.progress.chronicle.tonic, this.g.tonicCd, this.g.mode === 'training');
+        potionIcon = tonic.icon;
+        labelText = tonic.label;
+        dimmed = tonic.dimmed;
+        cdFrac = tonic.cooldownFraction;
       } else if (def.id === 'ulti') {
         if (p.charge >= 3) {
           rim = 0xffe066;
@@ -4073,10 +4347,27 @@ class Fight extends Phaser.Scene {
       }
 
       const guardActive = def.id === 'block' && p.blocking;
-      const drawKey = `${effScale.toFixed(2)}/${hudA.toFixed(2)}/${pressed}/${fill}/${rim}/${glow.toFixed(2)}/${cdFrac.toFixed(2)}/${chargeFrac.toFixed(2)}/${guardActive}/${dimmed}/${labelText}`;
+      const drawKey = `${cx.toFixed(2)}/${effScale.toFixed(2)}/${hudA.toFixed(2)}/${pressed}/${fill}/${rim}/${glow.toFixed(2)}/${cdFrac.toFixed(2)}/${chargeFrac.toFixed(2)}/${guardActive}/${dimmed}/${labelText}/${potionIcon}`;
       if (drawKey === entry.drawKey) continue;
       entry.drawKey = drawKey;
       gfx.clear();
+
+      // Potion control is the actual V5 icon, not a drawn generic circle/text.
+      // Keep the existing hit region, xN, dim state, and cooldown indication.
+      if (def.id === 'tonic' && entry.icon) {
+        if (entry.icon.texture.key !== potionIcon) entry.icon.setTexture(potionIcon);
+        entry.icon.setPosition(cx, cy - 5 * effScale).setScale(POTION_ART.scale)
+          .setAlpha(dimmed ? 0.35 : Math.max(0.72, hudA));
+        label.setPosition(cx, cy + r * 0.74).setScale(effScale)
+          .setAlpha(dimmed ? 0.48 : Math.max(0.72, hudA));
+        this.setTextIfChanged(label, labelText, dimmed ? '#8d96a8' : '#f7efd8');
+        if (cdFrac > 0.02) {
+          const y = cy + r * 0.99;
+          gfx.fillStyle(0x070912, 0.9).fillRect(cx - r * 0.7, y, r * 1.4, 3);
+          gfx.fillStyle(rim, 0.95).fillRect(cx - r * 0.7, y, r * 1.4 * cdFrac, 3);
+        }
+        continue;
+      }
 
       if (glow > 0 || pressed) {
         gfx.fillStyle(rim, pressed ? 0.34 : glow * 0.48).fillCircle(cx, cy, r + 6);

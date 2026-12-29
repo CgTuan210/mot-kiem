@@ -1,0 +1,4 @@
+Chakra Petch — SIL Open Font License 1.1
+Designer: Cadson Demak
+Source: https://fonts.google.com/specimen/Chakra+Petch
+Hosted locally as WOFF2 (weights 500, 700; latin & vietnamese subsets) for offline web and Capacitor builds.

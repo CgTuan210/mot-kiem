@@ -79,6 +79,30 @@ const CHAINS: Record<WeaponId, Record<ComboRoute, Chain>> = {
       { name: 'Huyết Phạt', motion: 'drop', posture: 1.35, damage: 1.1, tempo: 1.22 },
     ],
   },
+  scythe: {
+    standard: [
+      { name: 'Hắc Trảm', motion: 'cut' },
+      { name: 'Móc Nguyệt', motion: 'rise' },
+      { name: 'Liềm Đoạn', motion: 'cleave' },
+    ],
+    advance: [
+      { name: 'Lướt Móc', motion: 'thrust', reach: 14, height: 54, momentum: 195 },
+      { name: 'Xoay Liềm', motion: 'sweep', reach: 10, rear: 18, height: 56, tempo: 0.96 },
+      { name: 'Hồn Đứt', motion: 'cross', reach: 12, damage: 1.05, posture: 1.15, tempo: 1.08 },
+    ],
+  },
+  hammer: {
+    standard: [
+      { name: 'Đập Ngang', motion: 'cleave' },
+      { name: 'Hất Chùy', motion: 'rise' },
+      { name: 'Nện Sập', motion: 'drop' },
+    ],
+    advance: [
+      { name: 'Xung Chùy', motion: 'cut', reach: 12, posture: 1.15, damage: 0.9, momentum: 165 },
+      { name: 'Quét Búa', motion: 'sweep', reach: 14, rear: 14, height: 56, tempo: 1.05 },
+      { name: 'Vỡ Giáp', motion: 'drop', reach: 8, height: 60, damage: 1.12, posture: 1.28, tempo: 1.15 },
+    ],
+  },
 };
 
 export const GROUND_SLASHES: readonly GroundSlash[] = ['combo1', 'combo2', 'combo3'];

@@ -10,6 +10,9 @@ import type { BiomeId, RuneId, SlashKind, WeaponId } from './types';
 import { GAME_FONT } from './ui/typeface';
 import type { GameViewport, renderViewport } from './viewport';
 import { WEAPONS } from './weapons';
+import { POTION_ART, potionAnimKey, potionFxKey, type PotionId } from './potion-art-data';
+import { V5_SLASH_SIZE, slashFrame } from './art-v5-data';
+import type { CosmeticSkinId } from './skins';
 
 interface Spark {
   x: number;
@@ -41,6 +44,13 @@ interface PixelEffect {
   id: PixelEffectId;
   elapsed: number;
   duration: number;
+}
+
+interface V5SlashEffect {
+  sprite: Phaser.GameObjects.Image;
+  tier: CosmeticSkinId;
+  elapsed: number;
+  cooldown: number;
 }
 
 interface Starburst {
@@ -110,6 +120,7 @@ const MAX_CUT_LINES = 24;
 const GHOST_POOL_SIZE = 18;
 const TEXT_POOL_SIZE = 16;
 const PIXEL_EFFECT_POOL_SIZE = 12;
+const V5_SLASH_POOL_SIZE = 4;
 const BACKDROP_MARGIN_X = 420;
 const BACKDROP_MARGIN_Y = 320;
 const BACKDROP_TEXTURE = 'arena-backdrop';
@@ -138,6 +149,9 @@ export class VfxManager {
   private rings: Ring[] = [];
   private pixelEffects: PixelEffect[] = [];
   private pixelEffectCursor = 0;
+  private v5Slashes: V5SlashEffect[] = [];
+  private v5SlashCursor = 0;
+  private potionEffects = new Set<Phaser.GameObjects.Sprite>();
   private bursts: Starburst[] = [];
   private cutLines: CutLine[] = [];
   private dynamicLights: LightPool[] = Array.from({ length: MAX_DYNAMIC_LIGHTS }, () => ({
@@ -165,6 +179,8 @@ export class VfxManager {
   private framingZoom = 1;
   private elapsed = 0;
   private lowFx = false;
+  private noShake = false;
+  private noFlash = false;
   private resolution = 1;
   private cameraScrollX = 0;
   private cameraScrollY = 0;
@@ -235,6 +251,16 @@ export class VfxManager {
       this.pixelEffects.push({ sprite, id: 'sword-slash', elapsed: 0, duration: 0 });
     }
 
+    for (let i = 0; i < V5_SLASH_POOL_SIZE; i++) {
+      const texKey = scene.textures.exists('v5-slash-common') ? 'v5-slash-common' : 'sword-slash';
+      const sprite = scene.add
+        .image(0, 0, texKey, 0)
+        .setOrigin(V5_SLASH_SIZE.x / V5_SLASH_SIZE.width, V5_SLASH_SIZE.y / V5_SLASH_SIZE.height)
+        .setDepth(31.5)
+        .setVisible(false);
+      this.v5Slashes.push({ sprite, tier: 'common', elapsed: 0, cooldown: 0 });
+    }
+
     this.initMotes('forest');
   }
 
@@ -272,6 +298,9 @@ export class VfxManager {
     this.sparks.length = 0;
     this.rings.length = 0;
     for (const effect of this.pixelEffects) effect.sprite.setVisible(false);
+    for (const effect of this.v5Slashes) effect.sprite.setVisible(false);
+    for (const effect of this.potionEffects) effect.destroy();
+    this.potionEffects.clear();
     this.bursts.length = 0;
     this.cutLines.length = 0;
     this.lightCount = 0;
@@ -319,6 +348,25 @@ export class VfxManager {
     if (v) this.lightCount = 0;
   }
 
+  setMotionSettings(opts: { noShake?: boolean; noFlash?: boolean }) {
+    if (opts.noShake !== undefined) {
+      this.noShake = opts.noShake;
+      if (this.noShake) {
+        this.shakeTrauma = 0;
+        this.punchX = 0;
+        this.punchY = 0;
+        this.zoomPulse = 0;
+      }
+    }
+    if (opts.noFlash !== undefined) {
+      this.noFlash = opts.noFlash;
+      if (this.noFlash) {
+        this.flashAlpha = 0;
+        this.flashRect.setVisible(false);
+      }
+    }
+  }
+
   /** Queue an additive dynamic light pool for the current frame. */
   queueLightPool(x: number, y: number, rx: number, ry: number, color: number, alpha: number) {
     if (this.lowFx || this.lightCount >= MAX_DYNAMIC_LIGHTS) return;
@@ -341,6 +389,7 @@ export class VfxManager {
   }
 
   addCameraPunch(dx: number, dy: number, trauma: number, zoom = 0) {
+    if (this.noShake) return;
     this.punchX = Math.max(-18, Math.min(18, this.punchX + dx));
     this.punchY = Math.max(-12, Math.min(12, this.punchY + dy));
     this.shakeTrauma = Math.min(1, this.shakeTrauma + trauma);
@@ -348,11 +397,23 @@ export class VfxManager {
   }
 
   flashScreen(color: number, alpha: number) {
+    if (this.noFlash) return;
     this.flashColor = color;
     this.flashAlpha = Math.max(this.flashAlpha, alpha);
   }
 
-  spawnSlash(x: number, y: number, dir: number, weapon: WeaponId, kind: SlashKind, runeId?: RuneId | null, weaponLevel = 0, route: ComboRoute = 'standard', cooldown?: number) {
+  spawnSlash(
+    x: number,
+    y: number,
+    dir: number,
+    weapon: WeaponId,
+    kind: SlashKind,
+    runeId?: RuneId | null,
+    weaponLevel = 0,
+    route: ComboRoute = 'standard',
+    cooldown?: number,
+    cosmeticSkin?: CosmeticSkinId | null
+  ) {
     let scale = 1.24 * WEAPONS[weapon].slashScale;
     let effect: PixelEffectId = 'sword-slash';
     let angle = kind === 'air' ? 18 * dir : kind === 'air2' ? -22 * dir : 0;
@@ -374,31 +435,32 @@ export class VfxManager {
       scale *= 1.25;
       angle = 0;
     } else if (kind === 'charge') {
-      effect = weapon === 'spear' ? 'thrust' : weapon === 'dualblades' ? 'spin-slash' : 'heavy-cleave';
+      effect = weapon === 'spear' ? 'thrust' : weapon === 'dualblades' || weapon === 'scythe' ? 'spin-slash' : 'heavy-cleave';
       scale *= 1.15;
       angle = 0;
     } else if (kind === 'skill1') {
       if (weapon === 'spear') effect = 'dagger-flurry';
-      else if (weapon === 'greatsword') effect = 'heavy-cleave';
+      else if (weapon === 'greatsword' || weapon === 'hammer') effect = 'heavy-cleave';
       else if (weapon === 'dualblades') effect = 'thrust';
+      else if (weapon === 'scythe') effect = 'double-slash';
       else if (weapon === 'bloodblade') effect = 'parry';
       else effect = 'spin-slash';
       scale *= 1.12;
     } else if (kind === 'skill2') {
-      if (weapon === 'greatsword') effect = 'ground-slam';
-      else if (weapon === 'spear') effect = 'spin-slash';
+      if (weapon === 'greatsword' || weapon === 'hammer') effect = 'ground-slam';
+      else if (weapon === 'spear' || weapon === 'scythe') effect = 'spin-slash';
       else if (weapon === 'dualblades') effect = 'dagger-flurry';
       else if (weapon === 'bloodblade') effect = 'heavy-cleave';
       else effect = 'double-slash';
       scale *= 1.1;
     } else if (kind === 'ulti') {
-      if (weapon === 'greatsword') effect = 'ground-slam';
-      else if (weapon === 'dualblades') effect = 'dagger-flurry';
+      if (weapon === 'greatsword' || weapon === 'hammer') effect = 'ground-slam';
+      else if (weapon === 'dualblades' || weapon === 'scythe') effect = 'dagger-flurry';
       else if (weapon === 'spear') effect = 'thrust';
       else effect = 'spin-slash';
       scale *= 1.3;
     } else if (kind === 'parryCounter') {
-      effect = weapon === 'greatsword' ? 'heavy-cleave' : weapon === 'dualblades' ? 'double-slash' : 'thrust';
+      effect = weapon === 'greatsword' || weapon === 'hammer' ? 'heavy-cleave' : weapon === 'dualblades' || weapon === 'scythe' ? 'double-slash' : 'thrust';
     } else if (weapon === 'spear') {
       effect = 'thrust';
     }
@@ -408,10 +470,28 @@ export class VfxManager {
         ? RUNES[runeId].hex
         : weapon === 'bloodblade'
           ? 0xff8787
-          : step || weapon === 'spear'
+          : step || weapon === 'spear' || weapon === 'scythe' || weapon === 'hammer'
             ? WEAPONS[weapon].accentNum
             : undefined;
     this.spawnPixelEffect(effect, x, y, dir, scale, angle, tint, cooldown);
+
+    if (cosmeticSkin && this.backdrop.scene.textures.exists(`v5-slash-${cosmeticSkin}`)) {
+      const slot = this.v5Slashes[this.v5SlashCursor];
+      this.v5SlashCursor = (this.v5SlashCursor + 1) % this.v5Slashes.length;
+      const cd = Math.max(0.08, cooldown ?? WEAPONS[weapon].slashCd);
+      slot.tier = cosmeticSkin;
+      slot.elapsed = 0;
+      slot.cooldown = cd;
+      const startFrame = slashFrame(cosmeticSkin, 0, cd) ?? 1;
+      slot.sprite
+        .setTexture(`v5-slash-${cosmeticSkin}`, startFrame)
+        .setPosition(x, y)
+        .setScale(dir * scale * 0.85, scale * 0.85)
+        .setAngle(angle)
+        .setAlpha(0.95)
+        .setVisible(true);
+    }
+
     const tier = getWeaponVisualTier(weaponLevel);
     if (tier === 0) return;
     const hue = tint ?? WEAPONS[weapon].accentNum;
@@ -438,6 +518,20 @@ export class VfxManager {
       .setVisible(true);
     if (tint !== undefined) effect.sprite.setTint(tint);
     else effect.sprite.clearTint();
+  }
+
+  /** Visual only: each confirmed drink creates an independent one-shot world sprite. */
+  spawnPotionFx(id: PotionId, x: number, y: number) {
+    const scene = this.backdrop.scene;
+    const effect = scene.add.sprite(x, y, potionFxKey(id), 0)
+      .setOrigin(POTION_ART.pivot[0] / POTION_ART.frameWidth, POTION_ART.pivot[1] / POTION_ART.frameHeight)
+      .setScale(POTION_ART.scale).setDepth(33);
+    this.uiCamera.ignore(effect);
+    this.potionEffects.add(effect);
+    effect.once(Phaser.Animations.Events.ANIMATION_COMPLETE, () => effect.destroy());
+    effect.once(Phaser.GameObjects.Events.DESTROY, () => this.potionEffects.delete(effect));
+    effect.play(potionAnimKey(id));
+    return effect;
   }
 
   spawnUnblockableWarn(x: number, y: number) {
@@ -697,6 +791,14 @@ export class VfxManager {
         if (Number(effect.sprite.frame.name) !== frame) effect.sprite.setFrame(frame);
         effect.sprite.setAlpha(Math.min(1, (1 - phase) / 0.24));
       }
+    }
+
+    for (const effect of this.v5Slashes) {
+      if (!effect.sprite.visible) continue;
+      effect.elapsed += dt;
+      const frame = slashFrame(effect.tier, effect.elapsed, effect.cooldown);
+      if (frame === null) effect.sprite.setVisible(false);
+      else if (Number(effect.sprite.frame.name) !== frame) effect.sprite.setFrame(frame);
     }
 
     for (let i = this.bursts.length - 1; i >= 0; i--) {

@@ -17,6 +17,9 @@ import {
 } from '../forge';
 import { H, W } from '../logic';
 import {
+  SCYTHE_PRICE_XU,
+  buyScytheAction,
+  canBuyScythe,
   craftRuneAction,
   craftWeaponAction,
   equipRuneAction,
@@ -49,6 +52,7 @@ export interface ForgeModalCallbacks {
   setProgress: (next: ProgressData) => void;
   getSelectedWeapon: () => WeaponId;
   setSelectedWeapon: (id: WeaponId) => void;
+  onBuyScythe?: () => void;
   onClose: () => void;
 }
 
@@ -106,20 +110,20 @@ export class ForgeModal {
       this.container.add([dot, t]);
     });
 
-    // Left column: 5 weapons
-    const wHeader = scene.add.text(44, 64, 'CHỌN VŨ KHÍ', { fontFamily: FONT, fontSize: '15px', fontStyle: 'bold', color: '#bca17b' });
+    // Left column: 7 weapons (tightened to fit inside 404px frame)
+    const wHeader = scene.add.text(44, 56, 'CHỌN VŨ KHÍ', { fontFamily: FONT, fontSize: '14px', fontStyle: 'bold', color: '#bca17b' });
     this.container.add(wHeader);
     WEAPON_LIST.forEach((w, i) => {
-      const y = 104 + i * 58;
+      const y = 92 + i * 44;
       const bg = scene.add
-        .rectangle(118, y, 150, 50, 0x132029, 0.95)
+        .rectangle(118, y, 150, 38, 0x132029, 0.95)
         .setStrokeStyle(1.5, 0x445660, 0.85)
         .setInteractive({ useHandCursor: true });
       const title = scene.add
-        .text(52, y - 10, w.name, { fontFamily: FONT, fontSize: '15px', fontStyle: 'bold', color: w.accentHex })
+        .text(50, y - 8, w.name, { fontFamily: FONT, fontSize: '13px', fontStyle: 'bold', color: w.accentHex })
         .setOrigin(0, 0.5);
       const sub = scene.add
-        .text(52, y + 10, '', { fontFamily: FONT, fontSize: '9px', color: '#cbd5e1' })
+        .text(50, y + 8, '', { fontFamily: FONT, fontSize: '9px', color: '#cbd5e1' })
         .setOrigin(0, 0.5);
       bg.on('pointerdown', (p: Phaser.Input.Pointer) => {
         p.event.stopPropagation();
@@ -155,6 +159,15 @@ export class ForgeModal {
       const prog = this.cb.getProgress();
       const wid = this.cb.getSelectedWeapon();
       const unlocked = prog.unlockedWeapons.indexOf(wid) !== -1;
+      if (!unlocked && wid === 'scythe') {
+        const bought = buyScytheAction(prog);
+        if (bought) {
+          this.cb.setProgress(bought);
+          this.cb.onBuyScythe?.();
+          this.refresh();
+        }
+        return;
+      }
       const next = unlocked ? upgradeWeaponAction(prog, wid) : craftWeaponAction(prog, wid);
       if (next) {
         this.cb.setProgress(next);
@@ -287,7 +300,13 @@ export class ForgeModal {
       const eqRune = prog.equippedRunes[c.id];
       c.bg.setFillStyle(isSel ? 0x20353f : isUn ? 0x132029 : 0x17141c, 0.96);
       c.bg.setStrokeStyle(isSel ? 2.5 : 1, isSel ? 0xffe066 : isUn ? 0x4b626e : 0x5c3742, 1);
-      c.sub.setText(isUn ? `+${clv}${eqRune ? ' • ' + RUNES[eqRune].name.replace('Phù Văn ', '') : ''} • Thông thạo ${getMasteryLevel(prog.weaponMastery[c.id] ?? 0)}` : '🔒 Chưa chế tạo');
+      c.sub.setText(
+        isUn
+          ? `+${clv}${eqRune ? ' • ' + RUNES[eqRune].name.replace('Phù Văn ', '') : ''} • TT ${getMasteryLevel(prog.weaponMastery[c.id] ?? 0)}`
+          : c.id === 'scythe'
+            ? '🔒 200k Xu (Ch.1)'
+            : '🔒 Chưa chế tạo'
+      );
     }
 
     const nextM = mLv < 3 ? MASTERY_THRESHOLDS[mLv + 1] : MASTERY_THRESHOLDS[3];
@@ -314,7 +333,19 @@ export class ForgeModal {
         .setStrokeStyle(branch === button.id ? 2 : 1, branch === button.id ? 0xffe066 : 0x4b626e);
     }
 
-    if (!unlocked) {
+    if (!unlocked && wid === 'scythe') {
+      const ch1Done = canBuyScythe(prog);
+      const ok = ch1Done && prog.xu >= SCYTHE_PRICE_XU;
+      this.upgradeCostTxt.setText(
+        ch1Done
+          ? `Giá Thương nhân: ${SCYTHE_PRICE_XU.toLocaleString('vi-VN')} Xu (bạn có ${prog.xu.toLocaleString('vi-VN')})`
+          : 'Khóa: Qua hết Chương 1 (3 màn) • 200.000 Xu'
+      );
+      this.craftBtnBg.setFillStyle(ok ? 0x1b5e43 : 0x2c303a, 0.98).setStrokeStyle(2, ok ? 0x8ce99a : 0x5c6670, 1);
+      this.craftBtnTxt
+        .setText(!ch1Done ? 'CẦN QUA CH.1' : ok ? 'MUA 200K XU' : 'THIẾU XU')
+        .setColor(ok ? '#ffffff' : '#9aa5b1');
+    } else if (!unlocked) {
       const cost = getWeaponCraftCost(wid);
       const ok = cost ? canAfford(prog.materials, cost) : true;
       this.upgradeCostTxt.setText(`Chi phí rèn: ${fmtCost(cost)}`);

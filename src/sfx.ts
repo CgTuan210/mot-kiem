@@ -458,12 +458,12 @@ export class Sfx {
 
   slash(weapon: WeaponId, kind: SlashKind) {
     const variation = 0.94 + Math.random() * 0.12;
-    if (weapon === 'greatsword') {
-      this.noise(0.22, 920 * variation, 140, 0.24 * variation, 0.9);
-      this.tone('sawtooth', 140, 42, 0.2, 0.14);
-    } else if (weapon === 'dualblades') {
-      this.noise(0.075, 2900 * variation, 900, 0.16 * variation, 2.2);
-      if (kind === 'combo3') this.noise(0.075, 3200, 1100, 0.16, 2.2, 0.045);
+    if (weapon === 'greatsword' || weapon === 'hammer') {
+      this.noise(0.22, (weapon === 'hammer' ? 760 : 920) * variation, 120, 0.24 * variation, 0.9);
+      this.tone('sawtooth', weapon === 'hammer' ? 115 : 140, 38, 0.2, 0.14);
+    } else if (weapon === 'dualblades' || weapon === 'scythe') {
+      this.noise(weapon === 'scythe' ? 0.1 : 0.075, (weapon === 'scythe' ? 2400 : 2900) * variation, 760, 0.17 * variation, 2.0);
+      if (kind === 'combo3') this.noise(0.08, 3000, 950, 0.16, 2.1, 0.045);
     } else {
       this.noise(0.13, 1700 * variation, 320, 0.18 * variation, 1.4);
       if (kind === 'combo3') this.tone('triangle', 680, 260, 0.11, 0.08);
@@ -472,13 +472,13 @@ export class Sfx {
 
   hit(weapon: WeaponId, kind: SlashKind) {
     const heavy = kind === 'combo3' || kind === 'parryCounter' || kind === 'ulti';
-    if (weapon === 'greatsword') {
-      this.noise(0.14, 1100, 160, heavy ? 0.34 : 0.25, 0.7);
-      this.tone('sine', 110, 28, heavy ? 0.28 : 0.19, heavy ? 0.42 : 0.32);
-      this.tone('square', 220, 82, 0.12, 0.09);
-    } else if (weapon === 'dualblades') {
-      this.noise(0.05, 2800, 750, 0.16, 1.6);
-      this.tone('sine', 240, 78, 0.07, 0.16);
+    if (weapon === 'greatsword' || weapon === 'hammer') {
+      this.noise(0.14, weapon === 'hammer' ? 880 : 1100, 140, heavy ? 0.36 : 0.27, 0.7);
+      this.tone('sine', weapon === 'hammer' ? 92 : 110, 24, heavy ? 0.3 : 0.21, heavy ? 0.44 : 0.34);
+      this.tone('square', weapon === 'hammer' ? 175 : 220, 72, 0.12, 0.09);
+    } else if (weapon === 'dualblades' || weapon === 'scythe') {
+      this.noise(weapon === 'scythe' ? 0.065 : 0.05, 2600, 680, 0.17, 1.6);
+      this.tone('sine', 220, 72, 0.08, 0.16);
     } else {
       this.noise(0.08, 1900, 340, heavy ? 0.26 : 0.19, 1.0);
       this.tone('sine', 145, 42, 0.12, heavy ? 0.3 : 0.22);
@@ -491,10 +491,10 @@ export class Sfx {
       this.noise(0.24, 2400, 420, 0.26, 1.2);
       this.tone('triangle', 880, 440, 0.32, 0.18);
       this.tone('sine', 180, 52, 0.24, 0.28);
-    } else if (weapon === 'greatsword') {
-      this.noise(0.32, 520, 75, 0.34, 0.6);
-      this.tone('sine', 105, 24, 0.42, 0.45);
-      this.tone('sawtooth', 90, 30, 0.32, 0.18);
+    } else if (weapon === 'greatsword' || weapon === 'hammer') {
+      this.noise(0.32, weapon === 'hammer' ? 440 : 520, 68, 0.34, 0.6);
+      this.tone('sine', weapon === 'hammer' ? 88 : 105, 22, 0.44, 0.46);
+      this.tone('sawtooth', 84, 26, 0.32, 0.18);
     } else {
       this.noise(0.08, 3400, 1000, 0.22, 2.0, 0);
       this.noise(0.08, 3600, 1100, 0.22, 2.0, 0.075);

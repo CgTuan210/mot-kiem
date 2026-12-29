@@ -22,7 +22,7 @@ describe('controls — touch layout & slide/drag', () => {
     expect(resolveDpadDirection(DPAD_MID_X + 2, rightCy)).toBe(1);
   });
 
-  it('trượt ngón tay giữa tất cả 7 nút hành động vòng cung góc phải', () => {
+  it('trượt ngón tay giữa tất cả 8 nút hành động vòng cung góc phải', () => {
     expect(resolveActionButton(ACTION_BUTTONS.block.cx, ACTION_BUTTONS.block.cy)).toBe('block');
     expect(resolveActionButton(ACTION_BUTTONS.slash.cx, ACTION_BUTTONS.slash.cy)).toBe('slash');
     expect(resolveActionButton(ACTION_BUTTONS.dash.cx, ACTION_BUTTONS.dash.cy)).toBe('dash');
@@ -30,12 +30,13 @@ describe('controls — touch layout & slide/drag', () => {
     expect(resolveActionButton(ACTION_BUTTONS.skill1.cx, ACTION_BUTTONS.skill1.cy)).toBe('skill1');
     expect(resolveActionButton(ACTION_BUTTONS.skill2.cx, ACTION_BUTTONS.skill2.cy)).toBe('skill2');
     expect(resolveActionButton(ACTION_BUTTONS.ulti.cx, ACTION_BUTTONS.ulti.cy)).toBe('ulti');
+    expect(resolveActionButton(ACTION_BUTTONS.tonic.cx, ACTION_BUTTONS.tonic.cy)).toBe('tonic');
     expect(resolveActionButton(W / 2, H / 2)).toBeNull();
   });
 
-  it('7 nút hành động không chồng lấn và viền nút vẫn nhận đúng thao tác khi có padding', () => {
+  it('8 nút hành động không chồng lấn và viền nút vẫn nhận đúng thao tác khi có padding', () => {
     const all = Object.values(ACTION_BUTTONS);
-    expect(all.length).toBe(7);
+    expect(all.length).toBe(8);
     for (const button of all) {
       for (const neighbor of all) {
         if (neighbor === button) continue;

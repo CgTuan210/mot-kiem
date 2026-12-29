@@ -1,3 +1,5 @@
+import type { V5SlashTier } from './art-v5-data';
+
 export type SkinId = 'knight' | 'rogue' | 'ironclad';
 
 export interface SkinConfig {
@@ -98,3 +100,77 @@ export const SKIN_LIST: SkinConfig[] = [
   SKINS.rogue,
   SKINS.ironclad,
 ];
+
+// Canonical character aliases; SKINS/SKIN_LIST kept for compatibility.
+export type CharacterId = SkinId;
+export type CharacterConfig = SkinConfig;
+export const CHARACTERS = SKINS;
+export const CHARACTER_LIST = SKIN_LIST;
+
+// Visual-only slash skins (zero stat changes).
+export type CosmeticSkinId = V5SlashTier;
+
+export interface CosmeticSkinDef {
+  id: CosmeticSkinId;
+  name: string;
+  tierLabel: string;
+  priceXu: number;
+  previewTexture: string;
+  fxSheetKey: string;
+  accentHex: string;
+  accentNum: number;
+}
+
+export const COSMETIC_SKINS: Record<CosmeticSkinId, CosmeticSkinDef> = {
+  common: {
+    id: 'common',
+    name: 'Vệt Bạc Phổ Biến',
+    tierLabel: 'Phổ biến',
+    priceXu: 8_000,
+    previewTexture: 'skin_slash_common',
+    fxSheetKey: 'v5-slash-common',
+    accentHex: '#c0c3cb',
+    accentNum: 0xc0c3cb,
+  },
+  uncommon: {
+    id: 'uncommon',
+    name: 'Vệt Thanh Lục',
+    tierLabel: 'Không phổ biến',
+    priceXu: 25_000,
+    previewTexture: 'skin_slash_uncommon',
+    fxSheetKey: 'v5-slash-uncommon',
+    accentHex: '#63e6be',
+    accentNum: 0x63e6be,
+  },
+  rare: {
+    id: 'rare',
+    name: 'Vệt Kim Quang',
+    tierLabel: 'Hiếm',
+    priceXu: 60_000,
+    previewTexture: 'skin_slash_rare',
+    fxSheetKey: 'v5-slash-rare',
+    accentHex: '#ffd43b',
+    accentNum: 0xffd43b,
+  },
+  legendary: {
+    id: 'legendary',
+    name: 'Vệt Huyền Thoại',
+    tierLabel: 'Huyền thoại',
+    priceXu: 180_000,
+    previewTexture: 'skin_slash_legendary',
+    fxSheetKey: 'v5-slash-legendary',
+    accentHex: '#ff8787',
+    accentNum: 0xff8787,
+  },
+};
+
+export const COSMETIC_SKIN_LIST: CosmeticSkinDef[] = [
+  COSMETIC_SKINS.common,
+  COSMETIC_SKINS.uncommon,
+  COSMETIC_SKINS.rare,
+  COSMETIC_SKINS.legendary,
+];
+
+export function isCosmeticSkinId(id: unknown): id is CosmeticSkinId {
+  return typeof id === 'string' && Object.prototype.hasOwnProperty.call(COSMETIC_SKINS, id);
+}

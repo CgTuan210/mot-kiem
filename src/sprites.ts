@@ -136,6 +136,37 @@ function drawWeapon(
     b.line(x0 + dx * 2.5 - nx * 4, y0 + dy * 2.5 - ny * 4, x0 + dx * 2.5 + nx * 4, y0 + dy * 2.5 + ny * 4, '#8a1c24', 2);
     b.px(x0 + dx * 2.5, y0 + dy * 2.5, '#ffe066');
     b.line(x0 - dx * 3.5, y0 - dy * 3.5, x0 + dx * 2, y0 + dy * 2, '#1f0b12', 2);
+  } else if (weapon === 'scythe') {
+    // Dark crescent scythe with ebony shaft and violet edge
+    const bx = x0 - dx * 7;
+    const by = y0 - dy * 7;
+    const tx = x0 + dx * 18;
+    const ty = y0 + dy * 18;
+    b.line(bx, by, tx, ty, '#2c2536', 2);
+    b.line(tx - dx * 4, ty - dy * 4, tx - dx * 5 - nx * 3.5, ty - dy * 5 - ny * 3.5, '#9c36b5', 1.5);
+    const bladeMidX = tx - dx * 1 + nx * 8;
+    const bladeMidY = ty - dy * 1 + ny * 8;
+    const bladeTipX = tx - dx * 11 + nx * 13;
+    const bladeTipY = ty - dy * 11 + ny * 13;
+    b.tri(tx + dx * 1, ty + dy * 1, tx - dx * 3, ty - dy * 3, bladeMidX, bladeMidY, '#3f3054');
+    b.tri(tx - dx * 3, ty - dy * 3, bladeMidX, bladeMidY, bladeTipX, bladeTipY, '#261b36');
+    b.line(tx, ty, bladeMidX, bladeMidY, '#d0bfff', 1.5);
+    b.line(bladeMidX, bladeMidY, bladeTipX, bladeTipY, '#f3d9fa', 1.2);
+    b.px(bladeTipX, bladeTipY, '#ffffff');
+    b.px(tx, ty, '#b197fc');
+  } else if (weapon === 'hammer') {
+    // Heavy iron-gold warhammer
+    const bx = x0 - dx * 6;
+    const by = y0 - dy * 6;
+    const tx = x0 + dx * 18;
+    const ty = y0 + dy * 18;
+    b.line(bx, by, tx, ty, '#5c3c24', 2.5);
+    b.line(tx - dx * 3 - nx * 7, ty - dy * 3 - ny * 7, tx - dx * 3 + nx * 7, ty - dy * 3 + ny * 7, '#3b4252', 7);
+    b.line(tx - dx * 3 - nx * 6, ty - dy * 3 - ny * 6, tx - dx * 3 + nx * 6, ty - dy * 3 + ny * 6, '#7a889e', 5);
+    b.line(tx - dx * 1 - nx * 6, ty - dy * 1 - ny * 6, tx - dx * 1 + nx * 6, ty - dy * 1 + ny * 6, '#dce7f2', 1.5);
+    b.line(tx - dx * 3 - nx * 7.5, ty - dy * 3 - ny * 7.5, tx - dx * 3 - nx * 5.5, ty - dy * 3 - ny * 5.5, '#e6b84c', 3);
+    b.line(tx - dx * 3 + nx * 5.5, ty - dy * 3 + ny * 5.5, tx - dx * 3 + nx * 7.5, ty - dy * 3 + ny * 7.5, '#e6b84c', 3);
+    b.line(tx + dx * 1.5 - nx * 1.5, ty + dy * 1.5 - ny * 1.5, tx + dx * 1.5 + nx * 1.5, ty + dy * 1.5 + ny * 1.5, '#ffd43b', 2);
   } else {
     // Dualblades
     const len = 13;
@@ -307,7 +338,7 @@ function drawPlayerPose(skin: SkinConfig, weapon: WeaponId | null, pose: PlayerP
     drawWeapon(b, weapon, handX, handY, strike.bladeAngle, skin);
     b.rect(handX - 1.5, handY - 1, 2, 2, skin.armorLight);
   } else if (pose === 'idle0' || pose === 'idle1') {
-    drawWeapon(b, weapon, cx + 4, shY + 7, weapon === 'greatsword' ? 2.48 : weapon === 'spear' ? -0.18 : 2.32, skin);
+    drawWeapon(b, weapon, cx + 4, shY + 7, weapon === 'greatsword' || weapon === 'hammer' ? 2.48 : weapon === 'spear' ? -0.18 : 2.32, skin);
   } else if (pose === 'run0' || pose === 'run1' || pose === 'run2' || pose === 'run3') {
     drawWeapon(b, weapon, cx + 3, shY + 6, weapon === 'spear' ? -0.05 : -2.85, skin);
   } else if (pose === 'dash') {

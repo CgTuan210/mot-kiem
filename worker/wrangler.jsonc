@@ -1,0 +1,40 @@
+{
+  // Secrets (configure via `wrangler secret put`, NEVER commit):
+  // - TELEGRAM_CLIENT_ID
+  // - TELEGRAM_CLIENT_SECRET
+  // - SESSION_SECRET
+  "name": "mot-kiem-api",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-12-29",
+  "observability": {
+    "enabled": true,
+    "traces": {
+      "enabled": true
+    }
+  },
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "mot-kiem-db",
+      "database_id": "352a17e1-e3f8-4974-af33-9eee1b19ab15"
+    }
+  ],
+  "durable_objects": {
+    "bindings": [
+      {
+        "name": "LOBBY_ROOM",
+        "class_name": "LobbyRoom"
+      }
+    ]
+  },
+  "migrations": [
+    {
+      "tag": "v1",
+      "new_sqlite_classes": ["LobbyRoom"]
+    }
+  ],
+  "vars": {
+    "APP_ORIGIN": "https://mot-kiem.pages.dev",
+    "TELEGRAM_OIDC_ISSUER": "https://oauth.telegram.org"
+  }
+}

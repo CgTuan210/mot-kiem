@@ -1,5 +1,5 @@
 import type { ComboRoute, ComboStep } from './combos';
-export type WeaponId = 'sword' | 'greatsword' | 'dualblades' | 'spear' | 'bloodblade';
+export type WeaponId = 'sword' | 'greatsword' | 'dualblades' | 'spear' | 'bloodblade' | 'scythe' | 'hammer';
 export type SkinId = 'knight' | 'rogue' | 'ironclad';
 export type BiomeId = 'forest' | 'temple' | 'snow' | 'citadel' | 'marsh' | 'forge';
 export type EnemyKind =
@@ -273,6 +273,9 @@ export type Enemy = {
   burnStacks: number;
   burnT: number;
   burnTickT: number;
+  poisonT: number;
+  poisonTickT: number;
+  poisonTicksLeft: number;
   chillT: number;
   chillIcd: number;
   shieldedByWarden: boolean;
@@ -320,6 +323,9 @@ export type BossState = {
   burnStacks: number;
   burnT: number;
   burnTickT: number;
+  poisonT: number;
+  poisonTickT: number;
+  poisonTicksLeft: number;
   chillT: number;
   chillIcd: number;
   playerSpamCount: number;
@@ -336,6 +342,9 @@ export interface HudSettings {
   btnScale: number; // 0.8 .. 1.2
   btnAlpha: number; // 0.4 .. 1.0
   lowFx: boolean;
+  noShake: boolean;
+  noHitstop: boolean;
+  noFlash: boolean;
 }
 
 export interface RunRewards {
