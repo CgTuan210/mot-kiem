@@ -25,6 +25,8 @@ describe('potion art integration', () => {
   it('shows heal inventory and cooldown without borrowing it for unsupported potion types', () => {
     expect(potionHudState('heal', 3, 0, false)).toMatchObject({ label: 'x3', icon: 'potion_heal', dimmed: false });
     expect(potionHudState('heal', 0, 0, false)).toMatchObject({ label: 'x0', dimmed: true });
+    expect(potionHudState('heal', 0, 0, true)).toMatchObject({ label: '∞', dimmed: false });
+    expect(potionHudState('energy', 0, 0, true)).toMatchObject({ label: 'x0', dimmed: true });
     for (const id of ['energy', 'buff_dmg'] as const) {
       expect(potionHudState(id, 3, 0, false)).toMatchObject({ label: 'x0', icon: potionIconKey(id), dimmed: true });
     }

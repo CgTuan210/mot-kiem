@@ -1,7 +1,7 @@
+import { bossArt, showActorArt, showHeroArt } from '../character-art';
 import type Phaser from 'phaser';
 import { H, W } from '../logic';
-import { SPRITE_DENSITY } from '../pixel-buf';
-import { ATLAS_KEY, BOSS_ATLAS_KEY, PLAYER_SCALE } from '../sprites';
+import { ATLAS_KEY, PLAYER_SCALE } from '../sprites';
 import type { StoryEnding } from '../story-progress';
 import type { SkinId } from '../types';
 
@@ -35,12 +35,12 @@ export class EndingVista {
     const skins: SkinId[] = ending === 'reunion' ? ['knight', 'rogue', 'ironclad'] : [skin];
     this.actors.forEach((actor, index) => {
       actor.setVisible(index < skins.length).clearTint().setAlpha(index === 0 ? 1 : 0.78);
-      if (skins[index]) actor.setTexture(ATLAS_KEY, `p_${skins[index]}_sword_idle0`).setScale(PLAYER_SCALE * 1.28);
+      if (skins[index]) showHeroArt(actor, skins[index], 92);
     });
     if (ending === 'hidden-knight' || ending === 'crown') {
-      this.actors[1].setTexture(BOSS_ATLAS_KEY, 'boss_dark_lord_idle0').setScale(1.36 / SPRITE_DENSITY).setVisible(true);
+      showActorArt(this.actors[1], bossArt('dark_lord'), 108).setVisible(true);
     } else if (ending === 'hidden-rogue') {
-      this.actors[1].setTexture(BOSS_ATLAS_KEY, 'boss_sword_spirit_idle0').setScale(1.5 / SPRITE_DENSITY).setVisible(true);
+      showActorArt(this.actors[1], bossArt('sword_spirit'), 102).setVisible(true);
     }
     this.glow.setFillStyle(ending === 'crown' ? 0x9e69c4 : 0xefbf74);
     this.container.setVisible(true);

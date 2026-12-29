@@ -1,3 +1,5 @@
+import { SKINS } from './skins';
+import { WEAPONS } from './weapons';
 import { getApiBase, getSessionToken, isOnlineConfigured } from './api-client';
 import type { SkinId, WeaponId } from './types';
 
@@ -52,7 +54,9 @@ export class OnlineLobbyClient {
     try {
       const ws = new WebSocket(url);
       this.ws = ws;
-      ws.onmessage = (ev) => this.handleMessage(String(ev.data ?? ''));
+      ws.onmessage = (ev) => {
+        if (this.ws === ws) this.handleMessage(String(ev.data ?? ''));
+      };
       ws.onclose = () => {
         if (this.ws === ws) {
           this.ws = null;
@@ -80,6 +84,10 @@ export class OnlineLobbyClient {
     }
     this.remotes.clear();
     this.messages.length = 0;
+    this.lastSentAt = 0;
+    this.lastSentX = -1;
+    this.lastSentFace = 1;
+    this.lastSentPose = '';
     this.status = 'offline';
   }
 
@@ -115,8 +123,13 @@ export class OnlineLobbyClient {
     const uid = String(p.uid ?? '');
     if (!uid || uid === this.selfUid) return;
     const x = Number(p.x ?? 80);
+    if (!Number.isFinite(x)) return;
     const face: -1 | 1 = Number(p.face) < 0 ? -1 : 1;
-    const pose = String(p.pose ?? 'idle0');
+    const pose = typeof p.pose === 'string' && p.pose.length <= 24 ? p.pose : 'idle0';
+    const characterId = typeof p.characterId === 'string' && Object.prototype.hasOwnProperty.call(SKINS, p.characterId)
+      ? p.characterId as SkinId : 'knight';
+    const weaponId = typeof p.weaponId === 'string' && Object.prototype.hasOwnProperty.call(WEAPONS, p.weaponId)
+      ? p.weaponId as WeaponId : 'sword';
     const prev = this.remotes.get(uid);
     if (prev) {
       prev.targetX = x;
@@ -126,8 +139,8 @@ export class OnlineLobbyClient {
       this.remotes.set(uid, {
         uid,
         name: String(p.name ?? 'Lữ khách'),
-        characterId: (p.characterId as SkinId) ?? 'knight',
-        weaponId: (p.weaponId as WeaponId) ?? 'sword',
+        characterId,
+        weaponId,
         x,
         targetX: x,
         face,

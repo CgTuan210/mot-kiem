@@ -8,7 +8,7 @@ import {
   newStory, recordEnding, recordStoryClear, reunionUnlocked, sanitizeStory,
   setLanternChoice, setSmithChoice, unlockIndex, type StoryProgress,
 } from '../src/story-progress';
-import { STORY_STAGES } from '../src/stages';
+import { STAGES, STORY_STAGES } from '../src/stages';
 import { distanceVolume, stopAvailable, targetVillageCamera, VILLAGE_STOPS, villagePosition, villageWindowCount } from '../src/village';
 
 afterEach(() => vi.unstubAllGlobals());
@@ -58,6 +58,36 @@ describe('Năm chương', () => {
     expect(events.some((event) => event.type === 'stageComplete')).toBe(false);
     game.p.x = GATE_TRIGGER_X + 2;
     expect(step(game, rest, 1 / 60).map((event) => event.type)).toEqual(['stageComplete', 'won']);
+  });
+
+  it('vẫn chém, nối combo và tung kỹ năng sau khi dọn đợt cuối', () => {
+    const game = newGame({ mode: 'chronicle', weapon: 'sword', segmentIndex: 1 });
+    game.reinforcementsLeft = 0;
+    game.enemies.forEach(enemy => { enemy.hp = 0; });
+    expect(step(game, rest, 1 / 60).some(event => event.type === 'gateOpen')).toBe(true);
+
+    const attack = (input: Partial<Parameters<typeof step>[1]>) => step(game, { ...rest, ...input }, 1 / 60);
+    expect(attack({ slash: true }).find(event => event.type === 'slash')?.comboBeat).toBe(1);
+    while (game.p.slashCd > 0) attack({});
+    expect(attack({ slash: true }).find(event => event.type === 'slash')?.comboBeat).toBe(2);
+
+    while (game.p.skill1Cd > 0 || game.p.slashT > 0) attack({});
+    expect(attack({ skill1: true }).some(event => event.type === 'skill1')).toBe(true);
+    expect(game.projs.some(projectile => projectile.owner === 'player')).toBe(true);
+    expect(game.state).toBe('gate');
+  });
+
+  it('cho chém khi đi qua cổng sau boss, kể cả khi cờ kết liễu còn sót', () => {
+    const game = newGame({ mode: 'story', segmentIndex: STAGES[0].segments.length - 1 });
+    game.p.x = 375;
+    game.b.x = 390;
+    game.b.hp = 0;
+    game.b.canExecute = true;
+    expect(step(game, rest, 1 / 60).some(event => event.type === 'stageComplete')).toBe(true);
+    expect(game.state).toBe('stageClear');
+    const events = step(game, { ...rest, slash: true }, 1 / 60);
+    expect(events.some(event => event.type === 'slash')).toBe(true);
+    expect(events.some(event => event.type === 'execute' || event.type === 'stageComplete')).toBe(false);
   });
 
   it('giữ điểm lưu cũ, tiến trình và điểm lưu mới theo hai mã màn riêng', () => {

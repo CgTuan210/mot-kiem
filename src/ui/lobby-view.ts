@@ -1,20 +1,29 @@
+import { attackKind, attackPose, slashArt, startAttack, type AttackAnimation } from '../combo-visuals';
+import { decodePracticeAttacks, encodePracticeAttack, PRACTICE_POSE_BATCH, PRACTICE_SEQUENCE_SIZE, type PracticeAttackCue } from '../lobby-practice';
+import { showProjectileArt } from '../projectile-art';
+import { WEAPONS } from '../weapons';
+import { potionAnimKey, potionFxKey } from '../potion-art-data';
+import type { GameEvent } from '../types';
+import { getSessionToken, isOnlineConfigured } from '../api-client';
+import { drawRoundButton, drawTouchDirections } from './touch-buttons';
 import Phaser from 'phaser';
-import { H, W } from '../logic';
+import { heroArt, hideHeldWeapon, placeHeldWeapon, showActorArt } from '../character-art';
+import { FLOOR, H, newGame, useTonic, W, type Game, type NewGameOptions } from '../logic';
 import { SPRITE_DENSITY } from '../pixel-buf';
-import { PIXEL_EFFECTS } from '../pixel-effects';
+import { PIXEL_EFFECTS, PixelEffectPool } from '../pixel-effects';
 import type { Sfx } from '../sfx';
 import { ATLAS_KEY, PLAYER_SCALE } from '../sprites';
 import { finishedChapters, reunionUnlocked, type StoryProgress } from '../story-progress';
-import type { SkinId, WeaponId } from '../types';
+import type { HudSettings, WeaponId } from '../types';
 import {
-  VILLAGE_START_X, VILLAGE_STOPS, distanceVolume, stopAvailable, stopPosition,
-  targetVillageCamera, villagePosition, villageWindowCount, type VillageStop,
+  VILLAGE_START_X, VILLAGE_WIDTH, VILLAGE_WALK_SPEED, VILLAGE_RUN_SPEED, VILLAGE_STOPS, distanceVolume, stopAvailable, stopPosition,
+  targetVillageCamera, villageWindowCount, type VillageStop,
 } from '../village';
 import type { OnlineLobbyClient } from '../online-lobby';
 import type { GameViewport } from '../viewport';
 import { GAME_FONT as FONT } from './typeface';
 
-const GROUND = 312;
+const GROUND = 284;
 
 const SOUND_SOURCES = [
   { kind: 'hammer', x: 173, rate: 2.8, range: 290 },
@@ -56,16 +65,27 @@ export class LobbyView {
   private portalPendingStop?: VillageStop;
   private portalPendingCb?: (station: VillageStop) => void;
   private hero: Phaser.GameObjects.Sprite;
+  private weapon: Phaser.GameObjects.Image;
+  practice!: Game;
+  private attack?: AttackAnimation;
+  private effects: PixelEffectPool;
+  private projectiles: Phaser.GameObjects.Sprite[] = [];
+  private potion: Phaser.GameObjects.Sprite;
+  private nextAttack = 0;
+  private pendingPoses: string[] = [];
   private shadow: Phaser.GameObjects.Ellipse;
   private monument: Phaser.GameObjects.Sprite;
   private title: Phaser.GameObjects.Text;
   private prompt: Phaser.GameObjects.Text;
   private action: Phaser.GameObjects.Text;
-  private interactButton: Phaser.GameObjects.Rectangle;
+  private controls: Phaser.GameObjects.Graphics;
+  private controlsKey = '';
+  private runTarget: Phaser.GameObjects.Zone;
+  private interactTarget: Phaser.GameObjects.Zone;
   private runLabel: Phaser.GameObjects.Text;
   private roomLabel!: Phaser.GameObjects.Text;
   private chatTicker!: Phaser.GameObjects.Text;
-  private remotePool: { sprite: Phaser.GameObjects.Sprite; label: Phaser.GameObjects.Text }[] = [];
+  private remotePool: { sprite: Phaser.GameObjects.Sprite; weapon: Phaser.GameObjects.Image; label: Phaser.GameObjects.Text; uid?: string; pose?: string; attack?: AttackAnimation; cues: PracticeAttackCue[]; nextCue: number }[] = [];
   private actors: { stop: VillageStop; prop?: Phaser.GameObjects.Image; x: number; available: boolean }[] = [];
   private story!: StoryProgress;
   private active?: VillageStop;
@@ -73,9 +93,6 @@ export class LobbyView {
   private cameraX = 0;
   private viewportWidth = W;
   private viewportInset = 0;
-  private face: -1 | 1 = 1;
-  private walkPointer: number | null = null;
-  private touchDirection: -1 | 0 | 1 = 0;
   private running = false;
   private ambienceTick = -1;
   private footTime = 0;
@@ -86,6 +103,7 @@ export class LobbyView {
     private audio: Sfx,
     onStation: (station: VillageStop) => void,
     onMenu: () => void,
+    onEquipment: () => void,
     onSwitchRoom?: () => void,
   ) {
     this.container = scene.add.container(0, 0).setDepth(73).setVisible(false);
@@ -124,31 +142,32 @@ export class LobbyView {
           const height = stop.id === 'den' ? 43 : stop.id === 'qua' ? 63 : 55;
           prop.setScale(height / prop.height);
           if (stop.id === 'nameless') prop.setAlpha(0.48);
+        } else if (stop.art === 'codex') {
+          prop = scene.add.image(stop.x, GROUND + 2, ATLAS_KEY, 'lobby_codex')
+            .setOrigin(0.5, 0.94).setScale(0.92 / SPRITE_DENSITY);
         } else {
-          const frame = stop.art === 'forge' || stop.art === 'skills' || stop.art === 'codex'
-            ? `lobby_${stop.art}` : `p_${stop.art}_sword_idle0`;
-          const fixed = frame.startsWith('lobby_');
-          prop = scene.add.image(stop.x, GROUND + 2, ATLAS_KEY, frame)
-            .setOrigin(0.5, 0.94).setScale(fixed ? 0.92 / SPRITE_DENSITY : PLAYER_SCALE * 0.77);
+          prop = scene.add.image(stop.x, GROUND + 2, stop.art).setOrigin(0.5, 1)
+            .setScale(stop.id === 'courier' ? 0.82 : 0.9);
         }
         this.world.add(prop);
       }
       this.actors.push({ stop, prop, x: stop.x, available: false });
     }
     this.shadow = scene.add.ellipse(this.x, GROUND + 1, 42, 8, 0x0a111c, 0.62);
-    this.hero = scene.add.sprite(this.x, GROUND, ATLAS_KEY, 'p_knight_sword_idle0').setOrigin(0.5, 0.94).setScale(PLAYER_SCALE);
-    this.monument = scene.add.sprite(1110, GROUND, ATLAS_KEY, 'p_ironclad_greatsword_idle0').setOrigin(0.5, 0.94)
-      .setScale(PLAYER_SCALE * 1.21).setTint(0x8cb0a2).setVisible(false);
+    this.hero = scene.add.sprite(this.x, GROUND, heroArt('knight')).setOrigin(0.5, 1);
+    this.monument = scene.add.sprite(1110, GROUND, heroArt('ironclad')).setOrigin(0.5, 1)
+      .setScale(78 / 144).setTint(0x8cb0a2).setVisible(false);
+    this.weapon = scene.add.image(0, 0, 'held-sword').setVisible(false);
     const pEnter = PIXEL_EFFECTS['portal-enter'];
     this.portalBurst = scene.add.image(1500, GROUND + 4, 'portal-enter', 0)
       .setOrigin(pEnter.x / pEnter.width, pEnter.y / pEnter.height)
       .setScale(1.0).setTint(0x63e6be).setVisible(false);
-    this.world.add([this.monument, this.shadow, this.hero, this.portalBurst]);
+    this.world.add([this.monument, this.shadow, this.hero, this.weapon, this.portalBurst]);
 
     this.header = scene.add.rectangle(0, 0, W, 65, 0x0b111a, 0.86).setOrigin(0);
     this.footer = scene.add.rectangle(0, 360, W, H - 360, 0x101720, 0.92).setOrigin(0);
     this.title = text(34, 39, '', 17, '#dcc8a3');
-    this.prompt = text(W / 2, 336, '', 19).setOrigin(0.5).setBackgroundColor('#111820e8').setPadding(10, 4);
+    this.prompt = text(388, 431, '', 14).setOrigin(0.5).setBackgroundColor('#111820e8').setPadding(10, 4);
     this.container.add([this.header, this.footer, text(34, 10, 'LÀNG CHÂN NÚI', 28), this.title, this.prompt]);
 
     const button = (x: number, y: number, width: number, height: number, label: string, action: (p: Phaser.Input.Pointer) => void) => {
@@ -158,11 +177,12 @@ export class LobbyView {
       this.container.add([bg, caption]);
       return { bg, caption };
     };
-    button(711, 34, 110, 34, 'MENU', onMenu);
+    button(724, 34, 84, 34, 'MENU', onMenu);
+    button(606, 34, 128, 34, 'TRANG BỊ', onEquipment);
     if (onSwitchRoom) {
-      this.roomLabel = button(574, 34, 136, 34, 'OFFLINE', onSwitchRoom).caption;
+      this.roomLabel = button(462, 34, 136, 34, 'OFFLINE', onSwitchRoom).caption;
     }
-    this.chatTicker = text(34, 304, '', 12, '#dce7f2').setBackgroundColor('#0b111ab0').setPadding(6, 3).setVisible(false);
+    this.chatTicker = text(34, 300, '', 12, '#dce7f2').setBackgroundColor('#0b111ab0').setPadding(6, 3).setVisible(false);
     this.container.add(this.chatTicker);
     for (let i = 0; i < 7; i++) {
       const sprite = scene.add.sprite(0, GROUND, ATLAS_KEY, 'p_knight_sword_idle0')
@@ -170,28 +190,35 @@ export class LobbyView {
       const label = scene.add.text(0, GROUND - 66, '', {
         fontFamily: FONT, fontSize: '11px', color: '#ffe0a0', stroke: '#090d14', strokeThickness: 2,
       }).setOrigin(0.5, 1).setVisible(false);
-      this.world.add([sprite, label]);
-      this.remotePool.push({ sprite, label });
+      const weapon = scene.add.image(0, 0, 'held-sword').setVisible(false);
+      this.world.add([sprite, weapon, label]);
+      this.remotePool.push({ sprite, weapon, label, cues: [], nextCue: 0 });
     }
-    for (const dir of [-1, 1] as const) {
-      button(dir < 0 ? 70 : 164, 407, 82, 47, dir < 0 ? '◀' : '▶', (p) => {
-        if (this.walkPointer !== null) return;
-        this.walkPointer = p.id;
-        this.touchDirection = dir;
-      });
-    }
-    this.runLabel = button(263, 407, 94, 47, 'CHẠY', () => {
+    this.controls = scene.add.graphics();
+    this.container.add(this.controls);
+    this.effects = new PixelEffectPool(16, () => {
+      const image = scene.add.image(0, 0, 'sword-slash', 0);
+      this.world.add(image);
+      return image;
+    });
+    this.potion = scene.add.sprite(0, 0, potionFxKey('heal'), 0).setVisible(false);
+    this.potion.on(Phaser.Animations.Events.ANIMATION_COMPLETE, () => this.potion.setVisible(false));
+    this.world.add(this.potion);
+    const roundTarget = (x: number, y: number, r: number, action: () => void) => {
+      const target = scene.add.zone(x, y, r * 2, r * 2);
+      target.setInteractive(new Phaser.Geom.Circle(r, r, r), Phaser.Geom.Circle.Contains);
+      target.on('pointerdown', action);
+      this.container.add(target);
+      return target;
+    };
+    this.runTarget = roundTarget(272, 373, 29, () => {
       this.running = !this.running;
       this.runLabel.setText(this.running ? 'ĐI BỘ' : 'CHẠY');
-    }).caption;
-    const interact = button(657, 407, 226, 47, '', () => this.interact(onStation));
-    this.interactButton = interact.bg;
-    this.action = interact.caption;
-    const release = (p: Phaser.Input.Pointer) => { if (this.walkPointer === p.id) this.clearTouch(); };
-    for (const name of ['pointerup', 'pointerupoutside', 'pointercancel']) scene.input.on(name, release);
-    scene.events.once(Phaser.Scenes.Events.SHUTDOWN, () => {
-      for (const name of ['pointerup', 'pointerupoutside', 'pointercancel']) scene.input.off(name, release);
     });
+    this.interactTarget = roundTarget(388, 373, 37, () => this.interact(onStation));
+    this.runLabel = text(272, 373, 'CHẠY', 12).setOrigin(0.5);
+    this.action = text(388, 373, 'TƯƠNG\nTÁC', 12).setOrigin(0.5).setAlign('center');
+    this.container.add([this.runLabel, this.action]);
   }
 
   resize(view: GameViewport) {
@@ -203,7 +230,17 @@ export class LobbyView {
     this.footer.setPosition(-view.x, 360).setSize(view.width, view.height - view.y - 360);
   }
 
-  open(story: StoryProgress, keepPosition: boolean) {
+  configurePractice(options: NewGameOptions) {
+    const previousFace = this.practice?.p.face ?? 1;
+    this.practice = newGame({ ...options, practice: { width: VILLAGE_WIDTH, x: this.x, walkSpeed: VILLAGE_WALK_SPEED, runSpeed: VILLAGE_RUN_SPEED } });
+    this.practice.p.face = previousFace;
+    this.attack = undefined;
+    this.pendingPoses.length = 0;
+    this.effects.clear();
+    this.potion.stop().setVisible(false);
+  }
+
+  open(story: StoryProgress, keepPosition: boolean, options: NewGameOptions) {
     if (!keepPosition) this.x = VILLAGE_START_X;
     this.cameraX = targetVillageCamera(this.x, this.viewportWidth, this.viewportInset);
     this.world.setX(-this.cameraX);
@@ -212,8 +249,9 @@ export class LobbyView {
     this.portalPendingStop = undefined;
     this.portalPendingCb = undefined;
     this.portalBurst.setVisible(false);
+    this.prompt.setText('');
     this.refresh(story);
-    this.clearTouch();
+    this.configurePractice(options);
     this.container.setVisible(true);
   }
 
@@ -247,15 +285,18 @@ export class LobbyView {
     }
   }
 
-  clearTouch() {
-    this.walkPointer = null;
-    this.touchDirection = 0;
+  get runningByTouch() { return this.running; }
+
+  drinkPracticeTonic(blockHeld: boolean) {
+    if (!useTonic(this.practice, this.story, blockHeld).ok) return false;
+    this.potion.setPosition(this.x, this.practice.p.y - FLOOR + GROUND - 28).setVisible(true).play(potionAnimKey('heal'));
+    this.audio.checkpoint();
+    return true;
   }
 
   interact(callback: (station: VillageStop) => void) {
     if (this.portalEnterT > 0) return;
     if (!this.active || !stopAvailable(this.active, this.story)) return;
-    this.clearTouch();
     this.audio.uiClick();
     if (this.active.id === 'portal') {
       this.portalEnterT = 0.24;
@@ -270,11 +311,10 @@ export class LobbyView {
   update(
     dt: number,
     time: number,
-    keyboard: -1 | 0 | 1,
-    sprint: boolean,
-    skin: SkinId,
-    weapon: WeaponId,
-    lightEffects: boolean,
+    direction: -1 | 0 | 1,
+    running: boolean,
+    events: readonly GameEvent[],
+    hud: HudSettings,
     online?: OnlineLobbyClient,
   ) {
     if (this.portalEnterT > 0) {
@@ -293,20 +333,55 @@ export class LobbyView {
       }
       return;
     }
-    const dir = keyboard || this.touchDirection;
-    const running = sprint || this.running;
-    const oldX = this.x;
-    this.x = villagePosition(this.x, dir, running, dt);
-    if (dir) this.face = dir;
-    const moving = oldX !== this.x;
+    const { p, skinId, weaponId } = this.practice;
+    const moving = this.x !== p.x && direction !== 0;
+    this.x = p.x;
+    const y = GROUND + p.y - FLOOR;
     const period = moving ? (running ? 14 : 8) : 2.5;
-    const pose = moving ? `run${Math.floor(time * period) % 4}` : `idle${Math.floor(time * period) % 2}`;
-    const frame = `p_${skin}_${weapon}_${pose}`;
-    if (this.hero.frame.name !== frame) this.hero.setFrame(frame);
-    this.hero.setX(this.x).setFlipX(this.face < 0);
+    const pose = p.blocking ? 'block' : p.dashT > 0 ? 'dash'
+      : p.y < FLOOR ? 'jump' : moving ? `run${Math.floor(time * period) % 4}` : 'idle0';
+    for (const event of events) {
+      const kind = attackKind(event);
+      if (kind) {
+        const face = event.dir === -1 ? -1 : 1;
+        const route = event.comboRoute ?? 'standard';
+        this.attack = startAttack(weaponId, kind, route, face, time, p.slashT);
+        this.pendingPoses.push(encodePracticeAttack(this.nextAttack, { kind, route, face }));
+        if (this.pendingPoses.length > PRACTICE_POSE_BATCH) this.pendingPoses.shift();
+        this.nextAttack = (this.nextAttack + 1) % PRACTICE_SEQUENCE_SIZE;
+        const { effect, scale, angle } = slashArt(weaponId, kind, route, face);
+        this.effects.play(effect, event.x ?? p.x, y, face, scale, angle, WEAPONS[weaponId].accentNum);
+        if (kind === 'ulti') this.audio.ulti(weaponId);
+        else if (kind === 'skill1' || kind === 'skill2') this.audio.skill(weaponId);
+        else this.audio.slash(weaponId, kind);
+      } else if (event.type === 'chargeReady') this.audio.chargeReady();
+    }
+    if (this.attack && (p.blocking || time - this.attack.startedAt >= this.attack.duration)) this.attack = undefined;
+    const motion = this.attack && attackPose(this.attack, time);
+    const bob = moving && p.y >= FLOOR && !motion ? Math.abs(Math.sin(time * period)) * 3 : 0;
+    const face = this.attack?.face ?? p.face;
+    showActorArt(this.hero, `rig-${skinId}`, 64);
+    this.hero.setPosition(p.x, y - bob).setFlipX(face < 0)
+      .setAngle(face * (motion ? motion.lean : p.blocking ? -9 : p.dashT > 0 ? 17 : 0));
+    if (motion) this.hero.setScale(this.hero.scaleX / motion.stretch, this.hero.scaleY * motion.stretch);
+    placeHeldWeapon(this.weapon, this.hero, skinId, weaponId,
+      motion ? motion.blade : p.blocking ? -32 : p.chargeHoldT > 0.11 ? -52 : bob * 2, motion?.offhand);
     this.shadow.setX(this.x);
+    for (let i = 0; i < this.practice.projs.length; i++) {
+      let sprite = this.projectiles[i];
+      if (!sprite) {
+        sprite = this.world.scene.add.sprite(0, 0, ATLAS_KEY, 'proj_moonwave').setOrigin(0.5, 0.94);
+        this.world.add(sprite);
+        this.projectiles.push(sprite);
+      }
+      showProjectileArt(sprite, this.practice.projs[i], GROUND - FLOOR);
+    }
+    for (let i = this.practice.projs.length; i < this.projectiles.length; i++) this.projectiles[i].setVisible(false);
+    this.effects.update(dt);
     if (online) {
-      online.sendMove(this.x, this.face, pose);
+      if (online.sendMove(this.x, face, this.pendingPoses.join('~') || pose) || online.status !== 'active') {
+        this.pendingPoses.length = 0;
+      }
       if (this.roomLabel) {
         const tag =
           online.status === 'active'
@@ -315,7 +390,7 @@ export class LobbyView {
               ? 'CHỈ ĐỌC'
               : online.status === 'shutdown'
                 ? 'TẠM ĐÓNG'
-                : 'OFFLINE';
+                : isOnlineConfigured() && !getSessionToken() ? 'ĐĂNG NHẬP' : 'OFFLINE';
         if (this.roomLabel.text !== tag) this.roomLabel.setText(tag);
       }
       const remotes = Array.from(online.remotes.values());
@@ -325,13 +400,46 @@ export class LobbyView {
         const rp = remotes[i];
         if (!rp) {
           slot.sprite.setVisible(false);
+          hideHeldWeapon(slot.weapon);
           slot.label.setVisible(false);
+          slot.uid = slot.pose = undefined;
+          slot.attack = undefined;
+          slot.cues.length = 0;
+          slot.nextCue = 0;
           continue;
         }
         rp.x += (rp.targetX - rp.x) * interp;
-        const rFrame = `p_${rp.characterId}_${rp.weaponId}_${rp.pose}`;
-        if (slot.sprite.frame.name !== rFrame) slot.sprite.setFrame(rFrame);
-        slot.sprite.setVisible(true).setX(rp.x).setFlipX(rp.face < 0);
+        if (slot.uid !== rp.uid) {
+          slot.pose = undefined;
+          slot.attack = undefined;
+          slot.cues.length = 0;
+          slot.nextCue = 0;
+          slot.uid = rp.uid;
+        }
+        if (slot.pose !== rp.pose) {
+          slot.pose = rp.pose;
+          const cues = decodePracticeAttacks(rp.pose);
+          if (cues.length) {
+            slot.cues = cues;
+            slot.nextCue = time;
+          }
+        }
+        if (slot.cues.length && time >= slot.nextCue) {
+          const attack = slot.cues.shift()!;
+          slot.nextCue = time + 0.082;
+          slot.attack = startAttack(rp.weaponId, attack.kind, attack.route, attack.face, time, 0.19);
+          const { effect, scale, angle } = slashArt(rp.weaponId, attack.kind, attack.route, attack.face);
+          this.effects.play(effect, rp.x + attack.face * 10, GROUND, attack.face, scale, angle, WEAPONS[rp.weaponId].accentNum);
+        }
+        if (slot.attack && time - slot.attack.startedAt >= slot.attack.duration) slot.attack = undefined;
+        const remoteMotion = slot.attack && attackPose(slot.attack, time);
+        const remoteFace = slot.attack?.face ?? rp.face;
+        const stride = rp.pose.startsWith('run') ? Math.abs(Math.sin(time * 8 + i)) * 3 : 0;
+        showActorArt(slot.sprite, `rig-${rp.characterId}`, 59);
+        slot.sprite.setVisible(true).setPosition(rp.x, GROUND - stride).setFlipX(remoteFace < 0)
+          .setAngle(remoteFace * (remoteMotion ? remoteMotion.lean : rp.pose === 'block' ? -9 : 0));
+        placeHeldWeapon(slot.weapon, slot.sprite, rp.characterId, rp.weaponId,
+          remoteMotion ? remoteMotion.blade : rp.pose === 'block' ? -32 : stride * 2, remoteMotion?.offhand);
         slot.label.setVisible(true).setX(rp.x);
         if (slot.label.text !== rp.name) slot.label.setText(rp.name);
       }
@@ -362,7 +470,7 @@ export class LobbyView {
         const visible = npc.x > this.cameraX - 100 && npc.x < this.cameraX + this.viewportWidth + 100;
         npc.prop.setVisible(visible);
         if (!visible) continue;
-        npc.prop.setX(npc.x).setFlipX(approaching ? this.x < npc.x : npc.x < prev);
+        npc.prop.setPosition(npc.x, GROUND + 2).setFlipX(approaching ? this.x < npc.x : npc.x < prev);
         const work = approaching ? 0 : Math.max(0, Math.sin(time * 2.9 + i * 1.41));
         if (npc.stop.id === 'den') {
           npc.prop.setY(GROUND - 5 + Math.sin(time * 3) * 3);
@@ -372,24 +480,33 @@ export class LobbyView {
           npc.prop.setAngle(work * (npc.stop.id === 'man' ? 8 : 5));
         } else if (npc.stop.id === 'shrine' && work > 0.1) {
           npc.prop.setY(GROUND + 2 - work * 3);
-        } else npc.prop.setY(GROUND + 2);
-        if (npc.stop.art === 'forge') {
-          const working = time % 2.8 < 0.18 && !approaching;
-          const next = working ? 'lobby_forge_strike' : 'lobby_forge';
-          if (npc.prop.frame.name !== next) npc.prop.setFrame(next);
-        } else if (npc.stop.art === 'rogue' || npc.stop.art === 'ironclad') {
-          const mode = !approaching && Math.abs(npc.x - prev) > 0.08
-            ? `run${Math.floor(time * 8) % 4}` : `idle${Math.floor(time * 2.4) % 2}`;
-          const next = `p_${npc.stop.art}_sword_${mode}`;
-          if (npc.prop.frame.name !== next) npc.prop.setFrame(next);
+        }
+        if (npc.stop.id === 'forge') {
+          npc.prop.setAngle(time % 2.8 < 0.18 && !approaching ? 9 : 0);
+        } else if (npc.stop.art.startsWith('villager-') && !approaching && Math.abs(npc.x - prev) > 0.08) {
+          npc.prop.y -= Math.abs(Math.sin(time * 8 + i)) * 2;
         }
       }
     }
-    if (best !== this.active || !this.action.text) {
+    if (best !== this.active || !this.prompt.text) {
       this.active = best;
-      this.action.setText(best ? best.job.toUpperCase() : 'TƯƠNG TÁC · E');
-      this.prompt.setText(best ? `${best.name} · ${best.job}` : 'A/D di chuyển · Shift chạy · E tương tác');
-      this.interactButton.setFillStyle(best ? 0x395954 : 0x263540);
+      this.prompt.setText(best ? `${best.name} · ${best.job}` : 'P / Enter tương tác');
+    }
+
+    const controlsKey = `${direction}/${running}/${Boolean(best)}/${hud.btnAlpha}/${hud.btnScale}`;
+    if (this.controlsKey !== controlsKey) {
+      this.controlsKey = controlsKey;
+      const scale = hud.btnScale || 1;
+      const alpha = hud.btnAlpha || 0.72;
+      this.controls.clear();
+      drawTouchDirections(this.controls, direction, alpha);
+      this.runTarget.setScale(scale);
+      this.interactTarget.setScale(scale);
+      this.runLabel.setScale(scale).setAlpha(Math.max(0.55, alpha));
+      this.action.setScale(scale).setAlpha(best ? Math.max(0.55, alpha) : 0.52);
+      drawRoundButton(this.controls, this.runTarget.x, this.runTarget.y, 29 * scale, 0x203b61, 0x9edaff, alpha, running);
+      drawRoundButton(this.controls, this.interactTarget.x, this.interactTarget.y, 37 * scale,
+        0x184b4d, 0x7ef2db, alpha, false, !best);
     }
 
     if (moving) {
@@ -407,13 +524,13 @@ export class LobbyView {
       if (source.kind === 'hammer' && this.story.smith === 'exile') continue;
       this.audio.villageSound(source.kind, distanceVolume(this.x, source.x, source.range));
     }
-    const tick = Math.floor(time * (lightEffects ? 8 : 12));
+    const tick = Math.floor(time * (hud.lowFx ? 8 : 12));
     if (tick === this.ambienceTick) return;
     this.ambienceTick = tick;
     const showPortal = this.cameraX + this.viewportWidth > 1410;
     this.portalRift.setVisible(showPortal);
     if (showPortal) {
-      const pIdx = Math.floor(time * (lightEffects ? 8 : 12)) % PIXEL_EFFECTS['portal-loop'].frames;
+      const pIdx = Math.floor(time * (hud.lowFx ? 8 : 12)) % PIXEL_EFFECTS['portal-loop'].frames;
       if (Number(this.portalRift.frame.name) !== pIdx) this.portalRift.setFrame(pIdx);
     }
     for (const [i, flame] of this.flames.entries()) {
@@ -423,7 +540,7 @@ export class LobbyView {
     }
     this.motes.clear();
     if (this.story.smith !== 'exile' && this.cameraX < 295) {
-      for (let i = 0; i < (lightEffects ? 2 : 4); i++) {
+      for (let i = 0; i < (hud.lowFx ? 2 : 4); i++) {
         const drift = (time * 0.46 + i * 0.26) % 1;
         const x = 106 + drift * 28;
         const y = 184 - drift * 42;
@@ -433,7 +550,7 @@ export class LobbyView {
     const spark = Math.floor((time % 2.8) * 27);
     this.sparks.setVisible(spark < PIXEL_EFFECTS['rune-ember'].frames && this.story.smith !== 'exile');
     if (this.sparks.visible) this.sparks.setFrame(spark);
-    for (let i = 0; i < (lightEffects ? 7 : 15); i++) {
+    for (let i = 0; i < (hud.lowFx ? 7 : 15); i++) {
       const left = Math.max(0, this.cameraX - 80);
       const px = left + (i * 139 + time * (7 + i % 4)) % (this.viewportWidth + 140);
       const py = 183 + (i * 31) % 131 + Math.sin(time * 0.65 + i) * 10;

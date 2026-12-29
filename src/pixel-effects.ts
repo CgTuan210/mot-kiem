@@ -71,3 +71,52 @@ export function loadPixelEffects(scene: Phaser.Scene) {
     });
   }
 }
+
+/** Fixed-size playback pool. The factory places sprites in the caller's render layer. */
+export class PixelEffectPool {
+  private cursor = 0;
+  private readonly slots: {
+    image: Phaser.GameObjects.Image;
+    id: PixelEffectId;
+    elapsed: number;
+    duration: number;
+  }[];
+
+  constructor(size: number, makeImage: () => Phaser.GameObjects.Image) {
+    this.slots = Array.from({ length: size }, () => ({
+      image: makeImage().setVisible(false), id: 'sword-slash', elapsed: 0, duration: 0,
+    }));
+  }
+
+  play(id: PixelEffectId, x: number, y: number, dir: number, scale: number, angle = 0, tint?: number, duration?: number) {
+    const slot = this.slots[this.cursor];
+    this.cursor = (this.cursor + 1) % this.slots.length;
+    const def = PIXEL_EFFECTS[id];
+    slot.id = id;
+    slot.elapsed = 0;
+    slot.duration = duration === undefined ? def.duration : Math.min(def.duration, Math.max(0, duration));
+    slot.image.setTexture(id, 0).setOrigin(def.x / def.width, def.y / def.height)
+      .setPosition(x, y).setScale(dir * scale, scale).setAngle(angle).setAlpha(1).setVisible(true);
+    if (tint === undefined) slot.image.clearTint();
+    else slot.image.setTint(tint);
+  }
+
+  update(dt: number) {
+    for (const slot of this.slots) {
+      if (!slot.image.visible) continue;
+      slot.elapsed += dt;
+      if (slot.elapsed >= slot.duration) {
+        slot.image.setVisible(false);
+        continue;
+      }
+      const phase = slot.elapsed / slot.duration;
+      const frame = Math.floor(phase * PIXEL_EFFECTS[slot.id].frames);
+      if (Number(slot.image.frame.name) !== frame) slot.image.setFrame(frame);
+      slot.image.setAlpha(Math.min(1, (1 - phase) / 0.24));
+    }
+  }
+
+  clear() {
+    for (const slot of this.slots) slot.image.setVisible(false);
+  }
+}

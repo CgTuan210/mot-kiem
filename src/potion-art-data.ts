@@ -20,6 +20,6 @@ export const potionAnimKey = (id: PotionId) => `${potionFxKey(id)}-once`;
 // The other two types must not borrow or consume the heal inventory.
 export function potionHudState(id: PotionId, tonic: number, cooldown: number, training: boolean) {
   const count = id === 'heal' ? tonic : 0;
-  const state = tonicHudState(count, id === 'heal' ? cooldown : 0, training);
-  return { ...state, label: `x${count}`, icon: potionIconKey(id) };
+  const state = tonicHudState(count, id === 'heal' ? cooldown : 0, training && id === 'heal');
+  return { ...state, icon: potionIconKey(id) };
 }

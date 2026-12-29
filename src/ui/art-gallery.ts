@@ -1,7 +1,8 @@
+import { getSessionToken, isOnlineConfigured } from '../api-client';
+import { saveProgress } from '../progress';
+import { placeHeldWeapon } from '../character-art';
 import Phaser from 'phaser';
 import { H, W } from '../logic';
-import { ATLAS_KEY } from '../sprites';
-import { SPRITE_DENSITY } from '../pixel-buf';
 import {
   COSMETIC_SKINS,
   SKIN_LIST,
@@ -39,8 +40,8 @@ type SelectedItem =
 export interface ArtGalleryCallbacks {
   getProgress: () => ProgressData;
   setProgress: (next: ProgressData) => void;
-  onBuyCosmetic?: (id: CosmeticSkinId) => void;
-  onBuyEquipment?: (kind: 'armor' | 'ring', itemId: string) => void;
+  onBuyCosmetic?: (id: CosmeticSkinId) => Promise<{ ok: boolean; xu?: number } | null>;
+  onBuyEquipment?: (kind: 'armor' | 'ring', itemId: string) => Promise<{ ok: boolean; xu?: number } | null>;
   onClose?: () => void;
 }
 
@@ -48,6 +49,9 @@ const shortXu = (n: number) => `${Math.round(n / 1000)}k`;
 
 export class ArtGallery {
   readonly container: Phaser.GameObjects.Container;
+  private shop = false;
+  private purchasePending = false;
+  private heading: Phaser.GameObjects.Text;
   private pages: Record<Tab, Phaser.GameObjects.Container>;
   private tabs: { id: Tab; bg: Phaser.GameObjects.Rectangle }[] = [];
   private active: Tab = 'armor';
@@ -60,8 +64,8 @@ export class ArtGallery {
 
   private xuTxt: Phaser.GameObjects.Text;
   private selectedItem: SelectedItem = { kind: 'armor', id: 'helm_common', slot: 'helm', tier: 'common' };
-  private armorCards: { id: ArmorItemId; bg: Phaser.GameObjects.Rectangle; state: Phaser.GameObjects.Text }[] = [];
-  private ringCards: { id: RingId; bg: Phaser.GameObjects.Rectangle; state: Phaser.GameObjects.Text }[] = [];
+  private armorCards: { id: ArmorItemId; bg: Phaser.GameObjects.Rectangle; state: Phaser.GameObjects.Text; group: Phaser.GameObjects.Container }[] = [];
+  private ringCards: { id: RingId; bg: Phaser.GameObjects.Rectangle; state: Phaser.GameObjects.Text; group: Phaser.GameObjects.Container }[] = [];
   private equipDetailTxt: Phaser.GameObjects.Text;
   private equipSummaryTxt: Phaser.GameObjects.Text;
   private equipActionBg: Phaser.GameObjects.Rectangle;
@@ -70,7 +74,7 @@ export class ArtGallery {
   private weaponStatusTxt: Phaser.GameObjects.Text;
 
   private selectedSlash: CosmeticSkinId = 'common';
-  private slashCards: { id: CosmeticSkinId; bg: Phaser.GameObjects.Rectangle; state: Phaser.GameObjects.Text }[] = [];
+  private slashCards: { id: CosmeticSkinId; bg: Phaser.GameObjects.Rectangle; state: Phaser.GameObjects.Text; group: Phaser.GameObjects.Container }[] = [];
   private slashDetailTxt: Phaser.GameObjects.Text;
   private slashActionBg: Phaser.GameObjects.Rectangle;
   private slashActionTxt: Phaser.GameObjects.Text;
@@ -92,7 +96,8 @@ export class ArtGallery {
     this.xuTxt = scene.add
       .text(64, 44, '', { fontFamily: FONT, fontSize: '15px', fontStyle: 'bold', color: '#ffe066' })
       .setOrigin(0, 0.5);
-    this.container.add([dim, panel, text(400, 44, 'KHO ĐỒ', 26, '#f5e3ba'), this.xuTxt]);
+    this.heading = text(400, 44, 'KHO ĐỒ', 26, '#f5e3ba');
+    this.container.add([dim, panel, this.heading, this.xuTxt]);
     button(this.container, 706, 44, 80, 'Đóng', () => {
       this.hide();
       this.cb?.onClose?.();
@@ -125,8 +130,9 @@ export class ArtGallery {
         icon.setScale(36 / Math.max(icon.width, icon.height));
         const nameTxt = scene.add.text(x + 14, y - 9, slot.label, { fontFamily: FONT, fontSize: '13px', fontStyle: 'bold', color: '#eee2cc' }).setOrigin(0.5);
         const state = scene.add.text(x + 14, y + 10, '', { fontFamily: FONT, fontSize: '11px', color: '#a5f3fc' }).setOrigin(0.5);
-        this.armorCards.push({ id, bg, state });
-        armor.add([bg, icon, nameTxt, state]);
+        const group = scene.add.container(0, 0, [bg, icon, nameTxt, state]);
+        this.armorCards.push({ id, bg, state, group });
+        armor.add(group);
       }
 
       const ring = V5_RINGS[row];
@@ -142,13 +148,14 @@ export class ArtGallery {
       rIcon.setScale(34 / Math.max(rIcon.width, rIcon.height));
       const rName = scene.add.text(660, y - 9, ring.label.replace('Nhẫn ', ''), { fontFamily: FONT, fontSize: '13px', fontStyle: 'bold', color: '#ffe066' }).setOrigin(0.5);
       const rState = scene.add.text(660, y + 10, '', { fontFamily: FONT, fontSize: '11px', color: '#a5f3fc' }).setOrigin(0.5);
-      this.ringCards.push({ id: rId, bg: rbg, state: rState });
-      armor.add([rbg, rIcon, rName, rState]);
+      const group = scene.add.container(0, 0, [rbg, rIcon, rName, rState]);
+      this.ringCards.push({ id: rId, bg: rbg, state: rState, group });
+      armor.add(group);
     }
 
     const barBg = scene.add.rectangle(400, 374, 668, 62, 0x0b1218, 0.96).setStrokeStyle(1.5, 0x4a5d66);
-    this.equipDetailTxt = scene.add.text(80, 360, '', { fontFamily: FONT, fontSize: '14px', fontStyle: 'bold', color: '#f5e3ba' }).setOrigin(0, 0.5);
-    this.equipSummaryTxt = scene.add.text(80, 386, '', { fontFamily: FONT, fontSize: '12px', color: '#9ebbb0' }).setOrigin(0, 0.5);
+    this.equipDetailTxt = scene.add.text(80, 360, '', { fontFamily: FONT, fontSize: '14px', fontStyle: 'bold', color: '#f5e3ba', wordWrap: { width: 465 } }).setOrigin(0, 0.5);
+    this.equipSummaryTxt = scene.add.text(80, 386, '', { fontFamily: FONT, fontSize: '12px', color: '#9ebbb0', wordWrap: { width: 465 } }).setOrigin(0, 0.5);
     this.equipActionBg = scene.add.rectangle(644, 374, 156, 38, 0x1b5e43, 0.98).setStrokeStyle(1.5, 0x8ce99a)
       .setInteractive({ useHandCursor: true });
     this.equipActionTxt = scene.add.text(644, 374, '', { fontFamily: FONT, fontSize: '14px', fontStyle: 'bold', color: '#ffffff' }).setOrigin(0.5);
@@ -164,16 +171,13 @@ export class ArtGallery {
       this.weaponButtons.push(button(weapons, 300 + idx * 200, 125, 192, def.label, () => this.showWeapon(idx)));
       const group = scene.add.container(0, 0);
       for (const [i, skin] of SKIN_LIST.entries()) {
-        const center = 180 + i * 220, x = center - 17, y = 304, scale = 2.4;
-        const body = scene.add.image(x, y, ATLAS_KEY, `preview_${skin.id}_grip`)
-          .setOrigin(0.5, 0.94).setScale(scale / SPRITE_DENSITY);
-        const handX = x + (50 - 40) * scale;
-        const handY = y + (30 - 52 * 0.94) * scale;
-        const weapon = scene.add.image(handX, handY, def.id)
-          .setOrigin(def.grip[0] / def.size[0], def.grip[1] / def.size[1])
-          .setScale(def.scale);
+        const center = 180 + i * 220, x = center - 17, y = 304;
+        const body = scene.add.image(x, y, `rig-${skin.id}`).setOrigin(0.5, 1);
+        body.setScale(108 / body.height);
+        const weapon = scene.add.image(x, y, def.id);
+        placeHeldWeapon(weapon, body, skin.id, def.id === 'weapon_scythe' ? 'scythe' : 'hammer');
         group.add([scene.add.rectangle(center, 251, 205, 193, 0x162128).setStrokeStyle(1, 0x505b59),
-          scene.add.ellipse(x, y + 1, 91, 9, 0x080f16), weapon, body,
+          scene.add.ellipse(x, y + 1, 91, 9, 0x080f16), body, weapon,
           text(center, 334, skin.name, 16, '#e3d6b6')]);
       }
       weapons.add(group);
@@ -200,8 +204,9 @@ export class ArtGallery {
         .setScale(1.0).setVisible(false);
       this.slashImages.push(fx);
       const state = scene.add.text(x, 298, '', { fontFamily: FONT, fontSize: '12px', color: '#a5f3fc' }).setOrigin(0.5);
-      this.slashCards.push({ id: tier.id, bg, state });
-      slash.add([bg, icon, fx, text(x, 276, tier.label, 14, '#d9c7a4'), state]);
+      const group = scene.add.container(0, 0, [bg, icon, fx, text(x, 276, tier.label, 14, '#d9c7a4'), state]);
+      this.slashCards.push({ id: tier.id, bg, state, group });
+      slash.add(group);
       fx.setData('still', icon);
     }
 
@@ -221,33 +226,54 @@ export class ArtGallery {
     this.showWeapon(0);
   }
 
+  private async purchase(
+    local: (progress: ProgressData) => ProgressData | null,
+    online: () => Promise<{ ok: boolean; xu?: number } | null> | undefined,
+    grant: (progress: ProgressData) => ProgressData,
+  ) {
+    if (!this.cb || !this.shop || this.purchasePending) return;
+    if (!isOnlineConfigured() || !getSessionToken()) {
+      const next = local(this.cb.getProgress());
+      if (next) this.cb.setProgress(next);
+      this.refresh();
+      return;
+    }
+    this.purchasePending = true;
+    this.xuTxt.setText('Đang xác nhận giao dịch…');
+    try {
+      const result = await online();
+      if (result?.ok && typeof result.xu === 'number') {
+        const next = grant({ ...this.cb.getProgress(), xu: result.xu });
+        saveProgress(next);
+        this.cb.setProgress(next);
+        this.refresh();
+      } else this.xuTxt.setText('Chưa xác nhận được giao dịch');
+    } finally {
+      this.purchasePending = false;
+    }
+  }
+
   private handleEquipmentAction() {
     if (!this.cb) return;
     const prog = this.cb.getProgress();
     if (this.selectedItem.kind === 'armor') {
       const { id, slot, tier } = this.selectedItem;
       if (!prog.ownedArmor.includes(id)) {
-        const next = buyArmorAction(prog, id);
-        if (next) {
-          this.cb.setProgress(next);
-          this.cb.onBuyEquipment?.('armor', id);
-        }
-      } else {
-        const isEq = prog.equippedArmor[slot] === tier;
-        this.cb.setProgress(equipArmorAction(prog, slot, isEq ? null : tier));
+        void this.purchase(p => buyArmorAction(p, id), () => this.cb?.onBuyEquipment?.('armor', id),
+          p => ({ ...p, ownedArmor: Array.from(new Set([...p.ownedArmor, id])) }));
+        return;
       }
+      if (this.shop) return;
+      this.cb.setProgress(equipArmorAction(prog, slot, prog.equippedArmor[slot] === tier ? null : tier));
     } else {
       const { id } = this.selectedItem;
       if (!prog.ownedRings.includes(id)) {
-        const next = buyRingAction(prog, id);
-        if (next) {
-          this.cb.setProgress(next);
-          this.cb.onBuyEquipment?.('ring', id);
-        }
-      } else {
-        const isEq = prog.equippedRing === id;
-        this.cb.setProgress(equipRingAction(prog, isEq ? null : id));
+        void this.purchase(p => buyRingAction(p, id), () => this.cb?.onBuyEquipment?.('ring', id),
+          p => ({ ...p, ownedRings: Array.from(new Set([...p.ownedRings, id])) }));
+        return;
       }
+      if (this.shop) return;
+      this.cb.setProgress(equipRingAction(prog, prog.equippedRing === id ? null : id));
     }
     this.refresh();
   }
@@ -257,15 +283,12 @@ export class ArtGallery {
     const prog = this.cb.getProgress();
     const id = this.selectedSlash;
     if (!prog.unlockedCosmetics.includes(id)) {
-      const next = buyCosmeticSkinAction(prog, id);
-      if (next) {
-        this.cb.setProgress(next);
-        this.cb.onBuyCosmetic?.(id);
-      }
-    } else {
-      const isEq = prog.equippedCosmetic === id;
-      this.cb.setProgress(equipCosmeticSkinAction(prog, isEq ? null : id));
+      void this.purchase(p => buyCosmeticSkinAction(p, id), () => this.cb?.onBuyCosmetic?.(id),
+        p => ({ ...p, unlockedCosmetics: Array.from(new Set([...p.unlockedCosmetics, id])) }));
+      return;
     }
+    if (this.shop) return;
+    this.cb.setProgress(equipCosmeticSkinAction(prog, prog.equippedCosmetic === id ? null : id));
     this.refresh();
   }
 
@@ -292,10 +315,11 @@ export class ArtGallery {
       const def = ARMOR_ITEMS[c.id];
       const owned = prog.ownedArmor.includes(c.id);
       const isEq = prog.equippedArmor[def.slot] === def.tier;
+      c.group.setVisible(this.shop || owned);
       const isSel = this.selectedItem.kind === 'armor' && this.selectedItem.id === c.id;
       c.bg.setFillStyle(isSel ? 0x243942 : isEq ? 0x1a3028 : 0x1a232a);
       c.bg.setStrokeStyle(isSel ? 2.5 : 1.5, isSel ? 0xffe066 : isEq ? 0x8ce99a : 0x4c5357);
-      c.state.setText(isEq ? '✓ Mặc' : owned ? 'Đã có' : `${shortXu(def.priceXu)} Xu`)
+      c.state.setText(isEq ? '✓ Mặc' : owned ? 'Đã có' : `${this.shop ? shortXu(def.priceXu) + ' Xu' : 'Chưa có'}`)
         .setColor(isEq ? '#8ce99a' : owned ? '#a5f3fc' : '#ffd43b');
     }
 
@@ -303,10 +327,11 @@ export class ArtGallery {
       const def = RINGS[c.id];
       const owned = prog.ownedRings.includes(c.id);
       const isEq = prog.equippedRing === c.id;
+      c.group.setVisible(this.shop || owned);
       const isSel = this.selectedItem.kind === 'ring' && this.selectedItem.id === c.id;
       c.bg.setFillStyle(isSel ? 0x243942 : isEq ? 0x1a3028 : 0x1a232a);
       c.bg.setStrokeStyle(isSel ? 2.5 : 1.5, isSel ? 0xffe066 : isEq ? 0x8ce99a : 0x4c5357);
-      c.state.setText(isEq ? '✓ Mặc' : owned ? 'Đã có' : `${shortXu(def.priceXu)} Xu`)
+      c.state.setText(isEq ? '✓ Mặc' : owned ? 'Đã có' : `${this.shop ? shortXu(def.priceXu) + ' Xu' : 'Chưa có'}`)
         .setColor(isEq ? '#8ce99a' : owned ? '#a5f3fc' : '#ffd43b');
     }
 
@@ -340,6 +365,13 @@ export class ArtGallery {
       }
     }
 
+    {
+      const owned = this.selectedItem.kind === 'armor'
+        ? prog.ownedArmor.includes(this.selectedItem.id) : prog.ownedRings.includes(this.selectedItem.id);
+      this.equipActionBg.setVisible(this.shop !== owned);
+      this.equipActionTxt.setVisible(this.shop !== owned);
+      if (!this.shop && !owned) this.equipDetailTxt.setText('Chưa sở hữu · Xem hàng tại Thương nhân');
+    }
     const hasScythe = prog.unlockedWeapons.includes('scythe');
     const hasHammer = prog.unlockedWeapons.includes('hammer');
     this.weaponStatusTxt.setText(
@@ -350,17 +382,20 @@ export class ArtGallery {
       const def = COSMETIC_SKINS[c.id];
       const owned = prog.unlockedCosmetics.includes(c.id);
       const isEq = prog.equippedCosmetic === c.id;
+      c.group.setVisible(this.shop || owned);
       const isSel = this.selectedSlash === c.id;
       c.bg.setFillStyle(isSel ? 0x243942 : isEq ? 0x1a3028 : 0x1a232a);
       c.bg.setStrokeStyle(isSel ? 2.5 : 1.5, isSel ? 0xffe066 : isEq ? 0x8ce99a : 0x505b59);
-      c.state.setText(isEq ? '✓ Đang dùng' : owned ? 'Đã sở hữu' : `${shortXu(def.priceXu)} Xu`)
+      c.state.setText(isEq ? '✓ Đang dùng' : owned ? 'Đã sở hữu' : `${this.shop ? shortXu(def.priceXu) + ' Xu' : 'Chưa có'}`)
         .setColor(isEq ? '#8ce99a' : owned ? '#a5f3fc' : '#ffd43b');
     }
 
     const sDef = COSMETIC_SKINS[this.selectedSlash];
     const sOwned = prog.unlockedCosmetics.includes(sDef.id);
     const sEq = prog.equippedCosmetic === sDef.id;
-    this.slashDetailTxt.setText(`${sDef.name} (${sDef.tierLabel}) · ${sDef.priceXu.toLocaleString('vi-VN')} Xu · Chỉ đổi hình`);
+    this.slashActionBg.setVisible(this.shop !== sOwned);
+    this.slashActionTxt.setVisible(this.shop !== sOwned);
+    this.slashDetailTxt.setText(`${sDef.name} (${sDef.tierLabel}) · ${this.shop ? sDef.priceXu.toLocaleString('vi-VN') + ' Xu · ' : ''}Chỉ đổi hình`);
     if (!sOwned) {
       const ok = prog.xu >= sDef.priceXu;
       this.slashActionBg.setFillStyle(ok ? 0x8a4f1c : 0x2c303a).setStrokeStyle(1.5, ok ? 0xffe066 : 0x5c6670);
@@ -372,7 +407,24 @@ export class ArtGallery {
   }
 
   get visible() { return this.container.visible; }
-  show() { this.showTab('armor'); this.refresh(); this.container.setVisible(true); }
+  show(shop = false) {
+    this.shop = shop;
+    this.heading.setText(shop ? 'CỬA HÀNG' : 'KHO ĐỒ');
+    this.xuTxt.setVisible(shop);
+    const prog = this.cb?.getProgress();
+    if (!shop && prog) {
+      const armor = prog.ownedArmor[0];
+      const ring = prog.ownedRings[0];
+      if (armor) {
+        const { slot, tier } = ARMOR_ITEMS[armor];
+        this.selectedItem = { kind: 'armor', id: armor, slot, tier };
+      } else if (ring) this.selectedItem = { kind: 'ring', id: ring };
+      if (prog.unlockedCosmetics[0]) this.selectedSlash = prog.unlockedCosmetics[0];
+    }
+    this.showTab('armor');
+    this.refresh();
+    this.container.setVisible(true);
+  }
   hide() { this.container.setVisible(false); }
   showTab(id: Tab) {
     this.active = id;

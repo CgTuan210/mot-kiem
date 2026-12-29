@@ -18,7 +18,6 @@ import {
 import { H, W } from '../logic';
 import {
   SCYTHE_PRICE_XU,
-  buyScytheAction,
   canBuyScythe,
   craftRuneAction,
   craftWeaponAction,
@@ -52,11 +51,12 @@ export interface ForgeModalCallbacks {
   setProgress: (next: ProgressData) => void;
   getSelectedWeapon: () => WeaponId;
   setSelectedWeapon: (id: WeaponId) => void;
-  onBuyScythe?: () => void;
   onClose: () => void;
 }
 
 export class ForgeModal {
+  private detailScroll = 0;
+  private details!: Phaser.GameObjects.Container;
   readonly container: Phaser.GameObjects.Container;
   private matTxts: Record<string, Phaser.GameObjects.Text> = {};
   private weaponCards: { id: WeaponId; bg: Phaser.GameObjects.Rectangle; title: Phaser.GameObjects.Text; sub: Phaser.GameObjects.Text }[] = [];
@@ -101,10 +101,10 @@ export class ForgeModal {
     // Materials bar
     MATERIAL_LIST.forEach((mId, i) => {
       const m = MATERIALS[mId];
-      const mx = 198 + i * 101;
-      const dot = scene.add.rectangle(mx, 34, 8, 8, m.hex);
+      const mx = 214 + (i % 3) * 150;
+      const dot = scene.add.rectangle(mx, 34 + Math.floor(i / 3) * 15, 7, 7, m.hex);
       const t = scene.add
-        .text(mx + 8, 34, '', { fontFamily: FONT, fontSize: '15px', fontStyle: 'bold', color: m.color })
+        .text(mx + 8, 34 + Math.floor(i / 3) * 15, '', { fontFamily: FONT, fontSize: '11px', fontStyle: 'bold', color: m.color })
         .setOrigin(0, 0.5);
       this.matTxts[mId] = t;
       this.container.add([dot, t]);
@@ -137,7 +137,7 @@ export class ForgeModal {
     // Center panel: weapon details + craft / upgrade
     const midBg = scene.add.rectangle(410, 224, 396, 318, 0x091118, 0.9).setStrokeStyle(1, 0x3b4d56, 0.85);
     this.detailTitle = scene.add.text(224, 74, '', { fontFamily: FONT, fontSize: '16px', fontStyle: 'bold', color: '#ffe066' });
-    this.detailStats = scene.add.text(224, 98, '', { fontFamily: FONT, fontSize: '15px', color: '#dce7f2' }).setLineSpacing(2);
+    this.detailStats = scene.add.text(224, 98, '', { fontFamily: FONT, fontSize: '14px', color: '#dce7f2', wordWrap: { width: 360 } }).setLineSpacing(3);
     this.detailSkills = scene.add
       .text(224, 138, '', { fontFamily: FONT, fontSize: '15px', color: '#b9c8c0', wordWrap: { width: 372 } })
       .setLineSpacing(2);
@@ -146,28 +146,20 @@ export class ForgeModal {
       .setLineSpacing(2);
 
     this.upgradeCostTxt = scene.add
-      .text(224, 310, '', { fontFamily: FONT, fontSize: '15px', fontStyle: 'bold', color: '#ffd43b' });
+      .text(224, 332, '', { fontFamily: FONT, fontSize: '13px', fontStyle: 'bold', color: '#ffd43b', wordWrap: { width: 370 } });
     this.craftBtnBg = scene.add
-      .rectangle(518, 348, 168, 36, 0x8a4f1c, 0.98)
+      .rectangle(518, 403, 168, 36, 0x8a4f1c, 0.98)
       .setStrokeStyle(2, 0xffe066, 1)
       .setInteractive({ useHandCursor: true });
     this.craftBtnTxt = scene.add
-      .text(518, 348, '', { fontFamily: FONT, fontSize: '16px', fontStyle: 'bold', color: '#fff9db' })
+      .text(518, 403, '', { fontFamily: FONT, fontSize: '16px', fontStyle: 'bold', color: '#fff9db' })
       .setOrigin(0.5);
     this.craftBtnBg.on('pointerdown', (p: Phaser.Input.Pointer) => {
       p.event.stopPropagation();
       const prog = this.cb.getProgress();
       const wid = this.cb.getSelectedWeapon();
       const unlocked = prog.unlockedWeapons.indexOf(wid) !== -1;
-      if (!unlocked && wid === 'scythe') {
-        const bought = buyScytheAction(prog);
-        if (bought) {
-          this.cb.setProgress(bought);
-          this.cb.onBuyScythe?.();
-          this.refresh();
-        }
-        return;
-      }
+      if (!unlocked && wid === 'scythe') return;
       const next = unlocked ? upgradeWeaponAction(prog, wid) : craftWeaponAction(prog, wid);
       if (next) {
         this.cb.setProgress(next);
@@ -177,14 +169,38 @@ export class ForgeModal {
 
     this.container.add([
       midBg,
-      this.detailTitle,
-      this.detailStats,
-      this.detailSkills,
-      this.detailProsCons,
       this.upgradeCostTxt,
       this.craftBtnBg,
       this.craftBtnTxt,
     ]);
+
+    this.details = scene.add.container(0, 0, [
+      this.detailTitle, this.detailStats, this.detailSkills, this.detailProsCons,
+    ]);
+    const clip = scene.make.graphics({}).setVisible(false);
+    clip.fillRect(218, 71, 381, 194);
+    this.details.setMask(clip.createGeometryMask());
+    const scroller = scene.add.zone(218, 71, 381, 194).setOrigin(0).setInteractive();
+    this.container.add([this.details, scroller]);
+    const scrollBy = (delta: number) => {
+      const bottom = this.detailProsCons.y + this.detailProsCons.height;
+      this.detailScroll = Phaser.Math.Clamp(this.detailScroll + delta, 0, Math.max(0, bottom - 259));
+      this.details.setY(-this.detailScroll);
+    };
+    let drag: { id: number; y: number } | undefined;
+    scroller.on('pointerdown', (p: Phaser.Input.Pointer) => { drag = { id: p.id, y: p.y }; });
+    scroller.on('wheel', (_p: Phaser.Input.Pointer, _x: number, dy: number) => scrollBy(dy));
+    const move = (p: Phaser.Input.Pointer) => {
+      if (!this.visible || drag?.id !== p.id || !p.isDown) return;
+      scrollBy((drag.y - p.y) * H / scene.scale.height);
+      drag.y = p.y;
+    };
+    const up = () => { drag = undefined; };
+    scene.input.on('pointermove', move).on('pointerup', up).on('pointerupoutside', up);
+    scene.events.once('shutdown', () => {
+      scene.input.off('pointermove', move).off('pointerup', up).off('pointerupoutside', up);
+      clip.destroy();
+    });
 
     const branchButtons = [
       { id: 'attack', x: 316, label: 'CÔNG · +8% SÁT THƯƠNG' },
@@ -324,6 +340,11 @@ export class ForgeModal {
         `• Nội tại (${w.passiveName}): ${w.passiveDesc}`
     );
     this.detailProsCons.setText(`✓ ${w.strengths}\n✕ ${w.weaknesses}`);
+    this.detailStats.setY(this.detailTitle.y + this.detailTitle.height + 7);
+    this.detailSkills.setY(this.detailStats.y + this.detailStats.height + 8);
+    this.detailProsCons.setY(this.detailSkills.y + this.detailSkills.height + 8);
+    this.detailScroll = 0;
+    this.details.setY(0);
 
     for (const button of this.branches) {
       const enabled = unlocked && lv >= WEAPON_BRANCH_LEVEL;
@@ -335,16 +356,15 @@ export class ForgeModal {
 
     if (!unlocked && wid === 'scythe') {
       const ch1Done = canBuyScythe(prog);
-      const ok = ch1Done && prog.xu >= SCYTHE_PRICE_XU;
       this.upgradeCostTxt.setText(
         ch1Done
           ? `Giá Thương nhân: ${SCYTHE_PRICE_XU.toLocaleString('vi-VN')} Xu (bạn có ${prog.xu.toLocaleString('vi-VN')})`
           : 'Khóa: Qua hết Chương 1 (3 màn) • 200.000 Xu'
       );
-      this.craftBtnBg.setFillStyle(ok ? 0x1b5e43 : 0x2c303a, 0.98).setStrokeStyle(2, ok ? 0x8ce99a : 0x5c6670, 1);
+      this.craftBtnBg.setFillStyle(0x2c303a, 0.98).setStrokeStyle(2, 0x5c6670, 1);
       this.craftBtnTxt
-        .setText(!ch1Done ? 'CẦN QUA CH.1' : ok ? 'MUA 200K XU' : 'THIẾU XU')
-        .setColor(ok ? '#ffffff' : '#9aa5b1');
+        .setText(!ch1Done ? 'CẦN QUA CH.1' : 'TẠI THƯƠNG NHÂN')
+        .setColor('#9aa5b1');
     } else if (!unlocked) {
       const cost = getWeaponCraftCost(wid);
       const ok = cost ? canAfford(prog.materials, cost) : true;

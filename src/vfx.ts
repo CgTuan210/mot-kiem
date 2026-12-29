@@ -1,9 +1,9 @@
-import { COMBO_ART } from './combo-visuals';
-import { comboChain, groundComboStep, type ComboRoute } from './combos';
+import { slashArt } from './combo-visuals';
+import type { ComboRoute } from './combos';
 import Phaser from 'phaser';
 import { MAX_COMBAT_ZOOM, MAX_VERTICAL_SHAKE, type frameCombat } from './combat-camera';
 import { FLOOR, H, W } from './logic';
-import { PIXEL_EFFECTS, type PixelEffectId } from './pixel-effects';
+import { PIXEL_EFFECTS, PixelEffectPool, type PixelEffectId } from './pixel-effects';
 import { SPRITE_DENSITY } from './pixel-buf';
 import { RUNES, getWeaponVisualTier } from './forge';
 import { ATLAS_KEY } from './sprites';
@@ -38,13 +38,6 @@ interface Ring {
   maxLife: number;
   color: number;
   lineW: number;
-}
-
-interface PixelEffect {
-  sprite: Phaser.GameObjects.Image;
-  id: PixelEffectId;
-  elapsed: number;
-  duration: number;
 }
 
 interface V5SlashEffect {
@@ -156,60 +149,7 @@ export function shouldOverlayCosmeticSlash(kind: SlashKind): boolean {
   return kind === 'combo1' || kind === 'combo2' || kind === 'combo3' || kind === 'air' || kind === 'air2';
 }
 
-export function resolveWeaponSkillFx(
-  weapon: WeaponId,
-  kind: SlashKind,
-  route: ComboRoute = 'standard'
-): PixelEffectId {
-  const step = groundComboStep(kind);
-  if (step) return COMBO_ART[comboChain(weapon, route)[step - 1].motion].effect;
-  switch (kind) {
-    case 'air':
-    case 'air2':
-      return 'air-crescent';
-    case 'airPlunge':
-      return 'ground-slam';
-    case 'dashThrust':
-      return 'thrust';
-    case 'execute':
-      return 'hero-execute';
-    case 'parryCounter':
-      if (weapon === 'greatsword' || weapon === 'hammer') return 'heavy-cleave';
-      if (weapon === 'dualblades' || weapon === 'scythe') return 'double-slash';
-      return 'thrust';
-    case 'charge':
-      if (weapon === 'spear') return 'skill-dragon-lance';
-      if (weapon === 'greatsword' || weapon === 'hammer') return 'skill-armor-break';
-      if (weapon === 'dualblades') return 'double-slash';
-      if (weapon === 'scythe') return 'skill-scythe-reap';
-      if (weapon === 'bloodblade') return 'skill-blood-ritual';
-      return 'heavy-cleave';
-    case 'skill1':
-      if (weapon === 'sword') return 'skill-moon-wave';
-      if (weapon === 'greatsword' || weapon === 'hammer') return 'skill-armor-break';
-      if (weapon === 'dualblades') return 'skill-shadow-detonate';
-      if (weapon === 'spear') return 'dagger-flurry';
-      if (weapon === 'bloodblade') return 'skill-blood-ritual';
-      return 'skill-scythe-reap';
-    case 'skill2':
-      if (weapon === 'sword') return 'dagger-flurry';
-      if (weapon === 'greatsword' || weapon === 'hammer') return 'skill-quake';
-      if (weapon === 'dualblades') return 'skill-shadow-detonate';
-      if (weapon === 'spear') return 'spin-slash';
-      if (weapon === 'bloodblade') return 'skill-blood-ritual';
-      return 'skill-scythe-reap';
-    case 'ulti':
-      if (weapon === 'sword') return 'skill-moon-wave';
-      if (weapon === 'greatsword') return 'skill-quake';
-      if (weapon === 'hammer') return 'skill-thunder-slam';
-      if (weapon === 'dualblades') return 'dagger-flurry';
-      if (weapon === 'spear') return 'skill-dragon-lance';
-      if (weapon === 'bloodblade') return 'skill-blood-ritual';
-      return 'skill-scythe-reap';
-    default:
-      return weapon === 'spear' ? 'thrust' : 'sword-slash';
-  }
-}
+export { resolveWeaponSkillFx } from './combo-visuals';
 
 export class VfxManager {
   private backdrop: Phaser.GameObjects.Image;
@@ -234,8 +174,7 @@ export class VfxManager {
     x: 0, y: 0, vx: 0, vy: 0, life: 0, maxLife: 0, size: 0, color: 0, gravity: 0, bounce: false, addGlow: false,
   }));
   private rings: Ring[] = [];
-  private pixelEffects: PixelEffect[] = [];
-  private pixelEffectCursor = 0;
+  private pixelEffects: PixelEffectPool;
   private v5Slashes: V5SlashEffect[] = [];
   private v5SlashCursor = 0;
   private potionEffects = new Set<Phaser.GameObjects.Sprite>();
@@ -355,10 +294,8 @@ export class VfxManager {
       this.textPool.push({ text, active: false, vy: -40, life: 0, maxLife: 1, pop: false });
     }
 
-    for (let i = 0; i < PIXEL_EFFECT_POOL_SIZE; i++) {
-      const sprite = scene.add.image(0, 0, 'sword-slash', 0).setDepth(31).setVisible(false);
-      this.pixelEffects.push({ sprite, id: 'sword-slash', elapsed: 0, duration: 0 });
-    }
+    this.pixelEffects = new PixelEffectPool(PIXEL_EFFECT_POOL_SIZE,
+      () => scene.add.image(0, 0, 'sword-slash', 0).setDepth(31));
 
     for (let i = 0; i < V5_SLASH_POOL_SIZE; i++) {
       const texKey = scene.textures.exists('v5-slash-common') ? 'v5-slash-common' : 'sword-slash';
@@ -406,7 +343,7 @@ export class VfxManager {
     this.freeSparks.push(...this.sparks);
     this.sparks.length = 0;
     this.rings.length = 0;
-    for (const effect of this.pixelEffects) effect.sprite.setVisible(false);
+    this.pixelEffects.clear();
     for (const effect of this.v5Slashes) effect.sprite.setVisible(false);
     for (const effect of this.potionEffects) effect.destroy();
     this.potionEffects.clear();
@@ -585,35 +522,7 @@ export class VfxManager {
     cosmeticSkin?: CosmeticSkinId | null,
     skinId?: SkinId
   ) {
-    let scale = 1.24 * WEAPONS[weapon].slashScale;
-    const effect = resolveWeaponSkillFx(weapon, kind, route);
-    let angle = kind === 'air' ? 18 * dir : kind === 'air2' ? -22 * dir : 0;
-    const step = groundComboStep(kind);
-
-    if (step) {
-      const art = COMBO_ART[comboChain(weapon, route)[step - 1].motion];
-      scale *= art.scale * (step === 3 ? 1.08 : 1);
-      angle = art.angle * dir;
-    } else if (kind === 'airPlunge') {
-      scale = 0.86;
-      angle = 0;
-    } else if (kind === 'execute') {
-      scale = 1.02 * WEAPONS[weapon].slashScale;
-      angle = 0;
-    } else if (kind === 'charge') {
-      scale *= effect.startsWith('skill-') ? 0.72 : 1.12;
-      angle = 0;
-    } else if (kind === 'skill1') {
-      scale *= effect === 'skill-shadow-detonate' ? 0.56 : effect.startsWith('skill-') ? 0.78 : 1.08;
-      angle = 0;
-    } else if (kind === 'skill2') {
-      scale *= effect === 'skill-shadow-detonate' ? 0.6 : effect.startsWith('skill-') ? 0.8 : 1.08;
-      angle = 0;
-    } else if (kind === 'ulti') {
-      scale *= effect === 'skill-thunder-slam' || effect === 'skill-quake' ? 0.76 : effect.startsWith('skill-') ? 0.92 : 1.22;
-      angle = 0;
-    }
-
+    const { effect, scale, angle, step } = slashArt(weapon, kind, route, dir);
     const tint =
       kind === 'execute' && skinId
         ? SKINS[skinId].slashMidNum
@@ -658,22 +567,7 @@ export class VfxManager {
   }
 
   spawnPixelEffect(id: PixelEffectId, x: number, y: number, dir = 1, scale = 1, angle = 0, tint?: number, cooldown?: number) {
-    const effect = this.pixelEffects[this.pixelEffectCursor];
-    this.pixelEffectCursor = (this.pixelEffectCursor + 1) % this.pixelEffects.length;
-    const def = PIXEL_EFFECTS[id];
-    effect.id = id;
-    effect.elapsed = 0;
-    effect.duration = cooldown === undefined ? def.duration : Math.min(def.duration, Math.max(0, cooldown));
-    effect.sprite
-      .setTexture(id, 0)
-      .setOrigin(def.x / def.width, def.y / def.height)
-      .setPosition(x, y)
-      .setScale(dir * scale, scale)
-      .setAngle(angle)
-      .setAlpha(1)
-      .setVisible(true);
-    if (tint !== undefined) effect.sprite.setTint(tint);
-    else effect.sprite.clearTint();
+    this.pixelEffects.play(id, x, y, dir, scale, angle, tint, cooldown);
   }
 
   /** Visual only: each confirmed drink creates an independent one-shot world sprite. */
@@ -952,18 +846,7 @@ export class VfxManager {
       r.r = 8 + (r.maxR - 8) * (1 - Math.pow(1 - prog, 3));
     }
 
-    for (const effect of this.pixelEffects) {
-      if (!effect.sprite.visible) continue;
-      const def = PIXEL_EFFECTS[effect.id];
-      effect.elapsed += dt;
-      const phase = effect.duration <= 0 ? 1 : effect.elapsed / effect.duration;
-      if (phase >= 1) effect.sprite.setVisible(false);
-      else {
-        const frame = Math.floor(phase * def.frames);
-        if (Number(effect.sprite.frame.name) !== frame) effect.sprite.setFrame(frame);
-        effect.sprite.setAlpha(Math.min(1, (1 - phase) / 0.24));
-      }
-    }
+    this.pixelEffects.update(dt);
 
     for (const effect of this.v5Slashes) {
       if (!effect.sprite.visible) continue;

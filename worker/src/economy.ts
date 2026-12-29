@@ -83,6 +83,7 @@ export function replayMultiplier(replayIndex1Based: number): number {
 }
 
 export function computeStageReward(opts: {
+  stageIndex: number;
   isFirstClear: boolean;
   usedReplays: number;
   lastRefillAt: number;
@@ -96,8 +97,9 @@ export function computeStageReward(opts: {
   lastRefillAt: number;
 } {
   const rand = opts.randomInt ?? secureRandomInt;
+  const share = (total: number) => Math.floor(total / 15) + (opts.stageIndex < total % 15 ? 1 : 0);
   if (opts.isFirstClear) {
-    const baseXu = rand(FIRST_CLEAR_MIN, FIRST_CLEAR_MAX);
+    const baseXu = rand(share(FIRST_CLEAR_MIN), share(FIRST_CLEAR_MAX));
     return {
       xuAwarded: baseXu,
       baseXu,
@@ -109,7 +111,7 @@ export function computeStageReward(opts: {
   const refilled = refillReplayBucket(opts.usedReplays, opts.lastRefillAt, opts.nowMs);
   const nextUsed = refilled.usedReplays + 1;
   const multiplier = replayMultiplier(nextUsed);
-  const baseXu = rand(REPLAY_MIN, REPLAY_MAX);
+  const baseXu = rand(share(REPLAY_MIN), share(REPLAY_MAX));
   return {
     xuAwarded: Math.round(baseXu * multiplier),
     baseXu,

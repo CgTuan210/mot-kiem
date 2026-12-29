@@ -1,3 +1,4 @@
+import { bossArt, showActorArt } from '../character-art';
 import Phaser from 'phaser';
 import { BOSS_LIST, getBossMaxHp } from '../bosses';
 import { SPRITE_DENSITY } from '../pixel-buf';
@@ -300,7 +301,14 @@ export class CodexModal {
     this.container.add([this.bossPane, this.modesPane, this.settingsPane]);
   }
 
-  show(tab: CodexTab = 'bosses') {
+  show(tab: CodexTab = 'bosses', settingsOnly = false) {
+    for (const button of this.tabBtns) {
+      const visible = !settingsOnly || button.id === 'settings';
+      button.bg.setVisible(visible);
+      button.txt.setVisible(visible);
+      if (visible) button.bg.setInteractive({ useHandCursor: true });
+      else button.bg.disableInteractive();
+    }
     this.activeTab = tab;
     this.refresh();
     this.container.setVisible(true);
@@ -341,7 +349,7 @@ export class CodexModal {
     }
 
     const b = BOSS_LIST[this.selBossIdx];
-    this.bossPreview.setFrame(`boss_${b.id}_idle0`);
+    showActorArt(this.bossPreview, bossArt(b.id), 110);
     this.bossTitle.setText(b.name);
     this.bossMeta.setText(`${b.title}\nHP: ${getBossMaxHp(b.id)} • Phá thế: ${b.maxPosture} • ${b.phaseThresholds.length + 1} Giai đoạn\nSố chiêu: ${b.moves.length}`);
     this.bossDesc.setText(`Mô tả:\n${b.dossierDesc}`);

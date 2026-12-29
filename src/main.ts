@@ -1,10 +1,12 @@
+import { drawRoundButton, drawTouchDirections } from './ui/touch-buttons';
+import { bossArt, hideHeldWeapon, placeHeldWeapon, preloadCharacterArt, showActorArt, showHeroArt } from './character-art';
 import { preloadV5, filterV5 } from './art-v5';
 import { preloadPotions, registerPotionArt } from './potion-art';
-import { POTION_ART, V5_FIGHT_ART_SCALE, potionHudState, potionIconKey, type PotionId } from './potion-art-data';
+import { POTION_ART, potionHudState, potionIconKey, type PotionId } from './potion-art-data';
 import { V5_NPCS, V5_NPC_PORTRAITS } from './art-v5-data';
 import { ArtGallery } from './ui/art-gallery';
-import { ArtPilotRig, preloadArtPilot, swingAngle } from './art-pilot';
-import { COMBO_ART } from './combo-visuals';
+import { attackKind, attackPose, COMBO_ART, ENEMY_ATTACK_ART, startAttack, type AttackAnimation } from './combo-visuals';
+import { showProjectileArt } from './projectile-art';
 import { comboChain, groundComboStep, type ComboRoute } from './combos';
 import Phaser from 'phaser';
 import { gameViewport, renderViewport } from './viewport';
@@ -14,13 +16,12 @@ import { getBossConfig, getBossMove } from './bosses';
 import { frameCombat } from './combat-camera';
 import {
   ACTION_BUTTON_LIST,
-  DPAD_LEFT,
-  DPAD_RIGHT,
   resolveDpadDirection,
+  resolveActionButton,
+  keyboardCombatAction,
   type ActionBtnId,
   type TouchButtonDef,
 } from './controls';
-import { ENEMIES } from './enemies';
 import { MATERIALS, MATERIAL_LIST, RUNES } from './forge';
 import { HapticFeedback, initIosSystemUi } from './haptics';
 import {
@@ -40,6 +41,7 @@ import {
   step,
   swipeBox,
   useTonic,
+  type Game,
 } from './logic';
 import { BOSS_DIALOGUE } from './lobby';
 import { BOONS } from './boons';
@@ -59,7 +61,6 @@ import {
   isCharacterUnlocked,
   lockStarterCharacterAction,
   saveChronicle,
-  getAvailableSkillPoints,
   loadProgress,
   markTipSeenAction,
   recordBossRushClear,
@@ -71,6 +72,7 @@ import {
 } from './progress';
 import {
   buyCosmeticOnline,
+  claimStageClearOnline,
   buyEquipmentOnline,
   buyScytheOnline,
   clearSessionToken,
@@ -93,8 +95,6 @@ import {
   BOSS_ATLAS_KEY,
   PLAYER_SCALE,
   generateAllSprites,
-  type BossPose,
-  type EnemyPose,
   type PlayerPose,
 } from './sprites';
 import { STAGES, STORY_STAGES, buildBossRushSegments, getCampaignStage, trapWarning } from './stages';
@@ -102,6 +102,7 @@ import type {
   BoonId,
   BossId,
   Enemy,
+  EnemyKind,
   GameEvent,
   GameMode,
   Input,
@@ -166,14 +167,14 @@ if (typeof window !== 'undefined') {
 const fmtHp = (v: number) => (Number.isInteger(v) ? String(v) : v.toFixed(1));
 const MAP_REGION_WIDTH = 480;
 const MAP_WORLD_W = CHAPTERS.length * MAP_REGION_WIDTH;
-const FIGHT_SPRITE_SCALE = V5_FIGHT_ART_SCALE;
-const ATLAS_SPRITE_SCALE = FIGHT_SPRITE_SCALE / SPRITE_DENSITY;
 const MAP_NODE_POS = STORY_STAGES.map((_, i) => ({
   x: Math.floor(i / 3) * MAP_REGION_WIDTH + 88 + (i % 3) * 142,
   y: [222, 155, 201, 173, 222, 151, 205, 144, 187, 165, 218, 146, 215, 146, 204][i],
 }));
 const BOSS_RUSH_COUNT = buildBossRushSegments().length;
 
+
+const GROUND_PREVIEW_KINDS = ['combo1', 'combo2', 'combo3'] as const;
 
 class Fight extends Phaser.Scene {
   uiMode: 'menu' | 'lobby' | 'map' | 'play' = 'menu';
@@ -201,9 +202,8 @@ class Fight extends Phaser.Scene {
 
   playerSprite!: Phaser.GameObjects.Sprite;
   bossSprite!: Phaser.GameObjects.Sprite;
-  private pilotHero?: ArtPilotRig;
-  private pilotBoss?: ArtPilotRig;
-  private pilotSwingTime = -1;
+  private heldWeapon!: Phaser.GameObjects.Image;
+  private playerAttack?: AttackAnimation;
   private hitboxGfx!: Phaser.GameObjects.Graphics;
   private showHitboxes = (new URLSearchParams(window.location.search).get('hitboxes') ?? import.meta.env.VITE_ART_HITBOXES) === '1';
   savepointSprite!: Phaser.GameObjects.Sprite;
@@ -271,11 +271,17 @@ class Fight extends Phaser.Scene {
 
   // Main Menu elements
   menuContainer!: Phaser.GameObjects.Container;
-  private menuIntro!: Phaser.GameObjects.Container;
+  private titleActions!: Phaser.GameObjects.Container;
+  private titleHero!: Phaser.GameObjects.Sprite;
+  private titleWeapon!: Phaser.GameObjects.Image;
+  private titleShade!: Phaser.GameObjects.Rectangle;
+  private titleSettings!: Phaser.GameObjects.Container;
+  private titleHeroHeight = 164;
+  private equipmentOverlay!: Phaser.GameObjects.Container;
   private menuEquipment!: Phaser.GameObjects.Container;
   private menuBackdrop!: Phaser.GameObjects.Image;
   private menuHero!: Phaser.GameObjects.Sprite;
-  private menuHeroStand!: Phaser.GameObjects.Graphics;
+  private previewWeapon!: Phaser.GameObjects.Image;
   private menuFx!: Phaser.GameObjects.Image;
   private menuComboTime = -1;
   private menuComboRoute: ComboRoute = 'standard';
@@ -285,8 +291,6 @@ class Fight extends Phaser.Scene {
   private menuWeaponDetail!: Phaser.GameObjects.Text;
   private menuMapBg!: Phaser.GameObjects.Rectangle;
   private menuMapTxt!: Phaser.GameObjects.Text;
-  private menuSkillTxt!: Phaser.GameObjects.Text;
-  private menuForgeTxt!: Phaser.GameObjects.Text;
   menuSkinName!: Phaser.GameObjects.Text;
   menuSkinDesc!: Phaser.GameObjects.Text;
   menuWeaponCards: {
@@ -328,7 +332,10 @@ class Fight extends Phaser.Scene {
 
   // Quick Hero/Weapon Picker modal on World Map
   pickerContainer!: Phaser.GameObjects.Container;
+  private choosingStarter = false;
+  private scythePurchasePending = false;
   pickerHeroSprite!: Phaser.GameObjects.Sprite;
+  private pickerWeapon!: Phaser.GameObjects.Image;
   pickerSkinName!: Phaser.GameObjects.Text;
   pickerSkinDesc!: Phaser.GameObjects.Text;
   pickerWeaponCards: { id: WeaponId; bg: Phaser.GameObjects.Rectangle; title: Phaser.GameObjects.Text }[] = [];
@@ -352,6 +359,7 @@ class Fight extends Phaser.Scene {
   actionPointers = new Map<number, ActionBtnId | null>();
   touchUiVisible = false;
   private touchUiPreference: boolean | null = null;
+  private actionControls!: Phaser.GameObjects.Container;
   touchBtnVisuals: {
     def: TouchButtonDef;
     gfx: Phaser.GameObjects.Graphics;
@@ -385,8 +393,8 @@ class Fight extends Phaser.Scene {
   preload() {
     loadPixelEffects(this);
     preloadV5(this);
+    preloadCharacterArt(this);
     preloadPotions(this);
-    preloadArtPilot(this);
     this.load.image('east-village', new URL('./assets/east-village.webp', import.meta.url).href);
     this.load.image('sword-courtyard', new URL('./assets/sword-courtyard.webp', import.meta.url).href);
     this.load.spritesheet('weapon-cards', new URL('./assets/weapon-cards.webp', import.meta.url).href, { frameWidth: 128, frameHeight: 88 });
@@ -431,8 +439,7 @@ class Fight extends Phaser.Scene {
         .setScale(PLAYER_SCALE)
         .setDepth(15);
 
-      this.pilotHero = ArtPilotRig.load(this, 'knight', 16);
-      this.pilotBoss = ArtPilotRig.load(this, 'rust_knight', 12.5);
+      this.heldWeapon = this.add.image(0, 0, 'held-sword').setDepth(16).setVisible(false);
 
       for (let i = 0; i < 8; i++) {
         const tag = this.add
@@ -481,24 +488,8 @@ class Fight extends Phaser.Scene {
           this.progress = next;
           this.refreshMenu();
         },
-        onBuyCosmetic: (id) => {
-          this.sfx.checkpoint();
-          void buyCosmeticOnline(id).then((res) => {
-            if (!res?.ok) return;
-            this.progress = applyServerSyncAction(this.progress, { xu: res.xu });
-            this.refreshMenu();
-            this.artGallery.refresh();
-          });
-        },
-        onBuyEquipment: (kind, itemId) => {
-          this.sfx.checkpoint();
-          void buyEquipmentOnline(kind, itemId).then((res) => {
-            if (!res?.ok) return;
-            this.progress = applyServerSyncAction(this.progress, { xu: res.xu });
-            this.refreshMenu();
-            this.artGallery.refresh();
-          });
-        },
+        onBuyCosmetic: buyCosmeticOnline,
+        onBuyEquipment: buyEquipmentOnline,
         onClose: () => {
           this.refreshMenu();
         },
@@ -508,6 +499,10 @@ class Fight extends Phaser.Scene {
         this.sfx,
         (station) => this.interactInLobby(station),
         () => this.enterMenu(),
+        () => {
+          this.refreshMenu();
+          this.equipmentOverlay.setVisible(true);
+        },
         () => {
           if (isOnlineConfigured() && !getSessionToken()) {
             this.loginScreen.showLogin('Đăng nhập Telegram để vào sảnh online');
@@ -566,7 +561,11 @@ class Fight extends Phaser.Scene {
         const { depth } = obj as Phaser.GameObjects.GameObject & Phaser.GameObjects.Components.Depth;
         this.ignoreRecursive(depth >= 50 ? this.cameras.main : this.uiCamera, obj);
       }
-      for (const obj of this.children.getChildren()) this.setTextDensity(obj);
+      // Phaser's Canvas text renderer reads the source texture resolution created
+      // at construction, so changing the backing canvas afterward doubles text.
+      if (this.game.renderer.type === Phaser.WEBGL) {
+        for (const obj of this.children.getChildren()) this.setTextDensity(obj);
+      }
       this.resizeViewport();
       this.scale.on(Phaser.Scale.Events.RESIZE, this.resizeViewport, this);
       this.events.once(Phaser.Scenes.Events.SHUTDOWN, () => {
@@ -660,15 +659,6 @@ class Fight extends Phaser.Scene {
         this.refreshMenu();
         this.refreshWorldMap();
       },
-      onBuyScythe: () => {
-        this.sfx.checkpoint();
-        void buyScytheOnline().then((res) => {
-          if (!res?.ok) return;
-          this.progress = applyServerSyncAction(this.progress, { xu: res.xu });
-          this.refreshMenu();
-          this.forgeModal.refresh();
-        });
-      },
       onClose: () => {
         if (this.progress.unlockedWeapons.indexOf(this.selectedWeapon) === -1) {
           this.selectedWeapon = 'sword';
@@ -745,6 +735,7 @@ class Fight extends Phaser.Scene {
       starterCharacter: res.profile.starterCharacter,
       unlockedCharacters: res.profile.unlockedCharacters,
       cloudVersion: res.profile.saveVersion,
+      inventory: res.profile.inventory,
     });
     this.loginScreen.showLoading('Đồng bộ hoàn tất!', 1);
     await new Promise((resolve) => setTimeout(resolve, 260));
@@ -761,7 +752,7 @@ class Fight extends Phaser.Scene {
         this.boonModal?.visible ||
         this.storyDialogue?.visible ||
         this.audioMixer?.visible ||
-        this.pickerContainer?.visible || this.artGallery?.visible
+        this.pickerContainer?.visible || this.artGallery?.visible || this.equipmentOverlay?.visible
     );
   }
 
@@ -796,23 +787,17 @@ class Fight extends Phaser.Scene {
     const centerY = view.height / 2 - view.y;
     const artScale = Math.max(view.width / this.menuBackdrop.width, view.height / this.menuBackdrop.height);
     this.menuBackdrop.setScale(artScale).setPosition(centerX, view.height - view.y);
-    const heroY = view.portrait ? 344 : Math.min(398, view.height - view.y - this.menuBackdrop.displayHeight * 0.128);
-    this.menuHero.setY(heroY);
-    this.menuHeroStand.setY(heroY).setVisible(view.portrait);
-    this.menuFx.setPosition(this.menuHero.x + 27, heroY - 68);
-    if (view.portrait) {
-      const uiScale = Math.min(1.75, Math.max(1, (view.height - 56) / 788));
-      const top = centerY - 377 * uiScale;
-      this.menuIntro.setScale(uiScale).setPosition(centerX - 206 * uiScale, top);
-      this.menuEquipment.setScale(uiScale).setPosition(centerX - 593 * uiScale, top + 352 * uiScale);
-    } else {
-      this.menuIntro.setScale(1).setPosition(0, 0);
-      this.menuEquipment.setScale(1).setPosition(0, 0);
-    }
+    this.titleShade.setPosition(centerX, centerY).setSize(view.width, view.height);
+    const groundY = view.height - view.y - this.menuBackdrop.displayHeight * 0.128;
+    this.titleHero.setPosition(view.portrait ? centerX : centerX - 167,
+      view.portrait ? groundY : Math.min(398, groundY));
+    this.titleHeroHeight = view.portrait ? 252 : 164;
+    this.titleActions.setScale(view.portrait ? 1.9 : 1)
+      .setPosition(view.portrait ? centerX : centerX + 180, centerY + (view.portrait ? -130 : 6));
     this.lobby.resize(view);
     this.endingVista.resize(centerX, centerY, view.width, view.height);
     for (const container of [this.forgeModal.container, this.skillModal.container, this.codexModal.container,
-      this.boonModal.container, this.storyDialogue.container, this.audioMixer.container, this.pickerContainer]) {
+      this.boonModal.container, this.storyDialogue.container, this.audioMixer.container, this.pickerContainer, this.equipmentOverlay]) {
       const dim = container.first as Phaser.GameObjects.Rectangle;
       dim.setPosition(centerX, centerY).setSize(view.width, view.height);
     }
@@ -846,17 +831,17 @@ class Fight extends Phaser.Scene {
       ;
 
     this.pChargeTxt = this.add
-      .text(76, 57, '', { ...base, fontSize: '15px', fontStyle: 'bold', color: '#ffe066', strokeThickness: 3 })
+      .text(76, 57, '', { ...base, fontSize: '12px', fontStyle: 'bold', color: '#ffe066', strokeThickness: 2, wordWrap: { width: 126 } })
       .setDepth(52)
       ;
 
     this.pMetaTxt = this.add
-      .text(24, 76, '', { ...base, fontSize: '15px', fontStyle: 'bold', color: '#d8dee9', strokeThickness: 3 })
+      .text(24, 86, '', { ...base, fontSize: '13px', fontStyle: 'bold', color: '#d8dee9', strokeThickness: 2, wordWrap: { width: 181 } })
       .setDepth(52)
       ;
 
     this.comboTxt = this.add
-      .text(24, 102, '', { ...base, fontSize: '20px', fontStyle: 'bold', color: '#ffe066', strokeThickness: 4 })
+      .text(24, 132, '', { ...base, fontSize: '20px', fontStyle: 'bold', color: '#ffe066', strokeThickness: 4 })
       .setDepth(52)
       ;
 
@@ -882,11 +867,11 @@ class Fight extends Phaser.Scene {
       const t = this.add
         .text(x, y, label, {
           fontFamily: FONT,
-          fontSize: '15px',
+          fontSize: '12px',
           fontStyle: 'bold',
           color,
           backgroundColor: '#142129',
-          padding: { x: 7, y: 5 },
+          padding: { x: 5, y: 5 },
         })
         .setOrigin(1, 0)
         .setDepth(54)
@@ -900,12 +885,12 @@ class Fight extends Phaser.Scene {
     };
 
     this.muteTxt = makePill(W - 14, 56, 'ÂM: BẬT', '#e6d8b5', () => this.toggleMute());
-    this.uiBtnTxt = makePill(W - 76, 56, 'NÚT: TẮT', '#b8c4db', () => {
+    this.uiBtnTxt = makePill(W - 68, 56, 'NÚT: TẮT', '#b8c4db', () => {
       this.touchUiPreference = !this.touchUiVisible;
       this.setTouchUiVisible(this.touchUiPreference);
     });
-    this.mapBtnTxt = makePill(W - 141, 56, 'ẢI', '#92c8be', () => this.enterWorldMap());
-    this.menuBtnTxt = makePill(W - 177, 56, 'MENU', '#ffe066', () => this.enterMenu());
+    this.mapBtnTxt = makePill(W - 140, 56, 'ẢI', '#92c8be', () => this.enterWorldMap());
+    this.menuBtnTxt = makePill(W - 169, 56, 'MENU', '#ffe066', () => this.enterMenu());
 
     this.hintTxt = this.add
       .text(W / 2, H - 18, '', {
@@ -1029,11 +1014,12 @@ class Fight extends Phaser.Scene {
   private buildMenu() {
     this.menuBackdrop = this.add.image(W / 2, H, 'moon-shrine').setOrigin(0.5, 1).setDepth(45);
     this.menuContainer = this.add.container(0, 0).setDepth(70);
-    this.menuIntro = this.add.container(0, 0);
-    this.menuEquipment = this.add.container(0, 0);
-    this.menuContainer.add([this.menuIntro, this.menuEquipment]);
-    let group = this.menuIntro;
-    const add = (...items: Phaser.GameObjects.GameObject[]) => group.add(items);
+    this.titleActions = this.add.container(580, 231);
+    this.titleShade = this.add.rectangle(W / 2, H / 2, W, H, 0x05090f, 0.22);
+    this.titleHero = this.add.sprite(233, 375, ATLAS_KEY, 'p_knight_sword_idle0');
+    this.titleWeapon = this.add.image(0, 0, 'held-sword');
+    this.menuContainer.add([this.titleShade, this.titleHero, this.titleWeapon, this.titleActions]);
+
     const text = (x: number, y: number, value: string, size: number, color = '#eee2cc', bold = false) =>
       this.add.text(x, y, value, { fontFamily: FONT, fontSize: Math.round(size * 1.36) + 'px', color, fontStyle: bold ? 'bold' : '' });
     const button = (x: number, y: number, w: number, h: number, fill: number, rim: number, click: () => void) => {
@@ -1045,38 +1031,38 @@ class Fight extends Phaser.Scene {
       return bg;
     };
 
-    const title = this.add.text(43, 38, 'MỘT KIẾM', {
-      fontFamily: FONT,
-      fontSize: '76px',
-      fontStyle: 'bold',
-      color: '#f5e3ba',
-    }).setShadow(0, 3, '#090e12', 0, false, true);
-    add(title, this.add.rectangle(45, 110, 78, 2, 0xc29b65).setOrigin(0));
+    const title = text(0, -107, 'MỘT KIẾM', 51, '#f7e5c3', true).setOrigin(0.5)
+      .setShadow(0, 3, '#090e12', 4, false, true);
+    const rule = this.add.graphics();
+    rule.lineStyle(1, 0xd7ac73, 0.72).lineBetween(-93, -55, -13, -55).lineBetween(13, -55, 93, -55);
+    rule.fillStyle(0xe7bd84).fillPoints([{ x: -5, y: -55 }, { x: 0, y: -60 }, { x: 5, y: -55 }, { x: 0, y: -50 }], true);
+    this.menuMapBg = button(0, -1, 244, 48, 0xd8ac75, 0xffda9e, () => this.enterLobby());
+    this.menuMapTxt = text(0, -1, 'VÀO LÀNG', 16, '#1c1712', true).setOrigin(0.5);
+    this.menuContinueBg = button(0, -1, 244, 48, 0xd8ac75, 0xffda9e, () => this.resumeFromTitle());
+    this.menuContinueTxt = text(0, -1, 'TIẾP TỤC', 16, '#1c1712', true).setOrigin(0.5);
+    this.titleSettings = this.add.container(0, 91);
+    const settings = button(0, 0, 132, 38, 0x111923, 0x786a55, () => this.codexModal.show('settings', true));
+    settings.on('pointerover', () => settings.setStrokeStyle(1, 0xe7bd84));
+    settings.on('pointerout', () => settings.setStrokeStyle(1, 0x786a55));
+    this.titleSettings.add([settings, text(0, 0, 'Cài đặt', 12, '#ecddc2', true).setOrigin(0.5)]);
+    this.titleActions.add([title, rule, this.menuMapBg, this.menuMapTxt, this.menuContinueBg, this.menuContinueTxt, this.titleSettings]);
 
-    // Left vertical shortcut column (leaves hero and moon shrine unobstructed)
-    const mkSideBtn = (y: number, label: string, color: string, rim: number, click: () => void) => {
-      const bg = button(102, y, 118, 32, 0x0f1b22, rim, click);
-      const t = text(102, y, label, 11, color, true).setOrigin(0.5);
-      add(bg, t);
-      return t;
-    };
-    this.menuForgeTxt = mkSideBtn(148, 'LÒ RÈN', '#ffd43b', 0xc29b65, () => this.forgeModal.show());
-    this.menuSkillTxt = mkSideBtn(188, 'VÕ HỌC', '#66d9e8', 0x5c9eb0, () => this.skillModal.show());
-    mkSideBtn(228, 'HỒ SƠ BOSS', '#e599f7', 0x8d63a8, () => this.codexModal.show('bosses'));
-    mkSideBtn(268, 'LUYỆN TẬP', '#63e6be', 0x4f9a83, () => this.startMatch(0, false, 'training'));
-    mkSideBtn(308, 'BOSS RUSH', '#ffa94d', 0xb3743b, () => this.startMatch(0, false, 'bossRush'));
-    mkSideBtn(348, 'CÀI ĐẶT', '#cbd5e1', 0x5d6e7a, () => this.codexModal.show('settings'));
-
-    this.menuHeroStand = this.add.graphics({ x: 284, y: 369 }).setVisible(false);
-    this.menuHeroStand.fillStyle(0x0e1721, 0.9).fillEllipse(0, 4, 104, 14);
-    this.menuHeroStand.fillStyle(0x22343d).fillRect(-36, 1, 72, 4);
-    this.menuHeroStand.fillStyle(0x9a896c).fillRect(-31, 1, 63, 1.5);
-    this.menuHero = this.add.sprite(284, 369, ATLAS_KEY, 'p_knight_sword_idle0')
+    this.equipmentOverlay = this.add.container(0, 0).setDepth(82).setVisible(false);
+    const dim = this.add.rectangle(W / 2, H / 2, W, H, 0x05090f, 0.82).setInteractive();
+    dim.on('pointerdown', (_p: Phaser.Input.Pointer, _x: number, _y: number, event: Phaser.Types.Input.EventData) => event.stopPropagation());
+    this.menuEquipment = this.add.container(0, 0);
+    this.equipmentOverlay.add([dim, this.menuEquipment]);
+    const add = (...items: Phaser.GameObjects.GameObject[]) => this.menuEquipment.add(items);
+    const preview = this.add.graphics();
+    this.drawPanelFrame(preview, 32, 24, 372, 402, 0x5c5347, 0xc29b65);
+    preview.fillStyle(0xc29b65, 0.25).fillEllipse(217, 343, 180, 12);
+    this.menuHero = this.add.sprite(217, 343, ATLAS_KEY, 'p_knight_sword_idle0')
       .setOrigin(0.5, 0.94).setScale(PLAYER_SCALE * 2.28);
+    this.previewWeapon = this.add.image(217, 343, 'held-sword');
     this.menuFx = this.add.image(0, 0, 'sword-slash', 0).setVisible(false);
-    add(this.menuHeroStand, this.menuHero, this.menuFx);
+    const back = button(104, 54, 110, 32, 0x25323a, 0x786a55, () => this.closeEquipment());
+    add(preview, this.menuHero, this.previewWeapon, this.menuFx, back, text(104, 54, '‹  VỀ LÀNG', 10, '#eee2cc', true).setOrigin(0.5));
 
-    group = this.menuEquipment;
     const panel = this.add.graphics();
     this.drawPanelFrame(panel, 419, 24, 349, 402, 0x5c5347, 0xc29b65);
     panel.fillStyle(0x303a3c).fillRect(441, 74, 305, 1).fillRect(441, 146, 305, 1);
@@ -1085,7 +1071,7 @@ class Fight extends Phaser.Scene {
     add(inventory, text(700, 53, 'KHO ĐỒ', 12, '#ead5aa', true).setOrigin(0.5));
     add(text(441, 82, 'NHÂN VẬT', 10, '#bca17b', true).setLetterSpacing(1));
     this.menuSkinName = text(441, 98, '', 17, '#f4ead9', true);
-    this.menuSkinDesc = text(441, 122, '', 11, '#c6d8d1').setInteractive({ useHandCursor: true });
+    this.menuSkinDesc = text(441, 130, '', 11, '#c6d8d1').setInteractive({ useHandCursor: true });
     this.menuSkinDesc.on('pointerdown', (p: Phaser.Input.Pointer) => {
       p.event.stopPropagation();
       if (isCharacterUnlocked(this.progress, this.selectedSkin)) return;
@@ -1161,14 +1147,19 @@ class Fight extends Phaser.Scene {
     this.menuComboHint = text(593, 325, '', 9, '#9ebbb0').setOrigin(0.5);
     add(this.menuComboHint);
 
-    this.menuMapBg = button(593, 356, 305, 38, 0xd3aa71, 0xffda9e, () => this.enterLobby());
-    this.menuMapTxt = text(593, 356, 'VÀO SẢNH KIẾM   ›', 14, '#1c1712', true).setOrigin(0.5);
-    this.menuContinueBg = button(593, 398, 305, 32, 0x15272b, 0x4b7068, () => {
-      const checkpoint = this.progress.chronicleCheckpoint ?? this.progress.checkpoint;
-      if (checkpoint) this.startMatch(checkpoint.stageIndex, true, checkpoint.mode ?? 'story');
-    });
-    this.menuContinueTxt = text(593, 398, '', 12, '#a5daca', true).setOrigin(0.5);
-    add(this.menuMapBg, this.menuMapTxt, this.menuContinueBg, this.menuContinueTxt);
+  }
+
+  private closeEquipment() {
+    this.menuComboTime = -1;
+    this.menuFx.setVisible(false);
+    this.equipmentOverlay.setVisible(false);
+  }
+
+  private resumeFromTitle() {
+    const chronicle = this.progress.chronicleCheckpoint;
+    const checkpoint = chronicle ?? this.progress.checkpoint;
+    if (checkpoint) this.startMatch(checkpoint.stageIndex, true, chronicle ? 'chronicle' : checkpoint.mode ?? 'story');
+    else this.enterLobby();
   }
 
   private buildWorldMap() {
@@ -1502,7 +1493,8 @@ class Fight extends Phaser.Scene {
       this.refreshWorldMap();
     });
 
-    this.pickerContainer.add([dim, card, heading, this.pickerHeroSprite, prevBtn, nextBtn, this.pickerSkinName, this.pickerSkinDesc]);
+    this.pickerWeapon = this.add.image(0, 0, 'held-sword');
+    this.pickerContainer.add([dim, card, heading, this.pickerHeroSprite, this.pickerWeapon, prevBtn, nextBtn, this.pickerSkinName, this.pickerSkinDesc]);
 
     WEAPON_LIST.forEach((w, idx) => {
       const row = idx < 4 ? 0 : 1;
@@ -1539,11 +1531,20 @@ class Fight extends Phaser.Scene {
       .setStrokeStyle(2, 0x8ce99a, 1)
       .setInteractive({ useHandCursor: true });
     const closeTxt = this.add
-      .text(W / 2, 344, 'XONG', { fontFamily: FONT, fontSize: '17px', fontStyle: 'bold', color: '#ffffff' })
+      .text(W / 2, 344, 'XÁC NHẬN', { fontFamily: FONT, fontSize: '17px', fontStyle: 'bold', color: '#ffffff' })
       .setOrigin(0.5);
     closeBg.on('pointerdown', (p: Phaser.Input.Pointer) => {
       p.event.stopPropagation();
       this.pickerContainer.setVisible(false);
+      if (this.choosingStarter) {
+        this.choosingStarter = false;
+        const next = lockStarterCharacterAction(this.progress, this.selectedSkin);
+        if (next) {
+          this.progress = next;
+          void lockStarterOnline(this.selectedSkin);
+        }
+        this.enterLobby();
+      }
     });
     this.pickerContainer.add([closeBg, closeTxt]);
   }
@@ -1557,7 +1558,10 @@ class Fight extends Phaser.Scene {
         ? `${skin.passiveDesc} · ${this.progress.xu.toLocaleString('vi-VN')} Xu`
         : `Mở bằng ${CHARACTER_UNLOCK_XU.toLocaleString('vi-VN')} Xu (có ${this.progress.xu.toLocaleString('vi-VN')} Xu)`,
     );
-    this.pickerHeroSprite.setFrame(`p_${this.selectedSkin}_${this.selectedWeapon}_idle0`).setAlpha(unlockedChar ? 1 : 0.45);
+    showActorArt(this.pickerHeroSprite, `rig-${this.selectedSkin}`, 76);
+    this.pickerHeroSprite.setAlpha(unlockedChar ? 1 : 0.45);
+    const weapon = this.progress.unlockedWeapons.includes(this.selectedWeapon) ? this.selectedWeapon : 'sword';
+    placeHeldWeapon(this.pickerWeapon, this.pickerHeroSprite, this.selectedSkin, weapon);
     for (const c of this.pickerWeaponCards) {
       const unlocked = this.progress.unlockedWeapons.indexOf(c.id) !== -1;
       const active = c.id === this.selectedWeapon;
@@ -1592,7 +1596,10 @@ class Fight extends Phaser.Scene {
     const runeTxt = eqRune ? ` · ${RUNES[eqRune].name.replace('Phù Văn ', '')}` : '';
     this.menuWeaponDetail.setText(`Lực ${selected.comboDmg.join(' / ')}${runeTxt}`);
     const chain = comboChain(selected.id, this.menuComboRoute);
-    for (const [index, step] of this.menuComboSteps.entries()) step.setText(`${index + 1}. ${chain[index].name}`);
+    for (const [index, step] of this.menuComboSteps.entries()) {
+      step.setText(`${index + 1}. ${chain[index].name}`);
+      step.setScale(Math.min(1, 98 / step.width));
+    }
     for (const tab of this.menuComboTabs) {
       const active = tab.route === this.menuComboRoute;
       tab.bg.setFillStyle(active ? 0x31433c : 0x15242a).setStrokeStyle(1, active ? 0xe2ba77 : 0x485d57);
@@ -1614,19 +1621,15 @@ class Fight extends Phaser.Scene {
         .setColor(active ? '#fde5ba' : unlocked ? '#b9c8c0' : '#a88c95');
     }
 
-    const sp = getAvailableSkillPoints(this.progress);
-    this.menuSkillTxt?.setText(sp > 0 ? `VÕ HỌC (+${sp})` : 'VÕ HỌC');
-    this.menuForgeTxt?.setText(`LÒ RÈN (${this.progress.materials.ironShard}⚒)`);
-
     const cp = this.progress.chronicleCheckpoint ?? this.progress.checkpoint;
     const hasCp = Boolean(cp);
-    this.menuContinueBg.setVisible(hasCp).setY(356);
-    this.menuContinueBg.setFillStyle(0xd3aa71).setStrokeStyle(1, 0xffda9e);
-    this.menuContinueTxt.setVisible(hasCp).setY(356).setColor('#1c1712');
-    this.menuMapBg.setY(hasCp ? 396 : 374).setDisplaySize(305, hasCp ? 34 : 42);
-    this.menuMapBg.setFillStyle(hasCp ? 0x15272b : 0xd3aa71).setStrokeStyle(1, hasCp ? 0x4b7068 : 0xffda9e);
-    this.menuMapTxt.setY(hasCp ? 396 : 374).setColor(hasCp ? '#a5daca' : '#1c1712');
-    if (cp) this.menuContinueTxt.setText(`TIẾP TỤC ẢI ${cp.stageIndex + 1}   ›`);
+    this.titleSettings.setY(hasCp ? 99 : 60);
+    this.menuContinueBg.setVisible(hasCp);
+    this.menuContinueTxt.setVisible(hasCp);
+    if (cp) this.menuContinueTxt.setText(`TIẾP TỤC ẢI ${cp.stageIndex + 1}`);
+    this.menuMapBg.setY(hasCp ? 49 : -1).setDisplaySize(244, hasCp ? 36 : 48)
+      .setFillStyle(hasCp ? 0x111923 : 0xd8ac75).setStrokeStyle(1, hasCp ? 0x786a55 : 0xffda9e);
+    this.menuMapTxt.setY(hasCp ? 49 : -1).setColor(hasCp ? '#ecddc2' : '#1c1712');
   }
 
   private refreshWorldMap() {
@@ -1649,7 +1652,8 @@ class Fight extends Phaser.Scene {
     const chapter = storyChapter(stage.index);
     const isUnlocked = stage.index <= unlocked;
     this.mapHeroSprite.setPosition(pos.x, pos.y - 16)
-      .setFrame(`p_${story.hero ?? this.selectedSkin}_${this.selectedWeapon}_idle0`);
+      ;
+    showHeroArt(this.mapHeroSprite, story.hero ?? this.selectedSkin, 30);
     this.mapScrollX = Math.max(0, Math.min(MAP_WORLD_W - W, pos.x - W / 2));
     this.mapCardTitle.setText(`Ải ${stage.index + 1} · ${stage.name}`);
     this.mapCardSub.setText(`Chương ${Math.floor(stage.index / 3) + 1} · ${chapter.name} · Cấp đề nghị ${recommendedCharacterLevel(stage.index)}`).setColor(chapter.tint);
@@ -1682,6 +1686,7 @@ class Fight extends Phaser.Scene {
     this.vfx.resetCamera(this.cameras.main);
     this.progress = loadProgress();
     this.clearActiveTouches();
+    this.resetBuffers();
     this.hideBanner();
     this.forgeModal.hide();
     this.skillModal.hide();
@@ -1691,16 +1696,14 @@ class Fight extends Phaser.Scene {
     this.vfx.clearTransient();
     this.vfx.finishTransition();
     this.menuBackdrop.setVisible(mode !== 'lobby');
-    this.menuComboTime = -1;
-    this.menuFx.setVisible(false);
+    this.closeEquipment();
     this.menuContainer.setVisible(mode === 'menu');
     this.mapContainer.setVisible(mode === 'map');
     this.lobby.container.setVisible(mode === 'lobby');
     this.pickerContainer.setVisible(false);
     this.setHudVisible(false);
     this.bossSprite.setVisible(false);
-    this.pilotBoss?.hide();
-    this.pilotHero?.hide();
+    hideHeldWeapon(this.heldWeapon);
     this.hitboxGfx.clear();
     this.savepointSprite.setVisible(false);
     this.respawnVeil.setVisible(false);
@@ -1726,23 +1729,22 @@ class Fight extends Phaser.Scene {
   }
 
   private enterLobby() {
+    if (this.uiMode === 'menu' && !this.progress.starterCharacter && !this.progress.chronicle.hero) {
+      this.choosingStarter = true;
+      this.refreshQuickPicker();
+      this.pickerContainer.setVisible(true);
+      return;
+    }
     const rememberPosition = this.uiMode === 'map' && this.visitedLobby;
     this.enterNavigation('lobby');
-    if (!this.progress.starterCharacter) {
-      const starter = this.progress.chronicle.hero ?? this.selectedSkin;
-      const locked = lockStarterCharacterAction(this.progress, starter);
-      if (locked) {
-        this.progress = locked;
-        void lockStarterOnline(starter);
-      }
-    }
     if (!isCharacterUnlocked(this.progress, this.selectedSkin)) {
       this.selectedSkin = this.progress.starterCharacter ?? 'knight';
     }
     const story = this.progress.chronicle;
-    this.lobby.open(story, rememberPosition);
-    const lobbyWeapon = this.progress.unlockedWeapons.includes(this.selectedWeapon) ? this.selectedWeapon : 'sword';
-    this.onlineLobby.connect(this.onlineLobby.roomId, this.selectedSkin, lobbyWeapon);
+    const { skin, weapon } = this.lobbyLoadout();
+    this.lobby.open(story, rememberPosition, this.lobbyOptions(skin, weapon));
+    this.actionControls.setVisible(true);
+    this.onlineLobby.connect(this.onlineLobby.roomId, skin, weapon);
     this.visitedLobby = true;
     if (story.pendingChapterChoice !== null && story.cleared.includes(STORY_BEATS[story.pendingChapterChoice].id)) {
       this.finalSpeechShown = false;
@@ -1750,6 +1752,24 @@ class Fight extends Phaser.Scene {
     } else if (reunionUnlocked(story) && !story.endings.includes('reunion')) {
       this.showEnding('reunion');
     }
+  }
+
+  private lobbyLoadout() {
+    const skin = isCharacterUnlocked(this.progress, this.selectedSkin)
+      ? this.selectedSkin : this.progress.starterCharacter ?? this.progress.chronicle.hero ?? 'knight';
+    const weapon = this.progress.unlockedWeapons.includes(this.selectedWeapon) ? this.selectedWeapon : 'sword';
+    return { skin, weapon } as const;
+  }
+
+  private lobbyOptions(skin: SkinId, weapon: WeaponId) {
+    return {
+      skin, weapon, unlockedSkills: this.progress.unlockedSkills,
+      weaponLevel: this.progress.weaponLevels[weapon],
+      masteryXp: this.progress.weaponMastery[weapon],
+      equippedRune: this.progress.equippedRunes[weapon],
+      weaponBranch: this.progress.weaponBranches[weapon],
+      noHitstop: this.progress.hudSettings.noHitstop,
+    };
   }
 
   private storeStory(story: StoryProgress, checkpoint?: SavedCheckpoint | null) {
@@ -1760,7 +1780,6 @@ class Fight extends Phaser.Scene {
 
   private talk(pages: readonly DialoguePage[], after?: () => void) {
     this.clearActiveTouches();
-    this.lobby.clearTouch();
     this.resetBuffers();
     this.storyDialogue.open(pages.map(page => {
       const texture = V5_NPC_PORTRAITS[page.name];
@@ -1808,7 +1827,7 @@ class Fight extends Phaser.Scene {
         return;
       case 'skills':
         this.talk([{ name, voice: 'master', line: chapters === 0 ? OPENING_LINE : 'Làng đã có thêm ánh đèn. Khi mỏi tay, trở về sân tập.',
-          portrait: { texture: ATLAS_KEY, frame: 'lobby_skills' },
+          portrait: { texture: 'villager-skills' },
           choices: [{ label: 'Học võ', choose: () => this.skillModal.show() },
             { label: 'Luyện tập', choose: () => this.startMatch(0, false, 'training') },
             { label: 'Rời đi', choose: () => {} }] }]);
@@ -1822,7 +1841,7 @@ class Fight extends Phaser.Scene {
           this.talk([{ name, voice: 'smith', line: 'Đặt quặng tổ lên đe. Lần này hai ta cùng rèn.' }]);
         } });
         choices.push({ label: 'Rời đi', choose: () => {} });
-        this.talk([{ name, voice: 'smith', portrait: { texture: ATLAS_KEY, frame: 'lobby_forge' },
+        this.talk([{ name, voice: 'smith', portrait: { texture: 'villager-forge' },
           line: s.ancestralSword ? 'Kiếm đã nối bằng quặng tổ.' : s.smith === 'spare' ? 'Ta trở về để giữ lửa lò.' :
             chapters === 3 ? 'Nếu về mỏ, nhìn kỹ thứ còn sót lại trên đe.' : 'Đặt kiếm lên đe. Ta xem lưỡi trước.',
           choices }]);
@@ -1834,25 +1853,10 @@ class Fight extends Phaser.Scene {
         const line = station.id === 'man' ? (s.endings.includes('reunion') ? 'Con về rồi. Chén của con ở đây.' :
           chapters >= 5 ? 'Mẹ vẫn để sẵn một chén, mong có ngày con về.' : 'Ngồi xuống uống ngụm nước đã.') :
           chapters >= 4 ? 'Ta giữ gùi cạnh cửa. Những món trong đó phải về đúng người.' : 'Đường trên núi dài. Mang theo chút thuốc.';
-        const choices: DialogueOption[] = [];
+        const choices: DialogueOption[] = station.id === 'merchant'
+          ? [{ label: 'Mở cửa hàng', choose: () => this.artGallery.show(true) }] : [];
         if (station.id === 'merchant' && canBuyScythe(this.progress)) {
-          choices.push({ label: 'Mua Liềm Hắc Nguyệt · 200.000 Xu', choose: () => {
-            const next = buyScytheAction(this.progress);
-            if (!next) {
-              this.sfx.uiClick();
-              this.talk([{ name, voice: 'default', line: `Cần 200.000 Xu (hiện có ${this.progress.xu.toLocaleString('vi-VN')} Xu).` }]);
-              return;
-            }
-            this.progress = next;
-            this.sfx.checkpoint();
-            this.refreshMenu();
-            void buyScytheOnline().then((res) => {
-              if (!res?.ok) return;
-              this.progress = applyServerSyncAction(this.progress, { xu: res.xu });
-              this.refreshMenu();
-            });
-            this.talk([{ name, voice: 'default', line: 'Liềm Hắc Nguyệt đã thuộc về ngươi. Độc của nó xuyên mọi lớp giáp.' }]);
-          } });
+          choices.push({ label: 'Mua Liềm Hắc Nguyệt · 200.000 Xu', choose: () => { void this.buyMerchantScythe(name); } });
         }
         if (exchangeTonic(s, true) !== s) choices.push({ label: 'Mua · 4 Xu', choose: () => {
           this.storeStory(exchangeTonic(s, true));
@@ -1934,7 +1938,7 @@ class Fight extends Phaser.Scene {
         pages.push({ name, line: chapters < 3 ? 'Những hàng dưới còn phủ rêu.' :
           `${s.lanterns === 'release' ? 'Đèn đã được thả.' : 'Còn một lựa chọn ở Chính điện.'} ${s.smith === 'spare' ? 'Lò rèn còn lửa.' : 'Còn một lựa chọn ở Miệng lò.'}` });
         if (chapters >= 4 && s.hero) pages.push({ name, line: HIDDEN_REQUIREMENT[s.hero] });
-        const choices = [{ label: 'Mở hồ sơ Boss', choose: () => this.codexModal.show('bosses') }];
+        const choices: DialogueOption[] = [{ label: 'Hồ sơ Boss & thử thách', choose: () => this.codexModal.show('bosses') }];
         if (s.endings.length) choices.push({ label: 'Vực Quên · NG+', choose: () => this.startMatch(0, false, 'chronicleNgPlus') });
         choices.push({ label: 'Rời đi', choose: () => {} });
         if (reunionUnlocked(s)) {
@@ -1944,6 +1948,32 @@ class Fight extends Phaser.Scene {
         this.talk(pages);
         return;
       }
+    }
+  }
+
+  private async buyMerchantScythe(name: string) {
+    if (this.scythePurchasePending) return;
+    this.scythePurchasePending = true;
+    try {
+      let next: ProgressData | null;
+      if (isOnlineConfigured() && getSessionToken()) {
+        const result = await buyScytheOnline();
+        const progress = loadProgress();
+        next = result?.ok ? applyServerSyncAction({
+          ...progress,
+          unlockedWeapons: Array.from(new Set([...progress.unlockedWeapons, 'scythe' as const])),
+        }, { xu: result.xu }) : null;
+      } else next = buyScytheAction(this.progress);
+      if (next) {
+        this.progress = next;
+        this.sfx.checkpoint();
+        this.refreshMenu();
+      }
+      if (this.uiMode === 'lobby') this.talk([{ name, line: next
+        ? 'Liềm Hắc Nguyệt đã vào Kho Đồ.'
+        : 'Chưa mua được Liềm. Cần qua Chương 1 và đủ 200.000 Xu.' }]);
+    } finally {
+      this.scythePurchasePending = false;
     }
   }
 
@@ -1978,13 +2008,13 @@ class Fight extends Phaser.Scene {
     const beat = STORY_BEATS[this.g.stageIndex];
     if (!beat.quote || !beat.boss) return;
     this.talk([{ name: beat.bossName ?? '', line: beat.quote, voice: beat.boss === 'sword_spirit' ? 'suong' : 'lord',
-      portrait: { texture: BOSS_ATLAS_KEY, frame: `boss_${beat.boss}_idle0` } }]);
+      portrait: { texture: bossArt(beat.boss) } }]);
   }
 
   private showFinalRecognition(after?: () => void) {
     this.finalSpeechShown = true;
     this.talk(FINAL_RECOGNITION.map((line) => ({ name: 'Chúa Tể', line, voice: 'lord',
-      portrait: { texture: BOSS_ATLAS_KEY, frame: 'boss_dark_lord_idle0' } })), after);
+      portrait: { texture: bossArt('dark_lord') } })), after);
   }
 
   private finishStoryScene(index = this.g.stageIndex) {
@@ -2138,15 +2168,9 @@ class Fight extends Phaser.Scene {
     const x = this.escortX || from;
     const moving = Math.abs(x - from) > 0.05;
     const pose = moving ? `run${Math.floor(this.animTime * 8) % 4}` : `idle${Math.floor(this.animTime * 2) % 2}`;
-    const frame = `p_${escort ? 'knight' : 'rogue'}_sword_${pose}`;
-    if (lantern) {
-      if (this.storyCompanion.texture.key !== V5_NPCS.den) this.storyCompanion.setTexture(V5_NPCS.den);
-      this.storyCompanion.setOrigin(0.5, 1).setScale(43 / 39).clearTint();
-    } else {
-      if (this.storyCompanion.texture.key !== ATLAS_KEY) this.storyCompanion.setTexture(ATLAS_KEY, frame);
-      else if (this.storyCompanion.frame.name !== frame) this.storyCompanion.setFrame(frame);
-      this.storyCompanion.setOrigin(0.5, 0.94).setScale(PLAYER_SCALE * 0.74).clearTint();
-    }
+    showActorArt(this.storyCompanion,
+      lantern ? V5_NPCS.den : escort ? 'villager-herbalist' : 'villager-wanderer', lantern ? 43 : 49);
+    this.storyCompanion.clearTint();
     this.storyCompanion.setAlpha(1).setPosition(x, lantern ? FLOOR - 5 + Math.sin(this.animTime * 4) * 3 : FLOOR)
       .setFlipX(p.x < x);
   }
@@ -2156,6 +2180,18 @@ class Fight extends Phaser.Scene {
   setSelectedPotion(id: PotionId) {
     this.selectedPotion = id;
     for (const entry of this.touchBtnVisuals) if (entry.def.id === 'tonic') entry.drawKey = undefined;
+  }
+
+  private useActionTonic() {
+    if (this.uiMode !== 'lobby') {
+      this.drinkTonic();
+      return;
+    }
+    const blockHeld = this.isBlockingByTouch() || this.blockTapT > 0 ||
+      Boolean(this.keys && (this.keys.L.isDown || this.keys.S.isDown || this.keys.DOWN.isDown));
+    if (this.selectedPotion !== 'heal' || !this.lobby.drinkPracticeTonic(blockHeld)) {
+      this.tonicShakeUntil = this.animTime + 0.18;
+    }
   }
 
   private drinkTonic() {
@@ -2308,8 +2344,10 @@ class Fight extends Phaser.Scene {
     this.vfx.clearTransient();
     this.vfx.resetStage(runMode === 'bossRush' ? getBossConfig(this.g.b.id).biome : getCampaignStage(this.g.stageIndex, this.g.mode).biome);
     this.lobby.container.setVisible(false);
+    this.closeEquipment();
     this.menuBackdrop.setVisible(false);
     this.menuContainer.setVisible(false);
+    hideHeldWeapon(this.heldWeapon);
     this.mapContainer.setVisible(false);
     this.pickerContainer.setVisible(false);
     this.respawnVeil.setVisible(false);
@@ -2360,11 +2398,7 @@ class Fight extends Phaser.Scene {
       this.tipTxt.setVisible(false);
       this.trainingStrip.setVisible(false);
     }
-    for (const entry of this.touchBtnVisuals) {
-      entry.gfx.setVisible(v && this.touchUiVisible);
-      entry.label.setVisible(v && this.touchUiVisible);
-      entry.icon?.setVisible(v && this.touchUiVisible);
-    }
+    this.actionControls.setVisible(v && this.touchUiVisible);
   }
 
   private forAllEnemySprites(fn: (s: Phaser.GameObjects.Sprite) => void) {
@@ -2384,7 +2418,6 @@ class Fight extends Phaser.Scene {
   }
 
   private clearActiveTouches() {
-    this.lobby?.clearTouch();
     this.movePointerId = null;
     this.slashTouchPointerId = null;
     this.slashHeldT = 0;
@@ -2410,17 +2443,7 @@ class Fight extends Phaser.Scene {
   }
 
   private resolveScaledActionButton(x: number, y: number, pad = 9): ActionBtnId | null {
-    const s = this.progress.hudSettings.btnScale || 1;
-    let best: ActionBtnId | null = null;
-    let bestDist = Infinity;
-    for (const btn of ACTION_BUTTON_LIST) {
-      const d = Math.hypot(x - btn.cx, y - btn.cy);
-      if (d <= btn.r * s + pad && d < bestDist) {
-        bestDist = d;
-        best = btn.id;
-      }
-    }
-    return best;
+    return resolveActionButton(x, y, pad, this.progress.hudSettings.btnScale || 1);
   }
 
   private isBlockingByTouch(): boolean {
@@ -2431,19 +2454,20 @@ class Fight extends Phaser.Scene {
   }
 
   private fireActionEnter(btnId: ActionBtnId) {
-    if (this.uiMode !== 'play' || this.isAnyModalOpen()) return;
-    if (this.g.state === 'won' || this.g.state === 'lost') {
+    if ((this.uiMode !== 'play' && this.uiMode !== 'lobby') || this.isAnyModalOpen()) return;
+    if (this.uiMode === 'play' && (this.g.state === 'won' || this.g.state === 'lost')) {
       this.tryAdvanceEndState();
       return;
     }
+    const game = this.uiMode === 'lobby' ? this.lobby.practice : this.g;
     if (btnId === 'slash') this.slashBufT = 0.12;
     else if (btnId === 'block') this.blockTapT = 0.12;
     else if (btnId === 'jump') this.jumpBufT = 0.12;
-    else if (btnId === 'dash') this.queuedDash = this.touchMove || this.g.p.face;
+    else if (btnId === 'dash') this.queuedDash = this.combatDirection() || game.p.face;
     else if (btnId === 'skill1') this.skill1BufT = 0.14;
     else if (btnId === 'skill2') this.skill2BufT = 0.14;
     else if (btnId === 'ulti') this.ultiBufT = 0.16;
-    else if (btnId === 'tonic') this.drinkTonic();
+    else if (btnId === 'tonic') this.useActionTonic();
   }
 
   private buildInput() {
@@ -2471,30 +2495,40 @@ class Fight extends Phaser.Scene {
       }
       if (e.code === 'Escape' && this.audioMixer.visible) this.audioMixer.hide();
       if (this.artGallery.visible) { if (e.code === 'Escape') this.artGallery.hide(); return; }
+      if (this.equipmentOverlay.visible && e.code === 'Escape' && !this.forgeModal.visible) {
+        this.closeEquipment();
+        return;
+      }
       if (this.isAnyModalOpen()) return;
       if (e.code === 'KeyP' && this.uiMode === 'play') this.interactInStage();
-      if (e.code === 'KeyC' && this.uiMode === 'play') this.drinkTonic();
-      if (e.code === 'Enter' && this.uiMode === 'play') this.tryAdvanceEndState();
+      if (this.uiMode === 'play' && (this.g.state === 'won' || this.g.state === 'lost') &&
+          ['Enter', 'Space', 'KeyJ'].includes(e.code)) {
+        this.tryAdvanceEndState();
+        return;
+      }
       if (e.code === 'KeyR' && this.uiMode === 'play') this.restartCurrentStage();
       if (this.uiMode === 'menu' && (e.code === 'Enter' || e.code === 'Space')) {
-        this.enterLobby();
-      } else if (this.uiMode === 'lobby' && (e.code === 'KeyE' || e.code === 'Enter')) {
+        this.resumeFromTitle();
+      } else if (this.uiMode === 'lobby' && (e.code === 'KeyP' || e.code === 'Enter')) {
         this.lobby.interact((station) => this.interactInLobby(station));
       } else if (this.uiMode === 'map' && (e.code === 'Enter' || e.code === 'Space')) {
         if (this.selectedStage <= unlockIndex(this.progress.chronicle)) this.startMatch(this.selectedStage, false, 'chronicle');
+      } else if (this.uiMode === 'play' || this.uiMode === 'lobby') {
+        const action = keyboardCombatAction(e.code, this.uiMode === 'lobby');
+        if (action) this.fireActionEnter(action);
       }
     });
 
     this.input.on('pointerdown', (p: Phaser.Input.Pointer) => {
-      if (this.uiMode !== 'play' || this.isAnyModalOpen()) return;
-      if (this.g.state === 'won' || this.g.state === 'lost') {
+      if ((this.uiMode !== 'play' && this.uiMode !== 'lobby') || this.isAnyModalOpen()) return;
+      if (this.uiMode === 'play' && (this.g.state === 'won' || this.g.state === 'lost')) {
         this.tryAdvanceEndState();
         return;
       }
-      if (p.wasTouch && !this.touchUiVisible && this.touchUiPreference === null) {
+      if (this.uiMode === 'play' && p.wasTouch && !this.touchUiVisible && this.touchUiPreference === null) {
         this.setTouchUiVisible(true);
       }
-      if (!this.touchUiVisible) return;
+      if (this.uiMode === 'play' && !this.touchUiVisible) return;
 
       const { x, y } = this.inputPoint(p);
       const dir = resolveDpadDirection(x, y);
@@ -2519,7 +2553,7 @@ class Fight extends Phaser.Scene {
         this.mapScrollX = Math.max(0, Math.min(MAP_WORLD_W - W, this.mapDragScrollStart - dx));
         return;
       }
-      if (this.uiMode !== 'play' || this.isAnyModalOpen()) return;
+      if ((this.uiMode !== 'play' && this.uiMode !== 'lobby') || this.isAnyModalOpen()) return;
       const { x, y } = this.inputPoint(p);
       if (p.id === this.movePointerId) {
         const dir = resolveDpadDirection(x, y);
@@ -2564,6 +2598,7 @@ class Fight extends Phaser.Scene {
   }
 
   private buildTouchControls() {
+    this.actionControls = this.add.container(0, 0).setDepth(74).setVisible(false);
     for (const def of ACTION_BUTTON_LIST) {
       const gfx = this.add.graphics().setDepth(55);
       const label = this.add
@@ -2582,6 +2617,8 @@ class Fight extends Phaser.Scene {
         ? this.add.image(def.cx, def.cy - 5, potionIconKey(this.selectedPotion))
           .setOrigin(0.5).setDepth(55.5).setScale(POTION_ART.scale).setVisible(false)
         : undefined;
+      this.actionControls.add(icon ? [gfx, icon, label] : [gfx, label]);
+      icon?.setVisible(true);
       this.touchBtnVisuals.push({ def, gfx, label, icon, pressed: false, scale: 1 });
     }
 
@@ -2597,12 +2634,7 @@ class Fight extends Phaser.Scene {
       this.resetBuffers();
     }
     this.touchUiVisible = v;
-    const show = v && this.uiMode === 'play';
-    for (const entry of this.touchBtnVisuals) {
-      entry.gfx.setVisible(show);
-      entry.label.setVisible(show);
-      entry.icon?.setVisible(show);
-    }
+    this.actionControls.setVisible(this.uiMode === 'lobby' || (v && this.uiMode === 'play'));
     this.setTextIfChanged(this.uiBtnTxt, v ? 'NÚT: BẬT' : 'NÚT: TẮT', v ? '#ffe066' : '#b8c4db');
     this.setTextIfChanged(
       this.hintTxt,
@@ -2642,7 +2674,7 @@ class Fight extends Phaser.Scene {
   }
 
   private syncTrailsToCurrent() {
-    this.pilotSwingTime = -1;
+    this.playerAttack = undefined;
     this.landingT = 0;
     this.capeLagX = this.g.p.x;
     this.wasGrounded = this.g.p.y >= FLOOR || Boolean(this.g.p.onPlatform);
@@ -2720,9 +2752,17 @@ class Fight extends Phaser.Scene {
     this.bannerSub.setVisible(false);
   }
 
+  private combatDirection(): -1 | 0 | 1 {
+    const keys = this.keys;
+    if (keys?.A.isDown || keys?.LEFT.isDown) return -1;
+    if (keys?.D.isDown || keys?.RIGHT.isDown) return 1;
+    return this.touchMove;
+  }
+
   private readInput(dt: number, frozen: boolean): Input {
     const k = this.keys;
-    const just = Phaser.Input.Keyboard.JustDown;
+    const lobby = this.uiMode === 'lobby';
+    const blockKey = k ? k.L.isDown || k.S.isDown || k.DOWN.isDown || (!lobby && k.SHIFT.isDown) : false;
 
     if (!frozen) {
       this.slashBufT = Math.max(0, this.slashBufT - dt);
@@ -2734,23 +2774,8 @@ class Fight extends Phaser.Scene {
       this.chargeReleaseBufT = Math.max(0, this.chargeReleaseBufT - dt);
     }
 
-    const move: -1 | 0 | 1 =
-      k && (k.A.isDown || k.LEFT.isDown)
-        ? -1
-        : k && (k.D.isDown || k.RIGHT.isDown)
-          ? 1
-          : this.touchMove;
+    const move = this.combatDirection();
     this.lastMove = move;
-
-    if (k && !this.isAnyModalOpen()) {
-      if (just(k.SPACE) || just(k.W) || just(k.UP)) this.jumpBufT = 0.12;
-      if (just(k.J) || just(k.Z)) this.slashBufT = 0.12;
-      if (just(k.K) || just(k.X)) this.queuedDash = move || this.g.p.face;
-      if (just(k.L) || just(k.S) || just(k.DOWN) || just(k.SHIFT)) this.blockTapT = 0.12;
-      if (just(k.U) || just(k.Q)) this.skill1BufT = 0.14;
-      if (just(k.I) || just(k.E)) this.skill2BufT = 0.14;
-      if (just(k.O) || just(k.F)) this.ultiBufT = 0.16;
-    }
 
     const keyHold = Boolean(k && (k.J.isDown || k.Z.isDown));
     const touchHold = this.slashTouchPointerId !== null;
@@ -2768,20 +2793,13 @@ class Fight extends Phaser.Scene {
     const chargeRelease = this.chargeReleaseBufT > 0;
 
     const block =
-      (k ? k.L.isDown || k.S.isDown || k.DOWN.isDown || k.SHIFT.isDown : false) ||
+      blockKey ||
       this.isBlockingByTouch() ||
       this.blockTapT > 0;
 
-    if (
-      k &&
-      (this.g.state === 'won' || this.g.state === 'lost') &&
-      (just(k.ENTER) || just(k.SPACE) || just(k.J))
-    ) {
-      this.tryAdvanceEndState();
-    }
-
     return {
       move,
+      sprint: lobby && (Boolean(k?.SHIFT.isDown) || this.lobby.runningByTouch),
       jump: this.jumpBufT > 0,
       dash: this.queuedDash,
       slash: this.slashBufT > 0,
@@ -2792,6 +2810,31 @@ class Fight extends Phaser.Scene {
       skill2: this.skill2BufT > 0,
       ulti: this.ultiBufT > 0,
     };
+  }
+
+  private stepWithInput(game: Game, dt: number, paused: boolean) {
+    if (paused) {
+      this.clearActiveTouches();
+      this.resetBuffers();
+      this.lastMove = 0;
+      return [];
+    }
+    const frozen = game.freeze > 0 || game.state === 'boonPick';
+    const input = this.readInput(dt, frozen);
+    if (game === this.g) game.captureHitboxes = this.showHitboxes;
+    const events = step(game, input, dt);
+    if (!frozen) {
+      this.queuedDash = 0;
+      if (game.p.vy < 0) this.jumpBufT = 0;
+      for (const event of events) {
+        if (event.type === 'slash' || event.type === 'execute') this.slashBufT = 0;
+        if (event.slashKind === 'charge') this.chargeReleaseBufT = 0;
+        if (event.type === 'skill1') this.skill1BufT = 0;
+        if (event.type === 'skill2') this.skill2BufT = 0;
+        if (event.type === 'ulti') this.ultiBufT = 0;
+      }
+    }
+    return events;
   }
 
   private handleEvents(events: GameEvent[]) {
@@ -2820,14 +2863,13 @@ class Fight extends Phaser.Scene {
       const ey = e.y ?? b.y - b.h * 0.5;
       const dir = e.dir ?? p.face;
 
-      if (this.pilotHero && ['slash', 'skill1', 'skill2', 'ulti', 'execute'].includes(e.type)) {
-        this.pilotSwingTime = this.animTime;
-      }
+      const kind = attackKind(e);
+      if (kind) this.playerAttack = startAttack(this.g.weaponId, kind, e.comboRoute ?? 'standard', dir < 0 ? -1 : 1, this.animTime, p.slashT);
       switch (e.type) {
         case 'slash': {
           const sk = e.slashKind ?? 'combo1';
           this.sfx.slash(this.g.weaponId, sk);
-          this.vfx.spawnSlash(p.x + dir * 10, p.y + 2, dir, this.g.weaponId, sk, rune, this.g.weaponLevel, e.comboRoute, p.slashCd, this.progress.equippedCosmetic, this.g.skinId);
+          this.vfx.spawnSlash(e.x ?? p.x + dir * 10, p.y + 2, dir, this.g.weaponId, sk, rune, this.g.weaponLevel, e.comboRoute, p.slashCd, this.progress.equippedCosmetic, this.g.skinId);
           if (e.comboBeat === 3 || (e.comboBeat === 1 && e.comboRoute === 'advance')) {
             const move = comboChain(weapon.id, e.comboRoute ?? 'standard')[e.comboBeat - 1];
             this.vfx.spawnText(p.x, p.y - 69, move.name, weapon.accentHex, 15, true, 0.55);
@@ -2855,7 +2897,7 @@ class Fight extends Phaser.Scene {
           const sk = e.type;
           this.sfx.skill(this.g.weaponId);
           this.haptics.hit(this.g.stageIndex, sk);
-          this.vfx.spawnSlash(p.x + p.face * 12, p.y + 2, p.face, this.g.weaponId, sk, rune, this.g.weaponLevel, 'standard', undefined, this.progress.equippedCosmetic, this.g.skinId);
+          this.vfx.spawnSlash(e.x ?? p.x + dir * 12, p.y + 2, dir, this.g.weaponId, sk, rune, this.g.weaponLevel, 'standard', undefined, this.progress.equippedCosmetic, this.g.skinId);
           this.vfx.spawnGhost(this.playerSprite, weapon.accentNum, 0.5, 0.18);
           this.vfx.addCameraPunch(dir * 5, 0, 0.28, 0.015);
           const sName = sk === 'skill1' ? weapon.skill1.name : weapon.skill2.name;
@@ -3269,6 +3311,8 @@ class Fight extends Phaser.Scene {
           break;
         }
         case 'gateOpen': {
+          this.tipT = 0;
+          this.tipTxt.setVisible(false);
           this.sfx.portalOpen();
           this.haptics.perfectBlock();
           const gateBiome = this.g.mode === 'bossRush' ? getBossConfig(this.g.b.id).biome : getCampaignStage(this.g.stageIndex, this.g.mode).biome;
@@ -3319,6 +3363,17 @@ class Fight extends Phaser.Scene {
         }
         case 'stageComplete': {
           if (this.g.mode === 'chronicle') {
+            if (isOnlineConfigured() && getSessionToken()) {
+              const stageIndex = this.g.stageIndex;
+              const runId = crypto.randomUUID();
+              void claimStageClearOnline(stageIndex, runId).then(result =>
+                !result || result.error === 'retry_award' ? claimStageClearOnline(stageIndex, runId) : result
+              ).then(result => {
+                if (!result?.ok) return;
+                this.progress = applyServerSyncAction(loadProgress(), { xu: result.xu });
+                this.refreshMenu();
+              });
+            }
             this.progress = finishChronicleStage(this.progress, this.g.stageIndex, this.g.weaponId,
               this.g.chestBonusMaterials, this.g.b.phaseIdx === 3 && !this.g.executedBoss);
           } else if (this.g.mode === 'bossRush') {
@@ -3455,23 +3510,6 @@ class Fight extends Phaser.Scene {
     return Math.floor(this.animTime * 2.5) % 2 === 0 ? 'idle0' : 'idle1';
   }
 
-  private getBossPose(): BossPose {
-    const b = this.g.b;
-    if (b.phase === 'stagger') return 'stagger';
-    if (b.shieldStanceT > 0 || b.counterStanceT > 0 || b.armorExposedT > 0) return 'special';
-    if (b.phase === 'feint') return 'windup_feint';
-    if (b.phase === 'windup') return getBossMove(b.id, b.moveId).windupPose;
-    if (b.phase === 'attack') return getBossMove(b.id, b.moveId).attackPose;
-    return Math.floor(this.animTime * 2.2) % 2 === 0 ? 'idle0' : 'idle1';
-  }
-
-  private getEnemyPose(e: Enemy): EnemyPose {
-    if (e.phase === 'stagger') return 'stagger';
-    if (e.phase === 'windup') return 'windup';
-    if (e.phase === 'attack') return 'attack';
-    return Math.floor(this.animTime * 2.8 + e.id) % 2 === 0 ? 'idle0' : 'idle1';
-  }
-
   update(_: number, ms: number) {
     if (this.crashed) return;
     try {
@@ -3486,10 +3524,17 @@ class Fight extends Phaser.Scene {
         if (this.tipT <= 0) this.tipTxt.setVisible(false);
       }
 
-      // Live Animated Menu Background + Breathing Hero
       if (this.uiMode === 'menu') {
+        const skin = isCharacterUnlocked(this.progress, this.selectedSkin) ? this.selectedSkin : this.progress.starterCharacter ?? 'knight';
+        showActorArt(this.titleHero, `rig-${skin}`, this.titleHeroHeight);
+        const weapon = this.progress.unlockedWeapons.includes(this.selectedWeapon) ? this.selectedWeapon : 'sword';
+        placeHeldWeapon(this.titleWeapon, this.titleHero, skin, weapon, Math.sin(this.animTime * 4) * 1.5);
+        return;
+      }
+
+      if (this.equipmentOverlay.visible) {
         const safeW = this.progress.unlockedWeapons.indexOf(this.selectedWeapon) !== -1 ? this.selectedWeapon : 'sword';
-        let pose: PlayerPose = Math.floor(this.animTime * 2.4) % 2 === 0 ? 'idle0' : 'idle1';
+        let weaponAngle = 0;
         if (this.menuComboTime >= 0) {
           const interval = Math.max(0.33, WEAPONS[safeW].slashCd + 0.11);
           const index = Math.floor(this.menuComboTime / interval);
@@ -3500,7 +3545,8 @@ class Fight extends Phaser.Scene {
             const effect = PIXEL_EFFECTS[art.effect];
             const frame = Math.floor(elapsed / Math.min(effect.duration, interval) * effect.frames);
             const active = frame < effect.frames;
-            pose = elapsed < interval * 0.65 ? `strike_${move.motion}` : index === 2 ? 'slashFollow' : pose;
+            const kind = GROUND_PREVIEW_KINDS[index];
+            weaponAngle = attackPose(startAttack(safeW, kind, this.menuComboRoute, 1, 0, interval * 0.6), elapsed).blade;
             this.menuFx.setVisible(active);
             if (active) {
               if (this.menuFx.texture.key !== art.effect) this.menuFx.setTexture(art.effect);
@@ -3516,22 +3562,26 @@ class Fight extends Phaser.Scene {
             this.menuFx.setVisible(false);
           }
         }
-        const frame = `p_${this.selectedSkin}_${safeW}_${pose}`;
-        if (this.menuHero.frame.name !== frame) this.menuHero.setFrame(frame);
+        showActorArt(this.menuHero, `rig-${this.selectedSkin}`, 174);
+        this.menuHero.setAngle(weaponAngle * 0.12);
+        placeHeldWeapon(this.previewWeapon, this.menuHero, this.selectedSkin, safeW, weaponAngle);
         return;
       }
 
       if (this.uiMode === 'lobby') {
-        const left = this.keys?.A.isDown || this.keys?.LEFT.isDown;
-        const right = this.keys?.D.isDown || this.keys?.RIGHT.isDown;
-        const direction = left === right ? 0 : left ? -1 : 1;
-        const weapon = this.progress.unlockedWeapons.includes(this.selectedWeapon) ? this.selectedWeapon : 'sword';
-        const canMove = !this.isAnyModalOpen();
-        const lobbyChar = isCharacterUnlocked(this.progress, this.selectedSkin)
-          ? this.selectedSkin
-          : (this.progress.starterCharacter ?? this.progress.chronicle.hero ?? 'knight');
-        this.lobby.update(rawDt, this.animTime, canMove ? direction : 0, canMove && Boolean(this.keys?.SHIFT.isDown),
-          lobbyChar, weapon, this.progress.hudSettings.lowFx, this.onlineLobby);
+        const { skin, weapon } = this.lobbyLoadout();
+        if (this.lobby.practice.skinId !== skin || this.lobby.practice.weaponId !== weapon) {
+          this.lobby.configurePractice(this.lobbyOptions(skin, weapon));
+          this.onlineLobby.connect(this.onlineLobby.roomId, skin, weapon);
+        }
+        const practice = this.lobby.practice;
+        practice.noHitstop = Boolean(this.progress.hudSettings.noHitstop);
+        if (practice.p.slashCd <= 0 && practice.p.ultiT <= 0) practice.p.charge = 3;
+        const events = this.stepWithInput(practice, rawDt, this.isAnyModalOpen());
+        const sprint = Boolean(this.keys?.SHIFT.isDown) || this.lobby.runningByTouch;
+        this.lobby.update(rawDt, this.animTime, this.lastMove, sprint, events,
+          this.progress.hudSettings, this.onlineLobby);
+        this.updateActionControls(rawDt, practice);
         return;
       }
 
@@ -3541,8 +3591,7 @@ class Fight extends Phaser.Scene {
         this.mapScrollContainer.x += (targetX - this.mapScrollContainer.x) * Math.min(1, rawDt * 14);
         const safeW = this.progress.unlockedWeapons.indexOf(this.selectedWeapon) !== -1 ? this.selectedWeapon : 'sword';
         const pose = Math.floor(this.animTime * 2.8) % 2 === 0 ? 'idle0' : 'idle1';
-        const frame = `p_${this.progress.chronicle.hero ?? this.selectedSkin}_${safeW}_${pose}`;
-        if (this.mapHeroSprite.frame.name !== frame) this.mapHeroSprite.setFrame(frame);
+        showHeroArt(this.mapHeroSprite, this.progress.chronicle.hero ?? this.selectedSkin, 30);
         const safeStageIdx = Math.max(0, Math.min(MAP_NODE_POS.length - 1, Math.floor(this.selectedStage)));
         const selPos = MAP_NODE_POS[safeStageIdx];
         this.mapHeroSprite.setPosition(selPos.x, selPos.y - 16 + Math.sin(this.animTime * 4) * 2);
@@ -3562,29 +3611,14 @@ class Fight extends Phaser.Scene {
           this.resizeViewport();
         }
       }
-      const frozen = dialogueOpen || this.g.freeze > 0 || this.g.state === 'boonPick';
-      const input = this.readInput(rawDt, frozen);
+      const paused = this.isAnyModalOpen();
+      const frozen = paused || this.g.freeze > 0;
       const prevDashT = this.g.p.dashT;
       const prevSlashT = this.g.p.slashT;
       const prevVy = this.g.p.vy;
-      const prevSlashCd = this.g.p.slashCd;
-      const prevS1 = this.g.p.skill1Cd;
-      const prevS2 = this.g.p.skill2Cd;
-      const prevUlti = this.g.p.ultiT;
-
-      this.g.captureHitboxes = this.showHitboxes;
-      const events = dialogueOpen ? [] : step(this.g, input, rawDt);
+      const events = this.stepWithInput(this.g, rawDt, paused);
       if ((prevSlashT <= 0 && this.g.p.slashT > 0) || this.g.p.slashT > this.lastSlashDur) {
         this.lastSlashDur = Math.max(0.12, this.g.p.slashT);
-      }
-      if (!frozen) {
-        this.queuedDash = 0;
-        if (this.g.p.slashT > 0 && prevSlashCd <= 0) this.slashBufT = 0;
-        if (this.g.p.vy < 0) this.jumpBufT = 0;
-        if (this.g.p.skill1Cd > prevS1) this.skill1BufT = 0;
-        if (this.g.p.skill2Cd > prevS2) this.skill2BufT = 0;
-        if (this.g.p.ultiT > prevUlti) this.ultiBufT = 0;
-        if (this.g.p.slashT > 0 && this.g.p.slashKind === 'charge') this.chargeReleaseBufT = 0;
       }
 
       this.landingT = Math.max(0, this.landingT - rawDt);
@@ -3636,16 +3670,7 @@ class Fight extends Phaser.Scene {
         this.playerHpTrail = Math.max(this.g.p.hp, this.playerHpTrail - this.g.p.maxHp * 0.75 * rawDt);
       } else this.playerHpTrail = this.g.p.hp;
 
-      const pressedSet = this.pressedActions;
-      pressedSet.clear();
-      for (const id of this.actionPointers.values()) if (id) pressedSet.add(id);
-      const btnLerp = 1 - Math.exp(-18 * rawDt);
-      for (const entry of this.touchBtnVisuals) {
-        entry.pressed = pressedSet.has(entry.def.id);
-        const targetScale = entry.pressed ? 0.9 : 1;
-        const delta = targetScale - entry.scale;
-        entry.scale = Math.abs(delta) < 0.001 ? targetScale : entry.scale + delta * btnLerp;
-      }
+      this.updateActionControls(rawDt, this.g);
 
       const sLerp = 1 - Math.exp(-15 * rawDt);
       this.pSquashX += (1 - this.pSquashX) * sLerp;
@@ -3789,46 +3814,27 @@ class Fight extends Phaser.Scene {
     }
 
     // Player sprite
-    const importedHero = this.g.skinId === 'knight' && this.g.weaponId === 'sword' ? this.pilotHero : undefined;
-    this.playerSprite.setVisible(this.g.state !== 'respawn').setAlpha(
-      p.inv > 0 && p.hitFlash <= 0 && p.parryFlashT <= 0 && p.ultiT <= 0 && Math.floor(p.inv * 14) % 2 === 1
-        ? 0.44 : 1
-    );
-    if (importedHero) {
-      const airborne = p.y < FLOOR && !p.onPlatform;
-      const stride = !airborne && this.lastMove !== 0 ? Math.sin(this.animTime * 18) : 0;
-      const breath = Math.sin(this.animTime * 4) * 0.018;
-      const elapsed = this.pilotSwingTime < 0 ? -1 : this.animTime - this.pilotSwingTime;
-      const bladeAngle = p.slashT > 0 ? swingAngle(elapsed) : p.chargeHoldT > 0.11 ? -52 : stride * 10;
-      const lean = p.dashT > 0 ? 16 : this.lastMove !== 0 ? 8 + stride * 2 : 0;
-      this.playerSprite.setPosition(p.x, p.y);
-      importedHero.apply(this.playerSprite, {
-        face: p.face,
-        angle: p.face * (lean + bladeAngle * 0.12),
-        weaponAngle: bladeAngle,
-        scaleX: this.pSquashX * (1 - breath),
-        scaleY: this.pSquashY * (1 + breath),
-        flash: p.hitFlash > 0,
-      });
-    } else {
-      this.pilotHero?.hide();
-      const airborne = p.y < FLOOR && !p.onPlatform;
-      const stride = !airborne && this.lastMove !== 0 ? Math.sin(this.animTime * 18) : 0;
-      const breath = Math.sin(this.animTime * 4) * 0.02;
-      const chargeSquat = p.chargeHoldT > 0.11 ? 0.08 : 0;
-      const lean = p.dashT > 0 ? 10 : this.lastMove !== 0 ? 5 + stride * 2 : p.chargeHoldT > 0.11 ? -5 : 0;
-      const pFrame = `p_${this.g.skinId}_${this.g.weaponId}_${this.getPlayerPose()}`;
-      if (this.playerSprite.texture.key !== ATLAS_KEY) this.playerSprite.setTexture(ATLAS_KEY, pFrame).setOrigin(0.5, 0.94);
-      else if (this.playerSprite.frame.name !== pFrame) this.playerSprite.setFrame(pFrame);
-      this.playerSprite.setPosition(p.x, p.y + 2).setFlipX(p.face < 0).setAngle(p.face * lean)
-        .setScale(
-          PLAYER_SCALE * FIGHT_SPRITE_SCALE * this.pSquashX * (1 - breath + chargeSquat),
-          PLAYER_SCALE * FIGHT_SPRITE_SCALE * this.pSquashY * (1 + breath - chargeSquat)
-        );
-      if (p.hitFlash > 0) this.playerSprite.setTintFill(0xfff9ec);
-      else if (p.parryFlashT > 0) this.playerSprite.setTint(0xfff3bf);
-      else this.playerSprite.clearTint();
-    }
+    const pose = this.getPlayerPose();
+    if (this.playerAttack && (this.animTime - this.playerAttack.startedAt >= this.playerAttack.duration ||
+        p.blocking || p.stunT > 0 || (p.dashT > 0 && p.slashT <= 0))) this.playerAttack = undefined;
+    const motion = this.playerAttack && attackPose(this.playerAttack, this.animTime);
+    const stride = pose.startsWith('run') ? Math.sin(this.animTime * 18) : 0;
+    const breath = Math.sin(this.animTime * 4) * 0.02;
+    const face = this.playerAttack?.face ?? p.face;
+    const stretch = motion?.stretch ?? 1;
+    const lean = motion?.lean ?? (p.blocking ? -9 : p.dashT > 0 ? 15 : stride * 7);
+    showActorArt(this.playerSprite, `rig-${this.g.skinId}`, 62);
+    const baseScale = this.playerSprite.scaleX;
+    this.playerSprite.setScale(baseScale * this.pSquashX / stretch, baseScale * this.pSquashY * (1 + breath) * stretch);
+    this.playerSprite.setPosition(p.x, p.y + 2 - Math.abs(stride) * 2)
+      .setFlipX(face < 0).setAngle(face * lean)
+      .setVisible(this.g.state !== 'respawn')
+      .setAlpha(p.inv > 0 && p.hitFlash <= 0 && Math.floor(p.inv * 14) % 2 === 1 ? 0.44 : 1);
+    placeHeldWeapon(this.heldWeapon, this.playerSprite, this.g.skinId, this.g.weaponId,
+      motion?.blade ?? (p.blocking ? -32 : p.chargeHoldT > 0.11 ? -52 : stride * 8), motion?.offhand);
+    if (p.hitFlash > 0) this.playerSprite.setTintFill(0xfff9ec);
+    else if (p.parryFlashT > 0) this.playerSprite.setTint(0xfff3bf);
+    else this.playerSprite.clearTint();
 
     // Regular wave enemy sprites
     while (this.enemySprites.length < this.g.enemies.length) {
@@ -3840,9 +3846,7 @@ class Fight extends Phaser.Scene {
       const sp = this.enemySprites[i];
       if (this.g.state !== 'stageClear' && i < this.g.enemies.length) {
         const e = this.g.enemies[i];
-        const cfg = ENEMIES[e.kind];
-        const frame = `enemy_${e.kind}_${this.getEnemyPose(e)}`;
-        if (sp.frame.name !== frame) sp.setFrame(frame);
+
         const miniScale = e.isMiniBoss ? 1.18 : 1;
         const eliteScale = e.eliteAffix ? 1.12 : 1;
         const affixTint =
@@ -3855,12 +3859,15 @@ class Fight extends Phaser.Scene {
                 : e.eliteAffix === 'leech'
                   ? 0xb2f2bb
                   : 0xffffff;
+        const height = e.kind === 'frostWolf' ? 33 : e.kind === 'flyer' ? 22
+          : e.kind === 'brute' || e.kind === 'warden' ? 62 : 55;
+        showActorArt(sp, `enemy-${e.kind}`, height * miniScale * eliteScale);
         sp.setVisible(true)
           .setPosition(e.x, e.y + 2)
           .setFlipX(e.dir < 0)
-          .setScale(cfg.scale * miniScale * eliteScale * ATLAS_SPRITE_SCALE)
           .setAlpha(e.stealthT > 0 ? 0.35 : 1)
-          .setAngle(e.phase === 'stagger' ? -e.dir * 8 : e.phase === 'attack' && e.kind === 'dasher' ? e.dir * 8 : 0);
+          .setAngle(e.phase === 'stagger' ? -e.dir * 8 : e.phase === 'windup' ? -e.dir * 7 : e.phase === 'attack' ? e.dir * 11 : 0);
+        if (e.phase === 'windup') sp.setScale(sp.scaleX * 1.04, sp.scaleY * 0.96);
         if (e.hitFlash > 0) sp.setTintFill(0xfff9ec);
         else sp.setTint(e.chillT > 0 ? 0x99e9f2 : e.burnStacks > 0 ? 0xffc078 : affixTint);
       } else {
@@ -3869,7 +3876,6 @@ class Fight extends Phaser.Scene {
     }
 
     // Boss sprite
-    this.pilotBoss?.hide();
     if (!this.g.bossActive || this.g.state === 'stageClear') {
       this.bossSprite.setVisible(false);
     } else if (this.g.mode === 'chronicleNgPlus') {
@@ -3883,28 +3889,23 @@ class Fight extends Phaser.Scene {
         .setAlpha(b.phase === 'feint' ? 0.65 : 1);
       if (b.hitFlash > 0) this.bossSprite.setTintFill(0xfff9ec);
       else this.bossSprite.setTint(b.chillT > 0 ? 0x99e9f2 : b.burnStacks > 0 ? 0xffc078 : 0xffffff);
-    } else if (b.id === 'rust_knight' && this.pilotBoss) {
-      const breathe = Math.sin(this.animTime * 3) * 0.014;
-      const ready = b.phase === 'windup' ? 1 - b.t / Math.max(0.01, b.windupMax) : 0;
-      const active = b.phase === 'attack' ? getBossMove(b.id, b.moveId).active : 0;
-      const bladeAngle = active > 0 ? swingAngle(0.04 + (active - b.t) / active * 0.18, 63) : -54 * ready;
-      this.bossSprite.setVisible(true).setAlpha(1).setPosition(b.x, b.y);
-      this.pilotBoss.apply(this.bossSprite, {
-        face: b.dir,
-        angle: b.dir * (b.phase === 'stagger' ? -8 : bladeAngle * 0.19),
-        weaponAngle: bladeAngle,
-        scaleX: this.bSquashX * (1 - breathe),
-        scaleY: this.bSquashY * (1 + breathe),
-        flash: b.hitFlash > 0,
-      });
     } else {
-      const frame = `boss_${b.id}_${this.getBossPose()}`;
-      if (this.bossSprite.texture.key !== BOSS_ATLAS_KEY) this.bossSprite.setTexture(BOSS_ATLAS_KEY, frame).setOrigin(0.5, 0.94);
-      else if (this.bossSprite.frame.name !== frame) this.bossSprite.setFrame(frame);
+      showActorArt(this.bossSprite, bossArt(b.id), bCfg.hitH * 1.13);
+      const bodyScale = this.bossSprite.scaleX;
+      const move = getBossMove(b.id, b.moveId);
+      const windup = b.phase === 'windup';
+      const attacking = b.phase === 'attack';
+      const overhead = move.windupPose === 'windup_high';
+      const casting = move.windupPose === 'windup_cast';
+      const readiness = windup ? 1 - b.t / Math.max(0.01, b.windupMax) : 0;
+      const telegraph = windup ? (overhead ? -17 : casting ? -4 : 9) * readiness
+        : attacking ? (move.attackPose === 'attack_dash' ? 16 : casting ? -6 : 13) : 0;
+      const posture = windup ? (casting ? 1.06 : overhead ? 1.04 : 0.93)
+        : attacking ? (move.attackPose === 'attack_heavy' ? 0.88 : 1.03) : 1;
       this.bossSprite.setVisible(true).setPosition(b.x, b.y + 2).setFlipX(b.dir < 0)
-        .setScale(bCfg.scale * ATLAS_SPRITE_SCALE * this.bSquashX, bCfg.scale * ATLAS_SPRITE_SCALE * this.bSquashY)
+        .setScale(bodyScale * this.bSquashX / posture, bodyScale * this.bSquashY * posture)
         .setAlpha(b.phase === 'feint' ? 0.78 + 0.22 * Math.sin(this.animTime * 42) : 1)
-        .setAngle(b.phase === 'stagger' ? -b.dir * 8 : b.phase === 'attack' && b.attack === 'charge' ? b.dir * 6 : 0);
+        .setAngle(b.phase === 'stagger' ? -b.dir * 8 : telegraph * b.dir);
       if (b.hitFlash > 0) this.bossSprite.setTintFill(0xfff9ec);
       else this.bossSprite.setTint(b.chillT > 0 ? 0x99e9f2 : b.burnStacks > 0 ? 0xffc078 : 0xffffff);
     }
@@ -3919,25 +3920,11 @@ class Fight extends Phaser.Scene {
       const sp = this.cloneSprites[i];
       if (this.g.bossActive && i < this.g.bossClones.length) {
         const cl = this.g.bossClones[i];
-        const pose: BossPose =
-          cl.phase === 'windup'
-            ? cl.attack === 'wave'
-              ? 'windup_cast'
-              : 'windup_low'
-            : cl.phase === 'attack'
-              ? cl.attack === 'wave'
-                ? 'attack_cast'
-                : 'attack_slash'
-              : 'idle0';
-        const frame = `boss_${b.id}_${pose}`;
         const nameless = this.g.mode === 'chronicleNgPlus';
-        if (nameless) sp.setTexture(V5_NPCS.nameless).setOrigin(0.5, 1);
-        else if (sp.texture.key !== BOSS_ATLAS_KEY) sp.setTexture(BOSS_ATLAS_KEY, frame).setOrigin(0.5, 0.94);
-        else if (sp.frame.name !== frame) sp.setFrame(frame);
+        showActorArt(sp, nameless ? V5_NPCS.nameless : bossArt(b.id), bCfg.hitH * 1.13);
         sp.setVisible(true)
           .setPosition(cl.x, cl.y + 2)
           .setFlipX(cl.dir < 0)
-          .setScale(nameless ? 1.45 : bCfg.scale * ATLAS_SPRITE_SCALE)
           .setAlpha(0.42 + 0.14 * Math.sin(this.animTime * 18 + cl.id));
         if (cl.hitFlash > 0) sp.setTintFill(0xfff9ec);
         else sp.setTint(0xb197fc);
@@ -3969,14 +3956,7 @@ class Fight extends Phaser.Scene {
       const sp = this.projSprites[i];
       if (i < this.g.projs.length) {
         const pr = this.g.projs[i];
-        const key = `proj_${pr.kind}`;
-        if (sp.frame.name !== key) sp.setFrame(key);
-        const scale = pr.kind === 'quake' ? 1.9 : pr.kind === 'moonwave' || pr.kind === 'bloodwave' || pr.kind === 'kiwave' ? 1.85 : pr.kind === 'purplewave' ? 1.65 : pr.kind === 'bolt' ? 1.35 : 1.5;
-        sp.setVisible(true)
-          .setPosition(pr.x, pr.y + 2)
-          .setFlipX(pr.vx < 0)
-          .setScale(scale / SPRITE_DENSITY)
-          .setTint(pr.reflected ? 0x5ef2ff : pr.unblockable ? 0xff4d4f : 0xffffff);
+        showProjectileArt(sp, pr);
 
         const glowCol = pr.reflected
           ? 0x5ef2ff
@@ -4505,21 +4485,36 @@ class Fight extends Phaser.Scene {
 
   private isNearExecutable(): boolean {
     const p = this.g.p;
-    if (this.g.bossActive && this.g.b.canExecute && Math.abs(this.g.b.x - p.x) <= EXECUTE_RANGE) return true;
+    if (this.g.bossActive && this.g.b.hp > 0 && this.g.b.canExecute && Math.abs(this.g.b.x - p.x) <= EXECUTE_RANGE) return true;
     for (const e of this.g.enemies) {
       if (e.hp > 0 && e.canExecute && Math.abs(e.x - p.x) <= EXECUTE_RANGE) return true;
     }
     return false;
   }
 
-  private drawTouchActionButtons() {
-    if (!this.touchUiVisible) return;
-    const { p } = this.g;
-    const weapon = WEAPONS[this.g.weaponId];
+  private updateActionControls(dt: number, game: Game) {
+    if (!this.actionControls.visible) return;
+    const pressedSet = this.pressedActions;
+    pressedSet.clear();
+    for (const id of this.actionPointers.values()) if (id) pressedSet.add(id);
+    const btnLerp = 1 - Math.exp(-18 * dt);
+    for (const entry of this.touchBtnVisuals) {
+      entry.pressed = pressedSet.has(entry.def.id);
+      const targetScale = entry.pressed ? 0.9 : 1;
+      const delta = targetScale - entry.scale;
+      entry.scale = Math.abs(delta) < 0.001 ? targetScale : entry.scale + delta * btnLerp;
+    }
+
+    this.drawTouchActionButtons(game);
+  }
+
+  private drawTouchActionButtons(game: Game) {
+    const { p } = game;
+    const weapon = WEAPONS[game.weaponId];
     const pulse = 0.5 + 0.5 * Math.sin(this.animTime * 12);
     const hudS = this.progress.hudSettings.btnScale || 1;
     const hudA = this.progress.hudSettings.btnAlpha || 0.72;
-    const execReady = this.isNearExecutable();
+    const execReady = !game.practice && this.isNearExecutable();
     const chargeFrac = p.chargeHoldT > 0.05 ? Math.min(1, p.chargeHoldT / Math.max(0.1, weapon.chargeTime)) : 0;
 
     for (const entry of this.touchBtnVisuals) {
@@ -4562,14 +4557,14 @@ class Fight extends Phaser.Scene {
           glow = 0.45;
         } else if (p.blocking) glow = 0.24;
       } else if (def.id === 'dash' && p.dashCd > 0) {
-        const fullCd = weapon.dashCd * SKINS[this.g.skinId].dashCdMult;
+        const fullCd = weapon.dashCd * SKINS[game.skinId].dashCdMult;
         cdFrac = Math.min(1, p.dashCd / Math.max(0.05, fullCd));
       } else if (def.id === 'skill1' && p.skill1Cd > 0) {
         cdFrac = Math.min(1, p.skill1Cd / Math.max(0.1, weapon.skill1.cd));
       } else if (def.id === 'skill2' && p.skill2Cd > 0) {
         cdFrac = Math.min(1, p.skill2Cd / Math.max(0.1, weapon.skill2.cd));
       } else if (def.id === 'tonic') {
-        const tonic = potionHudState(this.selectedPotion, this.progress.chronicle.tonic, this.g.tonicCd, this.g.mode === 'training');
+        const tonic = potionHudState(this.selectedPotion, this.progress.chronicle.tonic, game.tonicCd, game.mode === 'training');
         potionIcon = tonic.icon;
         labelText = tonic.label;
         dimmed = tonic.dimmed;
@@ -4589,13 +4584,15 @@ class Fight extends Phaser.Scene {
       entry.drawKey = drawKey;
       gfx.clear();
 
-      // Potion control is the actual V5 icon, not a drawn generic circle/text.
-      // Keep the existing hit region, xN, dim state, and cooldown indication.
+      drawRoundButton(gfx, cx, cy, r, fill, rim, hudA, pressed, dimmed, glow,
+        def.id === 'slash' || def.id === 'ulti' ? 3 : 2);
+
+      // The potion icon and count sit inside the same control frame.
       if (def.id === 'tonic' && entry.icon) {
         if (entry.icon.texture.key !== potionIcon) entry.icon.setTexture(potionIcon);
         entry.icon.setPosition(cx, cy - 5 * effScale).setScale(POTION_ART.scale)
           .setAlpha(dimmed ? 0.35 : Math.max(0.72, hudA));
-        label.setPosition(cx, cy + r * 0.74).setScale(effScale)
+        label.setPosition(cx, cy + r * 0.48).setScale(effScale)
           .setAlpha(dimmed ? 0.48 : Math.max(0.72, hudA));
         this.setTextIfChanged(label, labelText, dimmed ? '#8d96a8' : '#f7efd8');
         if (cdFrac > 0.02) {
@@ -4605,14 +4602,6 @@ class Fight extends Phaser.Scene {
         }
         continue;
       }
-
-      if (glow > 0 || pressed) {
-        gfx.fillStyle(rim, pressed ? 0.34 : glow * 0.48).fillCircle(cx, cy, r + 6);
-      }
-      gfx.fillStyle(0x080b16, 0.72 * hudA).fillCircle(cx, cy + 3, r + 2);
-      gfx.fillStyle(fill, (pressed ? 0.92 : dimmed ? 0.38 : 0.74) * hudA).fillCircle(cx, cy, r - 1);
-      gfx.lineStyle(2, 0x070912, 0.9 * hudA).strokeCircle(cx, cy, r + 1);
-      gfx.lineStyle(def.id === 'slash' || def.id === 'ulti' ? 3 : 2, rim, dimmed ? 0.35 : pressed ? 1 : 0.85).strokeCircle(cx, cy, r - 1);
 
       if (def.id === 'slash' && chargeFrac > 0.05) {
         gfx.lineStyle(4, chargeFrac >= 1 ? 0xffe066 : 0x66d9e8, 0.95);
@@ -4699,7 +4688,6 @@ class Fight extends Phaser.Scene {
 
   private drawHud() {
     const { p, b, stageIndex } = this.g;
-    this.drawTouchActionButtons();
     this.setTextIfChanged(
       this.statsTxt,
       `${this.g.stageTime.toFixed(1)}s • Chết: ${this.g.deaths}\nParry: ${this.g.parries} • Max x${this.g.maxCombo}`
@@ -4745,14 +4733,14 @@ class Fight extends Phaser.Scene {
     const h = this.hudGfx;
     h.clear();
 
-    this.drawPanelFrame(h, 12, 10, 205, 85, 0x506168, 0xb5c7ad);
+    this.drawPanelFrame(h, 12, 10, 205, 115, 0x506168, 0xb5c7ad);
     const hpRatio = Math.max(0, p.hp / p.maxHp);
     const hpTrail = Math.max(hpRatio, Math.min(1, this.playerHpTrail / p.maxHp));
     h.fillStyle(0x26333b).fillRect(24, 30, 180, 7);
     h.fillStyle(0xe4c396).fillRect(24, 30, 180 * hpTrail, 7);
     h.fillStyle(hpRatio > 0.3 ? 0x78c4a4 : 0xef8070).fillRect(24, 30, 180 * hpRatio, 7);
     h.fillStyle(0xffffff, 0.23).fillRect(24, 30, 180 * hpRatio, 2);
-    this.setTextIfChanged(this.pHpTxt, `CẤP ${this.g.characterLevel}  ·  SINH LỰC ${fmtHp(p.hp)}/${p.maxHp}`);
+    this.setTextIfChanged(this.pHpTxt, `CẤP ${this.g.characterLevel} · HP ${fmtHp(p.hp)}/${p.maxHp}`);
 
     const guard = Math.max(0, p.guard / p.maxGuard);
     const guardColor =
@@ -4773,7 +4761,7 @@ class Fight extends Phaser.Scene {
       p.riposteT > 0 ? '#a3ded1' : p.charge >= 3 ? '#f4ce8c' : '#aebdb8'
     );
     const sealTxt = this.g.weaponId === 'bloodblade' && p.bloodSeals > 0 ? ` · Ấn ${p.bloodSeals}` : '';
-    this.setTextIfChanged(this.pMetaTxt, `${skin.name} · ${weapon.name}${this.g.weaponLevel ? ' +' + this.g.weaponLevel : ''}${sealTxt}`, '#c2c8bd');
+    this.setTextIfChanged(this.pMetaTxt, `${skin.name}\n${weapon.name}${this.g.weaponLevel ? ' +' + this.g.weaponLevel : ''}${sealTxt}`, '#c2c8bd');
 
     const centerX = 248;
     const centerW = 304;
@@ -4860,29 +4848,7 @@ class Fight extends Phaser.Scene {
 
     this.drawPanelFrame(h, W - 204, 10, 190, 41, 0x465760, 0xa89673);
 
-    if (this.touchUiVisible) {
-      const hudA = this.progress.hudSettings.btnAlpha || 0.72;
-      const capX = DPAD_LEFT.x - 4;
-      const capY = DPAD_LEFT.y - 4;
-      const capW = DPAD_RIGHT.x + DPAD_RIGHT.w - DPAD_LEFT.x + 8;
-      const capH = DPAD_LEFT.h + 8;
-
-      h.fillStyle(0x080e14, 0.7 * hudA).fillRoundedRect(capX, capY + 3, capW, capH, 15);
-
-      for (const dir of [-1, 1] as const) {
-        const { x, y, w, h: height } = dir === -1 ? DPAD_LEFT : DPAD_RIGHT;
-        const active = this.touchMove === dir;
-        const rim = active ? 0x9ce0cc : 0xb89a70;
-        const cx = x + w / 2;
-        const cy = y + height / 2;
-        h.fillStyle(active ? 0x28514d : 0x202d37, (active ? 0.94 : 0.85) * hudA).fillRoundedRect(x, y, w, height, 12);
-        h.lineStyle(2, rim, active ? 0.95 : 0.65).strokeRoundedRect(x, y, w, height, 12);
-        h.lineStyle(1, rim, active ? 0.55 : 0.24).strokeRoundedRect(x + 5, y + 5, w - 10, height - 10, 8);
-        h.lineStyle(5, active ? 0xffffff : 0xfff3df, 0.95).beginPath();
-        h.moveTo(cx - dir * 8, cy - 13).lineTo(cx + dir * 9, cy).lineTo(cx - dir * 8, cy + 13);
-        h.strokePath();
-      }
-    }
+    if (this.touchUiVisible) drawTouchDirections(h, this.touchMove, this.progress.hudSettings.btnAlpha || 0.72);
   }
 }
 

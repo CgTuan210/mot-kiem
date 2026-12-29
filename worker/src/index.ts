@@ -336,10 +336,14 @@ export default {
 
       if (url.pathname === '/api/stage-clear' && request.method === 'POST') {
         const body = await readJsonBody(request);
-        if (!body) return reply( { ok: false, error: 'invalid_body' }, 400);
-        const result = await claimStageClear(env.DB, session.uid, body.stageIndex, nowMs);
-        if (!result.ok) return reply( { ok: false, error: result.error }, result.status);
-        return reply( result);
+        if (!body) return reply({ ok: false, error: 'invalid_body' }, 400);
+        const runId = body.runId;
+        if (runId !== undefined && (typeof runId !== 'string' || !/^[a-f0-9-]{36}$/.test(runId))) {
+          return reply({ ok: false, error: 'invalid_run_id' }, 400);
+        }
+        const result = await claimStageClear(env.DB, session.uid, body.stageIndex, nowMs, undefined, runId);
+        if (!result.ok) return reply({ ok: false, error: result.error }, result.status);
+        return reply(result);
       }
 
       if (url.pathname === '/api/character/starter' && request.method === 'POST') {

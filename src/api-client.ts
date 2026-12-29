@@ -13,6 +13,7 @@ export interface ServerProfile {
   saveVersion: number;
   dataJson: string;
   clearedStages: number[];
+  inventory?: { kind: string; id: string }[];
 }
 
 export function isOnlineConfigured(): boolean {
@@ -137,16 +138,17 @@ export async function pushCloudSave(dataJson: string, version: number): Promise<
   });
 }
 
-export async function claimStageClearOnline(stageIndex: number): Promise<{
+export async function claimStageClearOnline(stageIndex: number, runId: string): Promise<{
   ok: boolean;
   xuAwarded?: number;
   xu?: number;
   isFirstClear?: boolean;
   multiplier?: number;
+  error?: string;
 } | null> {
   return apiRequest('/api/stage-clear', {
     method: 'POST',
-    body: JSON.stringify({ stageIndex }),
+    body: JSON.stringify({ stageIndex, runId }),
   });
 }
 

@@ -85,6 +85,14 @@ function makeMockDb(): DbLike {
           .sort((a, b) => a.stage_index - b.stage_index);
         return { results: results as T[] };
       }
+      if (sql.includes('FROM inventory WHERE user_id = ? AND quantity > 0')) {
+        const prefix = `${params[0]}:`;
+        const results = [...inventory.keys()].filter(key => key.startsWith(prefix)).map(key => {
+          const [, kind, id] = key.split(':');
+          return { kind, id };
+        });
+        return { results: results as T[] };
+      }
       throw new Error(`Unhandled all(): ${sql}`);
     },
     async run() {
@@ -177,19 +185,31 @@ function makeMockDb(): DbLike {
 }
 
 describe('worker economy rules', () => {
-  it('awards 18k-20k on first clear without consuming replay bucket', () => {
+  it('awards one fifteenth of the campaign budget on first clear without consuming replay bucket', () => {
     const r = computeStageReward({
+      stageIndex: 0,
       isFirstClear: true,
       usedReplays: 2,
       lastRefillAt: 1000,
       nowMs: 2000,
       randomInt: (lo, hi) => {
-        expect(lo).toBe(FIRST_CLEAR_MIN);
-        expect(hi).toBe(FIRST_CLEAR_MAX);
-        return 19_000;
+        expect(lo).toBe(Math.ceil(FIRST_CLEAR_MIN / 15));
+        expect(hi).toBe(Math.ceil(FIRST_CLEAR_MAX / 15));
+        return 1_267;
       },
     });
-    expect(r).toMatchObject({ xuAwarded: 19_000, multiplier: 1, usedReplays: 2 });
+    expect(r).toMatchObject({ xuAwarded: 1_267, multiplier: 1, usedReplays: 2 });
+  });
+
+  it('preserves both campaign reward bounds across all fifteen stages', () => {
+    for (const first of [true, false]) {
+      const total = (upper: boolean) => Array.from({ length: 15 }, (_, stageIndex) => computeStageReward({
+        stageIndex, isFirstClear: first, usedReplays: 0, lastRefillAt: 0, nowMs: 0,
+        randomInt: (lo, hi) => upper ? hi : lo,
+      }).xuAwarded).reduce((sum, value) => sum + value, 0);
+      expect(total(false)).toBe(first ? FIRST_CLEAR_MIN : REPLAY_MIN);
+      expect(total(true)).toBe(first ? FIRST_CLEAR_MAX : REPLAY_MAX);
+    }
   });
 
   it('decays replay rewards from 4th run down to 30% floor and refills +1 per hour', () => {
@@ -205,18 +225,19 @@ describe('worker economy rules', () => {
     expect(refilled).toEqual({ usedReplays: 3, lastRefillAt: REPLAY_REFILL_MS * 2 });
 
     const r = computeStageReward({
+      stageIndex: 0,
       isFirstClear: false,
       usedReplays: 6,
       lastRefillAt: 0,
       nowMs: 1000,
       randomInt: (lo, hi) => {
-        expect(lo).toBe(REPLAY_MIN);
-        expect(hi).toBe(REPLAY_MAX);
-        return 14_000;
+        expect(lo).toBe(Math.ceil(REPLAY_MIN / 15));
+        expect(hi).toBe(REPLAY_MAX / 15);
+        return 933;
       },
     });
     expect(r.multiplier).toBe(REPLAY_FLOOR);
-    expect(r.xuAwarded).toBe(4_200);
+    expect(r.xuAwarded).toBe(280);
   });
 });
 

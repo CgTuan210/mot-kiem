@@ -122,6 +122,7 @@ export type ChestRewardKind = 'materials' | 'heal' | 'runeShard';
 export type Input = {
   move: -1 | 0 | 1;
   jump: boolean;
+  sprint?: boolean;
   dash: -1 | 0 | 1;
   slash: boolean;
   slashHold?: boolean;
@@ -375,6 +376,7 @@ export type EvType =
   | 'bossWindup'
   | 'bossFeint'
   | 'bossAttack'
+  | 'enemyAttack'
   | 'unblockableWarn'
   | 'bossPhaseChange'
   | 'bossCounter'

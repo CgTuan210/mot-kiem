@@ -82,6 +82,7 @@ export interface NewGameOptions {
   checkpoint?: SavedCheckpoint | null;
   equipmentBonuses?: Partial<EquipmentBonuses>;
   noHitstop?: boolean;
+  practice?: { width: number; x: number; walkSpeed: number; runSpeed: number };
   rng?: () => number;
 }
 
@@ -382,7 +383,7 @@ export function newGame(opts: NewGameOptions = {}) {
   const rawSkin = opts.skin ?? cp?.skinId ?? 'knight';
   const weaponId: WeaponId = hasOwn(WEAPONS, rawWeapon) ? rawWeapon : 'sword';
   const skinId: SkinId = hasOwn(SKINS, rawSkin) ? rawSkin : 'knight';
-  const mode: GameMode = opts.mode ?? cp?.mode ?? 'story';
+  const mode: GameMode = opts.practice ? 'training' : opts.mode ?? cp?.mode ?? 'story';
   const rawStage = opts.stageIndex ?? cp?.stageIndex ?? 0;
   const stageIndex = Number.isFinite(rawStage)
     ? Math.max(0, Math.min((mode === 'chronicle' ? STORY_STAGES : STAGES).length - 1, Math.floor(rawStage)))
@@ -410,6 +411,7 @@ export function newGame(opts: NewGameOptions = {}) {
   const g = {
     rng,
     mode,
+    practice: opts.practice ?? null,
     weaponId,
     skinId,
     stageIndex,
@@ -490,6 +492,14 @@ export function newGame(opts: NewGameOptions = {}) {
   };
 
   loadSegment(g, segmentIndex, Boolean(safeCp));
+  if (g.practice) {
+    g.enemies = [];
+    g.platforms = [];
+    g.chests = [];
+    g.savepoint = null;
+    g.p.x = g.practice.x;
+    g.p.charge = 3;
+  }
   return g;
 }
 
@@ -710,7 +720,7 @@ function getNearestLivingEnemy(g: Game): Enemy | undefined {
 }
 
 function getNearestTargetX(g: Game): number {
-  if (g.bossActive) return g.b.x;
+  if (g.bossActive && g.b.hp > 0) return g.b.x;
   const tgt = getNearestLivingEnemy(g);
   let bestX: number | null = tgt ? tgt.x : null;
   let bestD = tgt ? Math.abs(tgt.x - g.p.x) : Infinity;
@@ -1380,7 +1390,7 @@ function tryExecuteTarget(g: Game, ev: GameEvent[]): boolean {
 
   let targetBoss = false;
   let targetEnemy: Enemy | null = null;
-  if (g.bossActive && g.b.canExecute && Math.abs(g.b.x - p.x) <= EXECUTE_RANGE) {
+  if (g.bossActive && g.b.hp > 0 && g.b.canExecute && Math.abs(g.b.x - p.x) <= EXECUTE_RANGE) {
     targetBoss = true;
   } else {
     for (const e of g.enemies) {
@@ -1522,6 +1532,11 @@ export function step(g: Game, i: Input, dt: number): GameEvent[] {
   const skin = SKINS[g.skinId];
   const mods = computeSkillModifiers(g.unlockedSkills);
   const { p, b } = g;
+  const worldWidth = g.practice?.width ?? W;
+  const clampPlayerX = (x: number, pad = 26) => {
+    const margin = g.practice ? 30 : pad;
+    return Math.max(margin, Math.min(worldWidth - margin, x));
+  };
   const inWalkState = g.state === 'gate' || g.state === 'stageClear';
 
   g.time += dt;
@@ -1631,7 +1646,7 @@ export function step(g: Game, i: Input, dt: number): GameEvent[] {
   const prevY = p.y;
   if (p.ultiT > 0) {
     p.ultiT = Math.max(0, p.ultiT - dt);
-    p.x = clampX(p.x + p.ultiDir * 900 * dt, 26);
+    p.x = clampPlayerX(p.x + p.ultiDir * 900 * dt, 26);
     p.vy = 0;
     p.vx = 0;
     p.ultiNextHitT -= dt;
@@ -1659,13 +1674,15 @@ export function step(g: Game, i: Input, dt: number): GameEvent[] {
       }
     }
   } else if (p.dashT > 0) {
-    p.x = clampX(p.x + p.dashDir * weapon.dashSpeed * skin.dashSpeedMult * dt);
+    p.x = clampPlayerX(p.x + p.dashDir * weapon.dashSpeed * skin.dashSpeedMult * dt);
     p.vy = 0;
     p.vx = 0;
   } else {
-    const moveSpeed =
-      p.stunT > 0 ? 0 : p.blocking ? 60 : weapon.moveSpeed * (hasBoon(g, 'speed_flow') ? 1.12 : 1.0);
-    p.x = clampX(p.x + (i.move * moveSpeed + p.vx) * dt, inWalkState ? 24 : 26);
+    const pace = g.practice
+      ? i.sprint ? g.practice.runSpeed : g.practice.walkSpeed
+      : weapon.moveSpeed * (hasBoon(g, 'speed_flow') ? 1.12 : 1.0);
+    const moveSpeed = p.stunT > 0 ? 0 : p.blocking ? 60 : pace;
+    p.x = clampPlayerX(p.x + (i.move * moveSpeed + p.vx) * dt, inWalkState ? 24 : 26);
     p.vx *= Math.pow(0.001, dt);
     if (Math.abs(p.vx) < 4) p.vx = 0;
 
@@ -1738,69 +1755,6 @@ export function step(g: Game, i: Input, dt: number): GameEvent[] {
     }
   }
 
-  // Walk-through Gate Transition
-  if (inWalkState) {
-    for (const pr of g.projs) {
-      pr.x += pr.vx * dt;
-      pr.y += pr.vy * dt;
-      pr.life -= dt;
-    }
-    g.projs = g.projs.filter((pr) => pr.life > 0 && pr.x > -80 && pr.x < W + 80);
-
-    if (g.state === 'gate' && g.hazards.length > 0) {
-      const pBodyGate = playerBodyBox(g);
-      const aliveGate: HazardZone[] = [];
-      for (const hz of g.hazards) {
-        if (hz.kind !== 'bomb') continue;
-        hz.life -= dt;
-        if (hz.delay > 0) {
-          hz.delay = Math.max(0, hz.delay - dt);
-          if (hz.delay <= 0 && !hz.detonated) {
-            hz.detonated = true;
-            hz.life = Math.min(hz.life, 0.22);
-            ev.push({ type: 'eliteExplode', x: hz.x, y: FLOOR - 36, affix: 'explosive' });
-          }
-        } else {
-          hz.tickCd = Math.max(0, hz.tickCd - dt);
-        }
-        if (hz.delay <= 0 && hz.tickCd <= 0 && overlap(box(hz.x, hz.y, hz.w, hz.h), pBodyGate)) {
-          if (p.dashT <= 0 && p.ultiT <= 0 && p.inv <= 0) {
-            if (g.mode !== 'training') {
-              p.hp = subHp(p.hp, hz.dmg);
-              g.hitTakenInStage = true;
-              g.hitTakenInSeg = true;
-            }
-            p.inv = 0.85;
-            p.hitFlash = 0.2;
-            hz.tickCd = 0.65;
-            ev.push({ type: 'hurt', x: p.x, y: p.y - 24, dmg: hz.dmg, stageIndex: g.stageIndex, source: 'hazard', unblockable: true });
-            if (p.hp <= 0) handlePlayerDeath(g, ev);
-          }
-        }
-        if (hz.life > 0) aliveGate.push(hz);
-      }
-      g.hazards = aliveGate;
-    }
-
-    if (p.x >= GATE_TRIGGER_X) {
-      if (g.state === 'stageClear') {
-        advanceStage(g);
-        ev.push({ type: 'stageTransition', stageIndex: g.stageIndex, segmentIndex: g.segmentIndex });
-      } else if (g.mode === 'chronicle' && g.segmentIndex === getSegmentsForMode(g.mode, g.stageIndex).length - 1) {
-        g.state = 'won';
-        g.over = 0;
-        ev.push({ type: 'stageComplete', stageIndex: g.stageIndex });
-        ev.push({ type: 'won', stageIndex: g.stageIndex });
-      } else {
-        advanceSegment(g);
-        ev.push({ type: 'segmentTransition', stageIndex: g.stageIndex, segmentIndex: g.segmentIndex });
-      }
-    }
-    p.dashT = Math.max(0, p.dashT - dt);
-    if (p.blocking) p.parryT = Math.max(0, p.parryT - dt);
-    return ev;
-  }
-
   // 3. Player Charge Hold tracking
   const chargeThreshold = mods.chargeTimeOverride ?? weapon.chargeTime;
   if (i.slashHold && p.stunT <= 0 && !p.blocking && p.ultiT <= 0) {
@@ -1831,6 +1785,7 @@ export function step(g: Game, i: Input, dt: number): GameEvent[] {
       g.debugMeleeBox = hitRect;
       g.debugMeleeT = 0.18;
     }
+    if (inWalkState) return false;
     let anyHit = false;
     if (g.bossActive) {
       if (overlap(hitRect, bossBodyBox(g))) {
@@ -1907,8 +1862,8 @@ export function step(g: Game, i: Input, dt: number): GameEvent[] {
       g.freeze = 0.09;
     } else if (g.weaponId === 'greatsword') {
       const castId = g.nextProjId;
-      spawnProj(g, { owner: 'player', kind: 'quake', x: clampX(p.x - 66, 24), y: p.y, vx: -220, vy: 0, w: 54, h: 92, dmg: weapon.ulti.dmg, postureDmg: weapon.ulti.posture, life: 0.72, castId, pierce: true });
-      spawnProj(g, { owner: 'player', kind: 'quake', x: clampX(p.x + 66, 24), y: p.y, vx: 220, vy: 0, w: 54, h: 92, dmg: weapon.ulti.dmg, postureDmg: weapon.ulti.posture, life: 0.72, castId, pierce: true });
+      spawnProj(g, { owner: 'player', kind: 'quake', x: clampPlayerX(p.x - 66, 24), y: p.y, vx: -220, vy: 0, w: 54, h: 92, dmg: weapon.ulti.dmg, postureDmg: weapon.ulti.posture, life: 0.72, castId, pierce: true });
+      spawnProj(g, { owner: 'player', kind: 'quake', x: clampPlayerX(p.x + 66, 24), y: p.y, vx: 220, vy: 0, w: 54, h: 92, dmg: weapon.ulti.dmg, postureDmg: weapon.ulti.posture, life: 0.72, castId, pierce: true });
       g.freeze = 0.14;
       ev.push({ type: 'slam', x: p.x, y: p.y, stageIndex: g.stageIndex });
     } else if (g.weaponId === 'dualblades') {
@@ -1976,8 +1931,8 @@ export function step(g: Game, i: Input, dt: number): GameEvent[] {
     } else if (g.weaponId === 'hammer') {
       doMeleeHit(weapon.range + 40, 90, weapon.ulti.dmg * 0.5, weapon.ulti.posture * 0.5, 'ulti', 1);
       const castId = g.nextProjId;
-      spawnProj(g, { owner: 'player', kind: 'quake', x: clampX(p.x - 66, 24), y: p.y, vx: -225, vy: 0, w: 56, h: 94, dmg: weapon.ulti.dmg * 0.65, postureDmg: weapon.ulti.posture * 0.65, life: 0.72, castId, pierce: true });
-      spawnProj(g, { owner: 'player', kind: 'quake', x: clampX(p.x + 66, 24), y: p.y, vx: 225, vy: 0, w: 56, h: 94, dmg: weapon.ulti.dmg * 0.65, postureDmg: weapon.ulti.posture * 0.65, life: 0.72, castId, pierce: true });
+      spawnProj(g, { owner: 'player', kind: 'quake', x: clampPlayerX(p.x - 66, 24), y: p.y, vx: -225, vy: 0, w: 56, h: 94, dmg: weapon.ulti.dmg * 0.65, postureDmg: weapon.ulti.posture * 0.65, life: 0.72, castId, pierce: true });
+      spawnProj(g, { owner: 'player', kind: 'quake', x: clampPlayerX(p.x + 66, 24), y: p.y, vx: 225, vy: 0, w: 56, h: 94, dmg: weapon.ulti.dmg * 0.65, postureDmg: weapon.ulti.posture * 0.65, life: 0.72, castId, pierce: true });
       ev.push({ type: 'slam', x: p.x, y: p.y, stageIndex: g.stageIndex });
       g.freeze = 0.14;
     }
@@ -2000,7 +1955,7 @@ export function step(g: Game, i: Input, dt: number): GameEvent[] {
       if (doMeleeHit(weapon.range + 22, 80, weapon.skill1.dmg, weapon.skill1.posture, 'skill1')) g.freeze = 0.11;
     } else if (g.weaponId === 'dualblades') {
       p.inv = Math.max(p.inv, 0.28);
-      p.x = clampX(p.x + p.face * 130);
+      p.x = clampPlayerX(p.x + p.face * 130);
       if (doMeleeHit(92, 68, weapon.skill1.dmg, weapon.skill1.posture, 'skill1', 2, -p.face * 46)) {
         if (g.bossActive) g.b.marks = Math.min(5, g.b.marks + 1);
       }
@@ -2014,7 +1969,7 @@ export function step(g: Game, i: Input, dt: number): GameEvent[] {
       p.bloodSeals = Math.min(5, p.bloodSeals + 2);
       ev.push({ type: 'hit', x: p.x, y: p.y - 44, dmg: cost, source: 'cost', weaponId: 'bloodblade' });
     } else if (g.weaponId === 'scythe') {
-      p.x = clampX(p.x + p.face * 92);
+      p.x = clampPlayerX(p.x + p.face * 92);
       if (doMeleeHit(weapon.range + 28, 70, weapon.skill1.dmg, weapon.skill1.posture, 'skill1', 2)) g.freeze = 0.06;
     } else if (g.weaponId === 'hammer') {
       if (doMeleeHit(weapon.range + 26, 84, weapon.skill1.dmg, weapon.skill1.posture, 'skill1')) g.freeze = 0.12;
@@ -2033,12 +1988,12 @@ export function step(g: Game, i: Input, dt: number): GameEvent[] {
     ev.push({ type: 'skill2', x: p.x + p.face * 22, y: p.y - 28, dir: p.face, weaponId: g.weaponId, slashKind: 'skill2' });
 
     if (g.weaponId === 'sword') {
-      p.x = clampX(p.x + p.face * 56);
+      p.x = clampPlayerX(p.x + p.face * 56);
       if (doMeleeHit(weapon.range + 28, 72, weapon.skill2.dmg, weapon.skill2.posture, 'skill2', 3)) g.freeze = 0.08;
     } else if (g.weaponId === 'greatsword') {
       const castId = g.nextProjId;
-      spawnProj(g, { owner: 'player', kind: 'quake', x: clampX(p.x - 62, 24), y: p.y, vx: -190, vy: 0, w: 46, h: 82, dmg: weapon.skill2.dmg, postureDmg: weapon.skill2.posture, life: 0.65, castId, pierce: true });
-      spawnProj(g, { owner: 'player', kind: 'quake', x: clampX(p.x + 62, 24), y: p.y, vx: 190, vy: 0, w: 46, h: 82, dmg: weapon.skill2.dmg, postureDmg: weapon.skill2.posture, life: 0.65, castId, pierce: true });
+      spawnProj(g, { owner: 'player', kind: 'quake', x: clampPlayerX(p.x - 62, 24), y: p.y, vx: -190, vy: 0, w: 46, h: 82, dmg: weapon.skill2.dmg, postureDmg: weapon.skill2.posture, life: 0.65, castId, pierce: true });
+      spawnProj(g, { owner: 'player', kind: 'quake', x: clampPlayerX(p.x + 62, 24), y: p.y, vx: 190, vy: 0, w: 46, h: 82, dmg: weapon.skill2.dmg, postureDmg: weapon.skill2.posture, life: 0.65, castId, pierce: true });
       ev.push({ type: 'slam', x: p.x, y: p.y, stageIndex: g.stageIndex });
       g.freeze = 0.12;
     } else if (g.weaponId === 'dualblades') {
@@ -2079,8 +2034,8 @@ export function step(g: Game, i: Input, dt: number): GameEvent[] {
       if (doMeleeHit(144, 74, weapon.skill2.dmg, weapon.skill2.posture, 'skill2', 1, 0)) g.freeze = 0.07;
     } else if (g.weaponId === 'hammer') {
       const castId = g.nextProjId;
-      spawnProj(g, { owner: 'player', kind: 'quake', x: clampX(p.x - 62, 24), y: p.y, vx: -195, vy: 0, w: 48, h: 86, dmg: weapon.skill2.dmg, postureDmg: weapon.skill2.posture, life: 0.65, castId, pierce: true });
-      spawnProj(g, { owner: 'player', kind: 'quake', x: clampX(p.x + 62, 24), y: p.y, vx: 195, vy: 0, w: 48, h: 86, dmg: weapon.skill2.dmg, postureDmg: weapon.skill2.posture, life: 0.65, castId, pierce: true });
+      spawnProj(g, { owner: 'player', kind: 'quake', x: clampPlayerX(p.x - 62, 24), y: p.y, vx: -195, vy: 0, w: 48, h: 86, dmg: weapon.skill2.dmg, postureDmg: weapon.skill2.posture, life: 0.65, castId, pierce: true });
+      spawnProj(g, { owner: 'player', kind: 'quake', x: clampPlayerX(p.x + 62, 24), y: p.y, vx: 195, vy: 0, w: 48, h: 86, dmg: weapon.skill2.dmg, postureDmg: weapon.skill2.posture, life: 0.65, castId, pierce: true });
       ev.push({ type: 'slam', x: p.x, y: p.y, stageIndex: g.stageIndex });
       g.freeze = 0.12;
     }
@@ -2118,7 +2073,7 @@ export function step(g: Game, i: Input, dt: number): GameEvent[] {
     p.ultiT <= 0 &&
     (!p.blocking || p.riposteT > 0)
   ) {
-    if (tryExecuteTarget(g, ev)) {
+    if (!inWalkState && tryExecuteTarget(g, ev)) {
       // executed!
     } else {
       const targetX = getNearestTargetX(g);
@@ -2127,7 +2082,7 @@ export function step(g: Game, i: Input, dt: number): GameEvent[] {
       const dashing = p.dashT > 0;
 
       // Track player slash spam for Shadow King counter stance weighting (fair, delayed)
-      if (g.bossActive) {
+      if (g.bossActive && !inWalkState) {
         b.playerSpamCount += 1;
         b.playerSpamResetT = 1.6;
       }
@@ -2145,7 +2100,7 @@ export function step(g: Game, i: Input, dt: number): GameEvent[] {
         const stopOffset = g.bossActive ? b.w * 0.5 + 26 : 38;
         const desiredStop = targetX - p.face * stopOffset;
         const dist = (desiredStop - p.x) * p.face;
-        if (dist > 0) p.x = clampX(p.x + p.face * Math.min(130, dist));
+        if (dist > 0) p.x = clampPlayerX(p.x + p.face * Math.min(130, dist));
 
         ev.push({ type: 'slash', x: p.x + p.face * 24, y: p.y - 26, dir: p.face, weaponId: g.weaponId, slashKind: 'parryCounter' });
 
@@ -2241,6 +2196,70 @@ export function step(g: Game, i: Input, dt: number): GameEvent[] {
         }
       }
     }
+  }
+
+  // Exits and village practice only need projectile travel after player actions.
+  if (inWalkState || g.practice) {
+    for (const pr of g.projs) {
+      pr.x += pr.vx * dt;
+      pr.y += pr.vy * dt;
+      pr.life -= dt;
+    }
+    g.projs = g.projs.filter((pr) => pr.life > 0 && pr.x > -80 && pr.x < worldWidth + 80);
+
+    if (g.state === 'gate' && g.hazards.length > 0) {
+      const pBodyGate = playerBodyBox(g);
+      const aliveGate: HazardZone[] = [];
+      for (const hz of g.hazards) {
+        if (hz.kind !== 'bomb') continue;
+        hz.life -= dt;
+        if (hz.delay > 0) {
+          hz.delay = Math.max(0, hz.delay - dt);
+          if (hz.delay <= 0 && !hz.detonated) {
+            hz.detonated = true;
+            hz.life = Math.min(hz.life, 0.22);
+            ev.push({ type: 'eliteExplode', x: hz.x, y: FLOOR - 36, affix: 'explosive' });
+          }
+        } else {
+          hz.tickCd = Math.max(0, hz.tickCd - dt);
+        }
+        if (hz.delay <= 0 && hz.tickCd <= 0 && overlap(box(hz.x, hz.y, hz.w, hz.h), pBodyGate)) {
+          if (p.dashT <= 0 && p.ultiT <= 0 && p.inv <= 0) {
+            if (g.mode !== 'training') {
+              p.hp = subHp(p.hp, hz.dmg);
+              g.hitTakenInStage = true;
+              g.hitTakenInSeg = true;
+            }
+            p.inv = 0.85;
+            p.hitFlash = 0.2;
+            hz.tickCd = 0.65;
+            ev.push({ type: 'hurt', x: p.x, y: p.y - 24, dmg: hz.dmg, stageIndex: g.stageIndex, source: 'hazard', unblockable: true });
+            if (p.hp <= 0) handlePlayerDeath(g, ev);
+          }
+        }
+        if (hz.life > 0) aliveGate.push(hz);
+      }
+      g.hazards = aliveGate;
+    }
+
+    if ((g.state === 'gate' || g.state === 'stageClear') && p.x >= GATE_TRIGGER_X) {
+      if (g.state === 'stageClear') {
+        advanceStage(g);
+        ev.push({ type: 'stageTransition', stageIndex: g.stageIndex, segmentIndex: g.segmentIndex });
+      } else if (g.mode === 'chronicle' && g.segmentIndex === getSegmentsForMode(g.mode, g.stageIndex).length - 1) {
+        g.state = 'won';
+        g.over = 0;
+        ev.push({ type: 'stageComplete', stageIndex: g.stageIndex });
+        ev.push({ type: 'won', stageIndex: g.stageIndex });
+      } else {
+        advanceSegment(g);
+        ev.push({ type: 'segmentTransition', stageIndex: g.stageIndex, segmentIndex: g.segmentIndex });
+      }
+    }
+    p.dashT = Math.max(0, p.dashT - dt);
+    if (p.blocking) p.parryT = Math.max(0, p.parryT - dt);
+    if (g.noHitstop) g.freeze = 0;
+    return ev;
   }
 
   checkWaveOrBossClear(g, ev);
@@ -2615,7 +2634,7 @@ export function step(g: Game, i: Input, dt: number): GameEvent[] {
       }
     }
 
-    if (pr.life > 0 && pr.x > -80 && pr.x < W + 80) aliveProjs.push(pr);
+    if (pr.life > 0 && pr.x > -80 && pr.x < worldWidth + 80) aliveProjs.push(pr);
   }
   g.projs = aliveProjs;
 

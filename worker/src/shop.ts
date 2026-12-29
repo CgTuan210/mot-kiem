@@ -18,6 +18,7 @@ export interface DbStatementLike {
 
 export interface DbLike {
   prepare(sql: string): DbStatementLike;
+  batch?(statements: DbStatementLike[]): Promise<{ meta: { changes: number } }[]>;
 }
 
 export const MAX_SAVE_BYTES = 64 * 1024;
@@ -32,6 +33,7 @@ export interface PlayerProfile {
   saveVersion: number;
   dataJson: string;
   clearedStages: number[];
+  inventory: { kind: string; id: string }[];
 }
 
 function parseUnlockedCharacters(raw: unknown, starter: CharacterId | null): CharacterId[] {
@@ -86,6 +88,9 @@ export async function getPlayerProfile(db: DbLike, userId: string): Promise<Play
     .bind(userId)
     .all<{ stage_index: number }>();
 
+  const inventory = await db.prepare(
+    'SELECT item_type AS kind, item_id AS id FROM inventory WHERE user_id = ? AND quantity > 0',
+  ).bind(userId).all<{ kind: string; id: string }>();
   const starter = isCharacterId(save?.starter_character) ? save.starter_character : null;
   return {
     userId: user.id,
@@ -96,6 +101,7 @@ export async function getPlayerProfile(db: DbLike, userId: string): Promise<Play
     saveVersion: save ? Math.max(1, Math.floor(save.version)) : 1,
     dataJson: save?.data_json ?? '{}',
     clearedStages: clears.results.map((r) => r.stage_index),
+    inventory: inventory.results,
   };
 }
 
@@ -175,6 +181,7 @@ export async function claimStageClear(
   stageIndex: unknown,
   nowMs: number,
   randomInt?: (min: number, max: number) => number,
+  runId?: string,
 ): Promise<
   | { ok: true; xuAwarded: number; xu: number; isFirstClear: boolean; multiplier: number; usedReplays: number }
   | { ok: false; status: number; error: string }
@@ -189,6 +196,18 @@ export async function claimStageClear(
   }
   await ensureUserRows(db, userId, nowMs);
 
+  if (runId && db.batch) {
+    const prior = await db.prepare(
+      'SELECT stage_index, xu_awarded, first_clear, multiplier, used_replays FROM stage_awards WHERE user_id = ? AND run_id = ?',
+    ).bind(userId, runId).first<{ stage_index: number; xu_awarded: number; first_clear: number; multiplier: number; used_replays: number }>();
+    if (prior) {
+      if (prior.stage_index !== stageIndex) return { ok: false, status: 409, error: 'run_stage_mismatch' };
+      const wallet = await db.prepare('SELECT xu FROM wallets WHERE user_id = ?').bind(userId).first<{ xu: number }>();
+      return { ok: true, xuAwarded: prior.xu_awarded, xu: wallet?.xu ?? 0, isFirstClear: Boolean(prior.first_clear),
+        multiplier: prior.multiplier, usedReplays: prior.used_replays };
+    }
+  }
+
   const existing = await db
     .prepare('SELECT stage_index FROM stage_clears WHERE user_id = ? AND stage_index = ?')
     .bind(userId, stageIndex)
@@ -201,6 +220,7 @@ export async function claimStageClear(
     .first<{ used_replays: number; last_refill_at: number }>();
 
   const reward = computeStageReward({
+    stageIndex,
     isFirstClear,
     usedReplays: bucket?.used_replays ?? 0,
     lastRefillAt: bucket?.last_refill_at ?? nowMs,
@@ -208,22 +228,43 @@ export async function claimStageClear(
     randomInt,
   });
 
-  if (isFirstClear) {
-    await db
-      .prepare('INSERT INTO stage_clears (user_id, stage_index, first_cleared_at) VALUES (?, ?, ?)')
-      .bind(userId, stageIndex, nowMs)
-      .run();
+  if (runId && db.batch && bucket) {
+    const exists = isFirstClear ? 'NOT EXISTS' : 'EXISTS';
+    const receipt = db.prepare(
+      `INSERT OR IGNORE INTO stage_awards (user_id, run_id, stage_index, xu_awarded, first_clear, multiplier, used_replays)
+       SELECT ?, ?, ?, ?, ?, ?, ? WHERE ${exists}
+       (SELECT 1 FROM stage_clears WHERE user_id = ? AND stage_index = ?)
+       AND EXISTS (SELECT 1 FROM replay_buckets WHERE user_id = ? AND used_replays = ? AND last_refill_at = ?)`,
+    ).bind(userId, runId, stageIndex, reward.xuAwarded, Number(isFirstClear), reward.multiplier, reward.usedReplays,
+      userId, stageIndex, userId, bucket.used_replays, bucket.last_refill_at);
+    const progress = isFirstClear
+      ? db.prepare('INSERT INTO stage_clears (user_id, stage_index, first_cleared_at) SELECT ?, ?, ? WHERE changes() = 1')
+        .bind(userId, stageIndex, nowMs)
+      : db.prepare('UPDATE replay_buckets SET used_replays = ?, last_refill_at = ? WHERE user_id = ? AND changes() = 1')
+        .bind(reward.usedReplays, reward.lastRefillAt, userId);
+    const wallet = db.prepare('UPDATE wallets SET xu = xu + ?, updated_at = ? WHERE user_id = ? AND changes() = 1')
+      .bind(reward.xuAwarded, nowMs, userId);
+    const [written] = await db.batch([receipt, progress, wallet]);
+    if (!written.meta.changes) return { ok: false, status: 409, error: 'retry_award' };
   } else {
-    await db
-      .prepare('UPDATE replay_buckets SET used_replays = ?, last_refill_at = ? WHERE user_id = ?')
-      .bind(reward.usedReplays, reward.lastRefillAt, userId)
-      .run();
-  }
+    if (isFirstClear) {
+      await db
+        .prepare('INSERT INTO stage_clears (user_id, stage_index, first_cleared_at) VALUES (?, ?, ?)')
+        .bind(userId, stageIndex, nowMs)
+        .run();
+    } else {
+      await db
+        .prepare('UPDATE replay_buckets SET used_replays = ?, last_refill_at = ? WHERE user_id = ?')
+        .bind(reward.usedReplays, reward.lastRefillAt, userId)
+        .run();
+    }
 
-  await db
-    .prepare('UPDATE wallets SET xu = xu + ?, updated_at = ? WHERE user_id = ?')
-    .bind(reward.xuAwarded, nowMs, userId)
-    .run();
+    await db
+      .prepare('UPDATE wallets SET xu = xu + ?, updated_at = ? WHERE user_id = ?')
+      .bind(reward.xuAwarded, nowMs, userId)
+      .run();
+
+  }
 
   const wallet = await db
     .prepare('SELECT xu FROM wallets WHERE user_id = ?')
@@ -276,6 +317,27 @@ export async function saveCloudProgress(
   return { ok: true, version: expectedVersion + 1 };
 }
 
+// D1 executes the two writes as one transaction. The inventory insert is
+// conditioned on the debit performed immediately before it in the same batch.
+async function purchaseInventory(db: DbLike, uid: string, kind: string, id: string, price: number, nowMs: number) {
+  if (!db.batch) return undefined; // Test adapter implements the existing individual statements.
+  const debit = db.prepare(
+    'UPDATE wallets SET xu = xu - ?, updated_at = ? WHERE user_id = ? AND xu >= ? AND NOT EXISTS (SELECT 1 FROM inventory WHERE user_id = ? AND item_type = ? AND item_id = ?)',
+  ).bind(price, nowMs, uid, price, uid, kind, id);
+  const grant = db.prepare(
+    'INSERT INTO inventory (user_id, item_type, item_id, quantity, acquired_at) SELECT ?, ?, ?, 1, ? WHERE changes() = 1',
+  ).bind(uid, kind, id, nowMs);
+  const [result] = await db.batch([debit, grant]);
+  if (result.meta.changes === 0) {
+    const owned = await db.prepare('SELECT quantity FROM inventory WHERE user_id = ? AND item_type = ? AND item_id = ?')
+      .bind(uid, kind, id).first();
+    return owned ? { ok: false as const, status: 409, error: 'already_owned' }
+      : { ok: false as const, status: 402, error: 'insufficient_xu' };
+  }
+  const wallet = await db.prepare('SELECT xu FROM wallets WHERE user_id = ?').bind(uid).first<{ xu: number }>();
+  return { ok: true as const, xu: wallet?.xu ?? 0 };
+}
+
 export async function buyScythe(
   db: DbLike,
   userId: string,
@@ -293,6 +355,8 @@ export async function buyScythe(
   if (!clearedSet.has(0) || !clearedSet.has(1) || !clearedSet.has(2)) {
     return { ok: false, status: 403, error: 'chapter1_required' };
   }
+  const atomic = await purchaseInventory(db, userId, 'weapon', 'scythe', SCYTHE_PRICE, nowMs);
+  if (atomic) return atomic.ok ? { ...atomic, weaponId: 'scythe' as const } : atomic;
   const owned = await db
     .prepare("SELECT quantity FROM inventory WHERE user_id = ? AND item_type = 'weapon' AND item_id = 'scythe'")
     .bind(userId)
@@ -333,6 +397,8 @@ export async function buyCosmeticSkin(
   const cosmeticId = tier as keyof typeof COSMETIC_SKIN_PRICES;
   const price = COSMETIC_SKIN_PRICES[cosmeticId];
   await ensureUserRows(db, userId, nowMs);
+  const atomic = await purchaseInventory(db, userId, 'cosmetic', cosmeticId, price, nowMs);
+  if (atomic) return atomic.ok ? { ...atomic, cosmeticId } : atomic;
   const owned = await db
     .prepare("SELECT quantity FROM inventory WHERE user_id = ? AND item_type = 'cosmetic' AND item_id = ?")
     .bind(userId, cosmeticId)
@@ -380,6 +446,8 @@ export async function buyEquipment(
   }
   const price = (table as Record<string, number>)[itemId];
   await ensureUserRows(db, userId, nowMs);
+  const atomic = await purchaseInventory(db, userId, kind, itemId, price, nowMs);
+  if (atomic) return atomic.ok ? { ...atomic, kind, itemId } : atomic;
   const owned = await db
     .prepare('SELECT quantity FROM inventory WHERE user_id = ? AND item_type = ? AND item_id = ?')
     .bind(userId, kind, itemId)

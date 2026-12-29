@@ -107,12 +107,12 @@ export function resolveDpadDirection(x: number, y: number, allowZone = true): -1
  * Resolves which right-arc action button a touch point sits over (with +8px forgiveness),
  * enabling smooth continuous finger slide/drag across CHÉM / CHẶN / LƯỚT / NHẢY.
  */
-export function resolveActionButton(x: number, y: number, pad = 8): ActionBtnId | null {
+export function resolveActionButton(x: number, y: number, pad = 8, scale = 1): ActionBtnId | null {
   let best: ActionBtnId | null = null;
   let bestDist = Infinity;
   for (const btn of ACTION_BUTTON_LIST) {
     const d = Math.hypot(x - btn.cx, y - btn.cy);
-    if (d <= btn.r + pad && d < bestDist) {
+    if (d <= btn.r * scale + pad && d < bestDist) {
       bestDist = d;
       best = btn.id;
     }
@@ -125,4 +125,20 @@ export function tonicHudState(count: number, cooldown: number, training: boolean
   const dimmed = cooldown > 0 || (!training && count <= 0);
   const label = training ? '∞' : `x${count}`;
   return { label, dimmed, cooldownFraction };
+}
+
+const KEY_ACTIONS: Readonly<Partial<Record<string, ActionBtnId>>> = {
+  Space: 'jump', KeyW: 'jump', ArrowUp: 'jump',
+  KeyJ: 'slash', KeyZ: 'slash',
+  KeyK: 'dash', KeyX: 'dash',
+  KeyL: 'block', KeyS: 'block', ArrowDown: 'block',
+  KeyU: 'skill1', KeyQ: 'skill1',
+  KeyI: 'skill2', KeyE: 'skill2',
+  KeyO: 'ulti', KeyF: 'ulti',
+  KeyC: 'tonic',
+};
+
+export function keyboardCombatAction(code: string, lobby: boolean): ActionBtnId | undefined {
+  if (code === 'ShiftLeft' || code === 'ShiftRight') return lobby ? undefined : 'block';
+  return KEY_ACTIONS[code];
 }

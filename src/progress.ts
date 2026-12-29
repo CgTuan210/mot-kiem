@@ -962,7 +962,7 @@ export function unlockCharacterWithXuAction(data: ProgressData, id: SkinId): Pro
 
 export function applyServerSyncAction(
   data: ProgressData,
-  sync: { xu?: number; starterCharacter?: SkinId | null; unlockedCharacters?: SkinId[]; cloudVersion?: number }
+  sync: { xu?: number; starterCharacter?: SkinId | null; unlockedCharacters?: SkinId[]; cloudVersion?: number; inventory?: { kind: string; id: string }[] }
 ): ProgressData {
   const starter = sync.starterCharacter !== undefined ? sync.starterCharacter : data.starterCharacter;
   const unlocked = sync.unlockedCharacters !== undefined
@@ -976,6 +976,12 @@ export function applyServerSyncAction(
     cloudVersion: typeof sync.cloudVersion === 'number' && sync.cloudVersion >= 1 ? Math.floor(sync.cloudVersion) : data.cloudVersion,
     chronicle: starter && !data.chronicle.hero ? { ...data.chronicle, hero: starter } : data.chronicle,
   };
+  for (const { kind, id } of sync.inventory ?? []) {
+    if (kind === 'weapon' && id === 'scythe') next.unlockedWeapons = [...new Set<WeaponId>([...next.unlockedWeapons, id])];
+    if (kind === 'armor' && isArmorItemId(id)) next.ownedArmor = [...new Set([...next.ownedArmor, id])];
+    if (kind === 'ring' && isRingId(id)) next.ownedRings = [...new Set([...next.ownedRings, id])];
+    if (kind === 'cosmetic' && isCosmeticSkinId(id)) next.unlockedCosmetics = [...new Set([...next.unlockedCosmetics, id])];
+  }
   saveProgress(next);
   return next;
 }

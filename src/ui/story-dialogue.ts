@@ -1,3 +1,4 @@
+import { bossArt } from '../character-art';
 import Phaser from 'phaser';
 import { BLIP_VOICES, type BlipVoice } from '../audio-settings';
 import { H, W } from '../logic';
@@ -13,7 +14,7 @@ export interface DialoguePage {
   name: string;
   line: string;
   voice?: BlipVoice;
-  portrait?: { texture: string; frame: string; subdued?: boolean };
+  portrait?: { texture: string; frame?: string; subdued?: boolean };
   choices?: DialogueOption[];
 }
 interface Blips {
@@ -88,7 +89,7 @@ export class StoryDialogue {
   }
 
   show(boss: BossId, name: string, line: string, after: boolean) {
-    this.open([{ name, line, portrait: { texture: BOSS_ATLAS_KEY, frame: `boss_${boss}_${after ? 'stagger' : 'idle0'}`, subdued: after } }]);
+    this.open([{ name, line, portrait: { texture: bossArt(boss), subdued: after } }]);
   }
 
   private loadPage() {
