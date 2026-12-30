@@ -13,6 +13,8 @@ from PIL import Image, ImageDraw
 from scipy.ndimage import label
 from scipy.spatial import Delaunay
 
+from hero_grip_art import ARCS, CARRIES, PROFILES, RIGS, WEAPON_PROFILE, join_arms, prepared_core
+
 ROOT = Path(__file__).resolve().parents[1]
 ART = ROOT / "public/art"
 OUT = ART / "character-motion"
@@ -55,13 +57,6 @@ ACTS = {
     "dash": (15,5,-7,4,-15,2,18,12),
 }
 
-# Carry profiles keep the blade and arm on the same path, including in a stride.
-CARRIES = {
-    "sword": (0,0,0,0), "greatsword": (-4,-14,11,-8), "dualblades": (5,3,-10,-2),
-    "spear": (10,-8,-3,-2), "bloodblade": (7,4,1,2), "scythe": (-4,-12,3,-10),
-    "hammer": (-7,-10,10,-12),
-}
-
 # Individual baked-in weapon/hand landmarks in the original creature artwork.
 # A linked weapon tip follows the wrist so its edge keeps its mass.
 BATTLE = {
@@ -86,15 +81,26 @@ BATTLE = {
 }
 LEFT = {"enemy-archer","enemy-assassin","enemy-dasher","enemy-frostWolf","enemy-grunt","enemy-mage","enemy-shield"}
 STRIKES = {
-    "cut": ["idle","ready","cut","follow","recover","idle"],
-    "rise": ["idle","guard","upper","rise_follow","recover","idle"],
-    "cleave": ["idle","high","cut","slam","recover","idle"],
-    "thrust": ["idle","ready","thrust","lunge_follow","recover","idle"],
-    "cross": ["idle","ready","cross","cross_follow","recover","idle"],
-    "sweep": ["idle","guard","sweep","follow","recover","idle"],
-    "drop": ["idle","high","cut","slam","recover","idle"],
+    "cut": ["idle","ready","ready","cut","follow","recover","idle"],
+    "rise": ["idle","guard","ready","upper","rise_follow","recover","idle"],
+    "cleave": ["idle","high","high","cut","slam","recover","idle"],
+    "thrust": ["idle","ready","ready","thrust","lunge_follow","recover","idle"],
+    "cross": ["idle","ready","ready","cross","cross_follow","recover","idle"],
+    "sweep": ["idle","guard","ready","sweep","follow","recover","idle"],
+    "drop": ["idle","high","high","cut","slam","recover","idle"],
 }
-PHASES = [0, .28, .44, .64, .80, 1]
+PHASES = [0, .23, .32, .38, .44, .62, .79, 1]
+
+# Rear-loaded stance, transition onto the lead boot, contact and recovery.
+# The lead boot stays planted through the impact and follow-through.
+HEAVY_STEPS = {
+    1: (-16, 4, -4, 0, -8, 0),
+    2: (-5, -2, -3, 0,  5, 4),
+    3: (9, -1, 0, 0, 15, 0),
+    4: (19, 4, 4, 0, 15, 0),
+    5: (23, 9, 7, 0, 15, 0),
+    6: (7, 5, 2, 0, 10, 2),
+}
 
 
 def walk(index):
@@ -109,7 +115,7 @@ def blend(a, b, weight):
 
 
 class SpriteMesh:
-    def __init__(self, source, points, resolution, family, tip=None):
+    def __init__(self, source, points, resolution, family, tip=None, shoulders=None):
         w, h = source.size
         self.factor = resolution / h
         self.family = family
@@ -130,6 +136,8 @@ class SpriteMesh:
                   (cx,cy+25*q), (cx-19*q,cy+17*q), (cx+19*q,cy+17*q),
                   (cx-18*q,cy-13*q), (cx+17*q,cy-13*q),
                   (back[0],back[1]-19*q), (fore[0],fore[1]-18*q)]
+        if shoulders:
+            layout[10:12] = shoulders
         if self.tip:
             layout.append(tip)
         fixed = [(0,0),(self.size[0]-1,0),(0,self.size[1]-1),(self.size[0]-1,self.size[1]-1)]
@@ -141,7 +149,7 @@ class SpriteMesh:
         self.triangles = Delaunay(self.base).simplices
         self.area = np.linalg.det(self.base[self.triangles][:,1:]-self.base[self.triangles][:,:1])
 
-    def frame(self, action, side, swap=False, carry=(0,0,0,0), walking=False):
+    def frame(self, action, side, walking=False, stance=None):
         lean, load, mx,my, ox,oy, stride,lift = action
         if self.family == "bow":
             mx *= .42
@@ -155,12 +163,6 @@ class SpriteMesh:
                 mx, my, ox, oy = -my*.7+lean, my*.48, -lean*.48, -my*.37
             else:
                 mx, my, ox, oy = lean + mx*.46,my*.62,-lean*.65,oy*.66
-        cx,cy,dx,dy = carry
-        if swap:
-            # The right arm moves behind the chest on the opposite view.
-            mx,my,ox,oy = ox*.75+dx,oy+dy,mx*.77+cx,my+cy
-        else:
-            mx,my,ox,oy = mx+cx,my+cy, ox+dx,oy+dy
         foot_sign = 1 if self.base[3,0] <= self.base[4,0] else -1
         back_lift = max(0,lift) if walking else abs(lift)*.66
         fore_lift = max(0,-lift) if walking else abs(lift)
@@ -182,6 +184,12 @@ class SpriteMesh:
             sn, cs = math.sin(angle), math.cos(angle)
             rotation = np.array(((cs,-sn),(sn,cs)))@vector-vector
             values.append(np.array(values[1])+rotation*np.array((side,1)))
+        if stance:
+            _,_,back_x,back_y,fore_x,fore_y=stance
+            values[3]=(back_x,-back_y)
+            values[4]=(fore_x,-fore_y)
+            values[12]=(back_x*.72+lean*.36,-back_y*.65+load*.49)
+            values[13]=(fore_x*.58+lean*.54,-fore_y*.65+load*.52)
         values = np.asarray(values)*self.unit*np.array((side,1))
         offsets = np.vstack((values,np.zeros((4,2))))
         # Back off a pose before a triangle can overlap or crush its neighbors.
@@ -198,6 +206,11 @@ class SpriteMesh:
         # Apply it as a whole-mesh affine to avoid introducing new foldovers.
         dest[:,0] += (self.floor - dest[:,1]) / self.h * lean * side * self.unit * .62
         dest[:,1] = self.floor + (dest[:,1] - self.floor) * (1 - load * .005)
+        if stance:
+            # Keep the boots solid near the floor while shifting the hips
+            # and torso. A row-based shear cannot split the silhouette.
+            upper=np.clip((self.floor-self.h*.11-dest[:,1])/(self.h*.58),0,1)
+            dest[:,0] += upper * lean * self.unit * .84
         target = np.zeros_like(self.source)
         width,height = self.size
         for tri in self.triangles:
@@ -211,7 +224,7 @@ class SpriteMesh:
             valid = (ab[...,0] >= -1e-7) & (ab[...,1] >= -1e-7) & (ab.sum(axis=-1) <= 1+1e-7)
             uv = np.rint(ab[valid]@(src[1:]-src[:1])+src[0]).astype(int)
             target[yy[valid],xx[valid]] = self.source[uv[:,1],uv[:,0]]
-        socket_indices = [2,1] if swap else [1,2]
+        socket_indices = [10,11] if self.family == "hero" else [1,2]
         if self.tip:
             socket_indices.append(14)
         return Image.fromarray(target), dest[socket_indices].round(2).tolist()
@@ -301,18 +314,45 @@ def generic_mesh(src, resolution, key):
     return SpriteMesh(src,points,resolution,family,(w*.85,h*.24) if family == "staff" else None)
 
 
-def hero_frames(mesh):
+def hero_frames(mesh, skin, weapon_bounds, display_units):
+    # The key art is drawn with posed elbows and gauntlets. The carried
+    # weapon reads the angle from this same frame and uses either hand.
+    def draw(act, side, weapon, target, moving=False, rear=None, stance=None, shared=False):
+        core,shoulders = mesh.frame(act,1,walking=moving,stance=stance)
+        profile=WEAPON_PROFILE[weapon]
+        carried=[item for item,kind in WEAPON_PROFILE.items() if kind==profile] if shared else [weapon]
+        def depth(angle):
+            return max(weapon_bounds[item][round(angle/10)%36]*mesh.h/display_units[item] for item in carried)
+        return join_arms(core, shoulders, skin, side, weapon, mesh.unit, target, rear,mesh.floor-3,depth)
+
     for side in (1,-1):
-        swap = side < 0
         for weapon,carry in CARRIES.items():
-            yield f"{side}/{weapon}/idle", *mesh.frame(ACTS["idle"],1,swap,carry)
+            yield f"{side}/{weapon}/idle", *draw(ACTS["idle"],side,weapon,carry)
             for i in range(6):
-                yield f"{side}/{weapon}/walk{i}", *mesh.frame(walk(i),1,swap,carry,True)
-        for strike, keys in STRIKES.items():
-            for i,pose in enumerate(keys):
-                yield f"{side}/{strike}/{i}", *mesh.frame(ACTS[pose],1,swap)
-        for action in ("guard","jump","dash","ready","hurt0","hurt1","hurt2"):
-            yield f"{side}/{action}", *mesh.frame(ACTS[action],1,swap)
+                a=i*math.tau/6
+                step=walk(i)
+                x,y,angle=carry
+                target=(x+4*math.sin(a),y+3*math.cos(a),angle+6*math.sin(a))
+                yield f"{side}/{weapon}/walk{i}", *draw(step,side,weapon,target,True)
+        for profile,weapon in PROFILES.items():
+            neutral=CARRIES[weapon]
+            for strike,keys in STRIKES.items():
+                arcs=ARCS[strike]
+                targets=[neutral,*arcs[:2],blend(arcs[1],arcs[2],.56),*arcs[2:],neutral]
+                actions=[ACTS[name] for name in keys]
+                actions.insert(3,blend(actions[2],actions[3],.57))
+                for i,(action,target) in enumerate(zip(actions,targets)):
+                    rear = ((-24,30,-150),(-25,18,-149),(-18,24,-110),(-12,27,-30),
+                            (9,30,12),(-6,32,52),(-23,28,-148),(-24,30,-150))[i] if profile=="dual" else None
+                    stance=HEAVY_STEPS.get(i) if profile=="heavy" and strike in ("cleave","drop") else None
+                    if stance:
+                        action=(*stance[:2],*action[2:])
+                    yield f"{side}/{profile}/{strike}/{i}", *draw(action,side,weapon,target,rear=rear,stance=stance,shared=True)
+            for action,target in {
+                "guard": (25,16,-58), "jump": (18,2,-22), "dash": (-6,21,-150),
+                "ready": (-2,-15,-143), "hurt0": (4,17,-76), "hurt1": (-1,22,-88), "hurt2": (11,24,-37),
+            }.items():
+                yield f"{side}/{profile}/{action}", *draw(ACTS[action],side,weapon,target)
 
 
 # Trail points are sampled from the same transformed edge as the sprite.
@@ -379,7 +419,7 @@ class Atlas:
         left,top,right,bottom = frame.getbbox()
         if hero:
             alpha = frame.getchannel("A")
-            for x,y in sockets:
+            for x,y in sockets[:2]:
                 x,y = round(x),round(y)
                 if alpha.crop((x-2,y-2,x+3,y+3)).getextrema()[1] < 128:
                     raise ValueError(f"{key}/{name} has a weapon socket off the sprite")
@@ -413,8 +453,17 @@ def main():
         if f.suffix in (".json",".webp") and f.stem.rsplit("-",1)[0] in {"hero","enemy","boss","village","elite"}:
             f.unlink()
     manifest = {}
+    weapons=json.loads((OUT/"weapons.json").read_text())["frames"]
+    pixels=json.loads((ROOT/"src/weapon-pixels.json").read_text())
+    weapon_bounds={}
+    for weapon in CARRIES:
+        weapon_bounds[weapon]=[]
+        for angle in range(pixels["angles"]):
+            sprite=weapons[f"{weapon}/{angle}"]
+            bounds=sprite["spriteSourceSize"]
+            weapon_bounds[weapon].append(bounds["y"]+bounds["h"]-sprite["sourceSize"]["h"]/2)
     groups = {
-        "hero": [(f"rig-{skin}",ART/"characters"/f"rig-{skin}.png",120,points) for skin,points in HEROES.items()],
+        "hero": [(f"rig-{skin}",ART/"characters"/f"rig-{skin}.png",84,points) for skin,points in HEROES.items()],
         "enemy": [(p.stem,p,70,None) for p in sorted((ART/"characters").glob("enemy-*.png"))],
         "boss": [(p.stem,p,94,None) for p in sorted((ART/"characters").glob("boss-*.png"))],
         "village": [(p.stem,p,50,None) for root,pattern in (("characters","villager-*"),("native_png","npc_*"))
@@ -429,6 +478,8 @@ def main():
             src = texture(path)
             if key == "rig-knight":
                 src = repair_knight_armor(src)
+            if group == "hero":
+                src=prepared_core(src,key[4:])
             if group == "elite":
                 *landmarks, tip, family = BATTLE[key]
                 side = -1 if key in LEFT else 1
@@ -440,16 +491,16 @@ def main():
                 gait = ((f"walk{i}",*mesh.frame(walk(i),side,walking=True)) for i in range(6))
                 entries = (*poses,*gait)
             else:
-                mesh = SpriteMesh(src,points,res,"hero") if points else generic_mesh(src,res,key)
+                mesh = SpriteMesh(src,points,res,"hero",shoulders=RIGS[key[4:]]["shoulders"]) if points else generic_mesh(src,res,key)
                 prefix = key
-                entries = hero_frames(mesh) if points else actor_frames(key,mesh)
+                entries = hero_frames(mesh,key[4:],weapon_bounds,pixels["displayUnits"]) if points else actor_frames(key,mesh)
             manifest[prefix] = {"height":mesh.h,"width":mesh.size[0],"floor":mesh.floor,"frames":{}}
             for name,frame,sockets in entries:
                 if key == "rig-knight" and group == "hero":
                     silhouette = np.asarray(frame.getchannel("A")) > 128
                     parts, _ = label(silhouette,np.ones((3,3)))
                     sizes = np.bincount(parts.ravel())[1:]
-                    if (sizes > 125).sum() > 1:
+                    if (sizes > 100).sum() > 1:
                         raise ValueError(f"{key}/{name} contains a detached armor plate")
                 atlas.add(prefix,name,frame,sockets,mesh,manifest,group == "hero")
         atlas.finish()

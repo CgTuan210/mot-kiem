@@ -26,7 +26,7 @@ export function groundWindupPose(game: Game) {
   return {
     motion: action.motion,
     face: action.face,
-    phase: .18 + .165 * (1 - action.remaining / action.length),
+    phase: .18 + .22 * (1 - action.remaining / action.length),
   };
 }
 

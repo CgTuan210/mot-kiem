@@ -5,7 +5,12 @@ import type { SkinId, WeaponId } from './types';
 
 type Image = Phaser.GameObjects.Sprite | Phaser.GameObjects.Image;
 type Socket = readonly [number, number];
-type Frame = string | readonly [page: string, main: Socket, off: Socket];
+type Frame = string | readonly [page: string, main: Socket, off: Socket, angle: number, offAngle: number];
+
+export const weaponPoseProfiles: Record<WeaponId, 'single' | 'dual' | 'heavy' | 'pole'> = {
+  sword: 'single', bloodblade: 'single', dualblades: 'dual', greatsword: 'heavy', hammer: 'heavy',
+  spear: 'pole', scythe: 'pole',
+};
 type Actor = { height: number; width: number; floor: number; frames: Record<string, Frame> };
 
 const actors = data.actors as unknown as Record<string, Actor>;
@@ -52,11 +57,13 @@ function strikeFrame(phase: number) {
 
 export function heroFrame(skin: SkinId, weapon: WeaponId, face: -1 | 1, motion: FigureMotion, phase: number) {
   const id = `rig-${skin}`;
+  const profile = weaponPoseProfiles[weapon];
   const pose = motion === 'walk' ? `${weapon}/walk${Math.min(5, Math.max(0, Math.floor(phase * 6)))}`
     : motion === 'idle' ? `${weapon}/idle`
-      : STRIKES.has(motion) ? `${motion}/${strikeFrame(phase)}`
-        : motion === 'hurt' ? `hurt${phase < .28 ? 0 : phase < .68 ? 1 : 2}` : motion;
+      : STRIKES.has(motion) ? `${profile}/${motion}/${strikeFrame(phase)}`
+        : motion === 'hurt' ? `${profile}/hurt${phase < .28 ? 0 : phase < .68 ? 1 : 2}`
+          : `${profile}/${motion}`;
   const key = `${face}/${pose}`;
-  const [, main, off] = actors[id].frames[key] as Exclude<Frame, string>;
-  return { id, key, main, off, height: actors[id].height };
+  const [, main, off, angle, offAngle] = actors[id].frames[key] as Exclude<Frame, string>;
+  return { id, key, main, off, angle, offAngle, height: actors[id].height };
 }

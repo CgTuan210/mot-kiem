@@ -6,6 +6,8 @@ from pathlib import Path
 
 from PIL import Image, ImageDraw
 
+from hero_grip_art import RIGS, glove
+
 ROOT = Path(__file__).resolve().parents[1]
 OUT = ROOT / "public/art/character-motion"
 TILE = 136
@@ -43,25 +45,25 @@ class Weapon:
 
 def sword():
     w=Weapon()
-    w.haft(-9,5)
-    w.poly([(4,-4),(31,-4),(38,0),(31,3),(4,3)],"#718d9a",INK)
-    w.poly([(5,-3),(31,-3),(36,0),(10,0),(5,-1)],"#cadddf")
-    w.line([(8,-2),(32,-2)],"#f1eee0")
+    w.haft(-5,5)
+    w.poly([(4,-4),(26,-4),(32,0),(26,3),(4,3)],"#718d9a",INK)
+    w.poly([(5,-3),(26,-3),(30,0),(10,0),(5,-1)],"#cadddf")
+    w.line([(8,-2),(27,-2)],"#f1eee0")
     w.guard(5,6)
-    w.poly([(-11,-1),(-9,-3),(-6,-2),(-6,2),(-9,3),(-11,1)],"#c19055",INK)
-    return w,(38,0)
+    w.poly([(-8,-1),(-6,-3),(-3,-2),(-3,2),(-6,3),(-8,1)],"#c19055",INK)
+    return w,(32,0)
 
 
 def greatsword():
     w=Weapon()
-    w.haft(-16,6,3)
-    w.poly([(5,-6),(13,-8),(35,-7),(46,-3),(50,0),(40,6),(12,7),(5,5)],"#728798",INK)
-    w.poly([(7,-5),(14,-7),(35,-6),(47,-1),(37,0),(10,-1)],"#d6e2de")
-    w.poly([(8,2),(39,2),(32,5),(13,5)],"#4e6479")
-    w.line([(14,-6),(35,-5),(43,-2)],"#f4ede2")
-    w.guard(5,9)
-    w.poly([(-16,-4),(-13,-4),(-11,0),(-13,4),(-16,4),(-18,0)],"#ce945a",INK)
-    return w,(50,0)
+    w.haft(-12,5,2)
+    w.poly([(5,-5),(12,-7),(27,-6),(33,-3),(37,0),(28,5),(12,6),(5,4)],"#718598",INK)
+    w.poly([(6,-4),(13,-6),(27,-5),(34,-1),(25,0),(10,-1)],"#c5d4d0")
+    w.poly([(8,2),(27,2),(25,4),(12,4)],"#516279")
+    w.line([(13,-5),(26,-4),(31,-2)],"#e5e6db")
+    w.guard(4,7)
+    w.poly([(-13,-3),(-11,-3),(-9,0),(-11,3),(-13,3),(-15,0)],"#b07d4e",INK)
+    return w,(37,0)
 
 
 def dagger():
@@ -88,7 +90,7 @@ def spear():
 
 def bloodblade():
     w=Weapon()
-    w.haft(-11,5)
+    w.haft(-7,5)
     w.poly([(4,-4),(13,-5),(20,-7),(31,-6),(39,-9),(43,-7),(40,-3),(31,2),(20,4),(16,2),(12,4),(4,3)],
            "#86333b",INK)
     w.poly([(6,-3),(14,-4),(22,-6),(32,-5),(40,-8),(41,-7),(38,-4),(31,-1),(22,0),(12,1)],
@@ -113,7 +115,7 @@ def scythe():
 
 def hammer():
     w=Weapon()
-    w.haft(-20,26,3)
+    w.haft(-15,24,2)
     w.poly([(21,-9),(25,-12),(38,-12),(44,-8),(44,8),(38,12),(25,12),(21,9)],
            "#655c69",INK)
     w.poly([(23,-8),(26,-11),(38,-11),(43,-7),(40,-4),(27,-4)],"#c2ad9b")
@@ -128,6 +130,7 @@ ART = {
     "sword": sword, "greatsword": greatsword, "dualblades": dagger, "spear": spear,
     "bloodblade": bloodblade, "scythe": scythe, "hammer": hammer,
 }
+DISPLAY_UNITS = {"sword":70,"greatsword":80,"dualblades":70,"spear":75,"bloodblade":72,"scythe":74,"hammer":78}
 
 
 def main():
@@ -137,8 +140,6 @@ def main():
     x=y=row=0
     for key,draw in ART.items():
         blade,tip = draw()
-        # One pixel of the underlying gauntlet remains visible through the grip.
-        blade.pen.rectangle((MID-1,MID-1,MID,MID),fill=(0,0,0,0))
         tips[key] = []
         for n in range(ANGLES):
             angle = n*360/ANGLES
@@ -156,9 +157,27 @@ def main():
             tips[key].append([round(tip[0]*c-tip[1]*s,2),round(tip[0]*s+tip[1]*c,2)])
             x+=w+1
             row=max(row,h)
+    # A gauntlet drawn in the matching armor ramp closes over the shaft.
+    # Both the sprite grip and this overpaint pivot are at the fist center.
+    for skin, rig in RIGS.items():
+        for far in (0,1):
+            for n in range(ANGLES):
+                hand=Image.new("RGBA",(20,20))
+                glove(ImageDraw.Draw(hand),(10,10),n*360/ANGLES,84/144,rig,far)
+                l,t,r,b=hand.getbbox()
+                w,h=r-l,b-t
+                if x+w>sheet.width:
+                    x,y,row=0,y+row+1,0
+                sheet.paste(hand.crop((l,t,r,b)),(x,y))
+                frames[f"grip/{skin}/{far}/{n}"]={"frame":{"x":x,"y":y,"w":w,"h":h},
+                    "trimmed":True,"sourceSize":{"w":20,"h":20},"spriteSourceSize":{"x":l,"y":t,"w":w,"h":h}}
+                x+=w+1
+                row=max(row,h)
+
     sheet.crop((0,0,sheet.width,y+row)).save(OUT/"weapons.webp",lossless=True)
     (OUT/"weapons.json").write_text(json.dumps({"frames":frames},separators=(",",":"))+"\n")
-    (ROOT/"src/weapon-pixels.json").write_text(json.dumps({"angles":ANGLES,"tips":tips},separators=(",",":"))+"\n")
+    (ROOT/"src/weapon-pixels.json").write_text(json.dumps(
+        {"angles":ANGLES,"tips":tips,"displayUnits":DISPLAY_UNITS},separators=(",",":"))+"\n")
 
 
 if __name__ == "__main__":
