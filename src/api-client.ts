@@ -17,7 +17,8 @@ export interface ServerProfile {
 }
 
 export function isOnlineConfigured(): boolean {
-  return API_BASE.length > 0;
+  // Temporarily disabled while focusing on core offline gameplay.
+  return false;
 }
 
 export function isNativeIos(): boolean {
