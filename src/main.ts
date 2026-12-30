@@ -1,4 +1,4 @@
-import { bossMotion, enemyMotion, showMotionActor, walkPose } from './actor-motion';
+import { bossMotion, enemyMotion, isWalkingActor, showMotionActor, walkPose } from './actor-motion';
 import { drawRoundButton, drawTouchDirections } from './ui/touch-buttons';
 import { bossArt, hideHeldWeapon, placeHeldWeapon, preloadCharacterArt, showActorArt, showHeroArt } from './character-art';
 import { preloadV5, filterV5 } from './art-v5';
@@ -2170,7 +2170,7 @@ class Fight extends Phaser.Scene {
     const x = this.escortX || from;
     const moving = Math.abs(x - from) > 0.05;
     const pose = moving ? walkPose(this.combatPoseTime) : 'idle';
-    showMotionActor(this.storyCompanion, 'village',
+    showMotionActor(this.storyCompanion,
       lantern ? V5_NPCS.den : escort ? 'villager-herbalist' : 'villager-wanderer', p.x < x ? -1 : 1, pose, lantern ? 43 : 49);
     this.storyCompanion.clearTint();
     this.storyCompanion.setAlpha(1).setPosition(x, lantern ? FLOOR - 5 + Math.sin(this.combatPoseTime * 4) * 3 : FLOOR);
@@ -3084,6 +3084,8 @@ class Fight extends Phaser.Scene {
             this.vfx.spawnPixelEffect('ice-spikes', ex, FLOOR, dir, 0.62, 0, col);
           } else if (e.source === 'brute' && e.unblockable) {
             this.vfx.spawnPixelEffect('skill-armor-break', ex, FLOOR, dir, 0.68, 0, col);
+          } else {
+            this.vfx.spawnPixelEffect('enemy-claw', ex + dir * 10, ey - 12, dir, .98, 0, col);
           }
           break;
         }
@@ -3232,9 +3234,7 @@ class Fight extends Phaser.Scene {
                 : b.id === 'shadow_king' || b.id === 'dark_lord'
                   ? 0xda77f2
                   : 0xdce4eb;
-          if (mv.fxId && !['sword-slash', 'heavy-cleave', 'thrust', 'spear-sweep', 'dagger-flurry', 'skill-scythe-reap'].includes(mv.fxId)) {
-            this.vfx.spawnBossFx(ex + dir * 24, ey + 28, dir, mv.fxId, col);
-          }
+          this.vfx.spawnBossFx(ex + dir * 24, ey + 28, dir, mv.fxId, col);
           break;
         }
         case 'reinforcementWarn': {
@@ -3868,8 +3868,8 @@ class Fight extends Phaser.Scene {
                   : 0xffffff;
         const height = e.kind === 'frostWolf' ? 33 : e.kind === 'flyer' ? 22
           : e.kind === 'brute' || e.kind === 'warden' ? 62 : 55;
-        const moving = sp.visible && (dt ? Math.abs(sp.x - e.x) > .12 : sp.frame.name.includes(':walk'));
-        showMotionActor(sp, 'enemy', `enemy-${e.kind}`, e.dir, enemyMotion(e, moving, this.combatPoseTime + e.id), height * miniScale * eliteScale);
+        const moving = sp.visible && (dt ? Math.abs(sp.x - e.x) > .12 : isWalkingActor(sp));
+        showMotionActor(sp, `enemy-${e.kind}`, e.dir, enemyMotion(e, moving, this.combatPoseTime + e.id), height * miniScale * eliteScale);
         sp.setVisible(true).setPosition(e.x, e.y + 2).setAlpha(e.stealthT > 0 ? .35 : 1);
         if (e.hitFlash > 0) sp.setTintFill(0xfff9ec);
         else sp.setTint(e.chillT > 0 ? 0x99e9f2 : e.burnStacks > 0 ? 0xffc078 : affixTint);
@@ -3884,9 +3884,9 @@ class Fight extends Phaser.Scene {
     } else {
       const duel = this.g.mode === 'chronicleNgPlus';
       const move = getBossMove(b.id, b.moveId);
-      const walking = this.bossSprite.visible && (dt ? Math.abs(this.bossSprite.x - b.x) > .12 : this.bossSprite.frame.name.includes(':walk'));
+      const walking = this.bossSprite.visible && (dt ? Math.abs(this.bossSprite.x - b.x) > .12 : isWalkingActor(this.bossSprite));
       const pose = bossMotion(b, move, walking, this.combatPoseTime);
-      showMotionActor(this.bossSprite, 'boss', duel ? V5_NPCS.nameless : bossArt(b.id), b.dir, pose,
+      showMotionActor(this.bossSprite, duel ? V5_NPCS.nameless : bossArt(b.id), b.dir, pose,
         duel ? 90 : bCfg.hitH * 1.13);
       this.bossSprite.setVisible(true).setPosition(b.x, b.y + 2)
         .setScale(this.bossSprite.scaleX * this.bSquashX, this.bossSprite.scaleY * this.bSquashY)
@@ -3907,7 +3907,7 @@ class Fight extends Phaser.Scene {
         const cl = this.g.bossClones[i];
         const nameless = this.g.mode === 'chronicleNgPlus';
         const pose = bossMotion({ ...b, ...cl }, getBossMove(b.id, b.moveId), Math.abs(sp.x - cl.x) > .12, this.combatPoseTime);
-        showMotionActor(sp, 'boss', nameless ? V5_NPCS.nameless : bossArt(b.id), cl.dir, pose, nameless ? 90 : bCfg.hitH * 1.13);
+        showMotionActor(sp, nameless ? V5_NPCS.nameless : bossArt(b.id), cl.dir, pose, nameless ? 90 : bCfg.hitH * 1.13);
         sp.setVisible(true).setPosition(cl.x, cl.y + 2)
           .setAlpha(0.42 + 0.14 * Math.sin(this.combatPoseTime * 18 + cl.id));
         if (cl.hitFlash > 0) sp.setTintFill(0xfff9ec);

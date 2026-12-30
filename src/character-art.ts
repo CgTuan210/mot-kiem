@@ -1,6 +1,5 @@
 import Phaser from 'phaser';
-import { preloadActorMotion } from './actor-motion';
-export { drawArmedFigure as placeHeldWeapon, hideArmedFigure as hideHeldWeapon } from './articulated-figure';
+export { placeHeldWeapon, hideHeldWeapon } from './held-weapon';
 import { BOSS_LIST } from './bosses';
 import { ENEMIES } from './enemies';
 import type { BossId, SkinId } from './types';
@@ -13,18 +12,14 @@ export const heroArt = (id: SkinId) => `hero-${id}`;
 export const bossArt = (id: BossId) => `boss-${id}`;
 
 export function showActorArt(sprite: Phaser.GameObjects.Sprite, key: string, height: number) {
-  const texture = key.startsWith('rig-') ? `core-${key.slice(4)}` : key;
-  if (sprite.texture.key !== texture) sprite.setTexture(texture).setOrigin(0.5, 1);
+  if (sprite.texture.key !== key) sprite.setTexture(key).setOrigin(0.5, 1);
   return sprite.setScale(height / sprite.height);
 }
 
 export function preloadCharacterArt(scene: Phaser.Scene) {
   const art = new URL('art/characters/', document.baseURI);
-  const motion = new URL('art/motion/', document.baseURI);
-  preloadActorMotion(scene, motion);
-  for (const id of HERO_IDS) scene.load.image(`core-${id}`, new URL(`core-${id}.png`, motion).href);
   const villagers = VILLAGE_STOPS.map(stop => stop.art).filter(id => id.startsWith('villager-'));
-  for (const id of [...HERO_IDS.map(heroArt),
+  for (const id of [...HERO_IDS.map(heroArt), ...HERO_IDS.map(id => `rig-${id}`),
     ...['sword', 'greatsword', 'dualblades', 'spear', 'bloodblade'].map(id => `held-${id}`), ...villagers, 'villager-wanderer', ...BOSS_LIST.map(b => bossArt(b.id)), ...Object.keys(ENEMIES).map(id => `enemy-${id}`)]) {
     scene.load.image(id, new URL(`${id}.png`, art).href);
   }

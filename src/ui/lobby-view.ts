@@ -490,7 +490,7 @@ export class LobbyView {
         : walking ? npc.x < prev ? -1 : 1 : activity.face ?? npc.face;
       const pose: ActorPose = approaching ? 'idle' : walking ? walkPose(time + i * .13) : activity.pose;
       const height = npc.stop.id === 'den' ? 43 : npc.stop.id === 'qua' ? 63 : npc.stop.id === 'courier' ? 45 : 49;
-      showMotionActor(npc.prop, 'village', npc.stop.art, npc.face, pose, height);
+      showMotionActor(npc.prop, npc.stop.art, npc.face, pose, height);
       const floating = npc.stop.id === 'den' || npc.stop.id === 'nameless';
       npc.prop.setPosition(npc.x, GROUND + 2 - (floating ? 4 + Math.sin(time * 2) * 3 : 0))
         .setAlpha(npc.stop.id === 'nameless' ? .52 : 1);
@@ -501,7 +501,7 @@ export class LobbyView {
       trainee.setVisible(yardVisible);
       if (!yardVisible) continue;
       const face = i === 0 ? 1 : -1;
-      showMotionActor(trainee, 'village', 'villager-guard', face, practice.poses[i], 42);
+      showMotionActor(trainee, 'villager-guard', face, practice.poses[i], 42);
       trainee.setPosition((i === 0 ? 288 : 350) + face * practice.step[i], GROUND + 2);
     }
     if (practice.contact && this.practiceContact !== practice.beat) {

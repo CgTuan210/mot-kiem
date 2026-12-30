@@ -172,7 +172,7 @@ export class ArtGallery {
       const group = scene.add.container(0, 0);
       for (const [i, skin] of SKIN_LIST.entries()) {
         const center = 180 + i * 220, x = center - 17, y = 304;
-        const body = scene.add.image(x, y, `core-${skin.id}`).setOrigin(0.5, 1);
+        const body = scene.add.image(x, y, `rig-${skin.id}`).setOrigin(0.5, 1);
         body.setScale(108 / body.height);
         const weapon = scene.add.image(x, y, def.id);
         group.add([scene.add.rectangle(center, 251, 205, 193, 0x162128).setStrokeStyle(1, 0x505b59),
