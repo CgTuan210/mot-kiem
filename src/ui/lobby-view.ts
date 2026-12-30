@@ -14,6 +14,7 @@ import { heroArt, hideHeldWeapon, placeHeldWeapon, showActorArt } from '../chara
 import { FLOOR, H, newGame, useTonic, W, type Game, type NewGameOptions } from '../logic';
 import { SPRITE_DENSITY } from '../pixel-buf';
 import { PIXEL_EFFECTS, PixelEffectPool } from '../pixel-effects';
+import { GROUND_ANCHORED_FX } from '../vfx';
 import type { Sfx } from '../sfx';
 import { ATLAS_KEY, PLAYER_SCALE } from '../sprites';
 import { finishedChapters, reunionUnlocked, type StoryProgress } from '../story-progress';
@@ -358,10 +359,8 @@ export class LobbyView {
         if (this.pendingPoses.length > PRACTICE_POSE_BATCH) this.pendingPoses.shift();
         this.nextAttack = (this.nextAttack + 1) % PRACTICE_SEQUENCE_SIZE;
         const { effect, scale, angle } = slashArt(weaponId, kind, route, face);
-        if (effect === 'skill-quake' || effect === 'skill-thunder-slam' || effect === 'skill-blood-ritual' ||
-            effect === 'ground-slam' || effect === 'skill-shadow-detonate') {
-          this.effects.play(effect, event.x ?? p.x, y, face, scale, angle, WEAPONS[weaponId].accentNum);
-        }
+        const fxY = GROUND_ANCHORED_FX.has(effect) ? GROUND : y;
+        this.effects.play(effect, event.x ?? p.x, fxY, face, scale, angle, WEAPONS[weaponId].accentNum);
         if (kind === 'ulti') this.audio.ulti(weaponId);
         else if (kind === 'skill1' || kind === 'skill2') this.audio.skill(weaponId);
         else this.audio.slash(weaponId, kind);
@@ -390,7 +389,7 @@ export class LobbyView {
         this.world.add(sprite);
         this.projectiles.push(sprite);
       }
-      showProjectileArt(sprite, this.practice.projs[i], GROUND - FLOOR);
+      showProjectileArt(sprite, this.practice.projs[i], GROUND - FLOOR, time);
     }
     for (let i = this.practice.projs.length; i < this.projectiles.length; i++) this.projectiles[i].setVisible(false);
     this.effects.update(dt);
@@ -445,10 +444,7 @@ export class LobbyView {
           slot.nextCue = time + 0.082;
           slot.attack = startAttack(rp.weaponId, attack.kind, attack.route, attack.face, time, 0.19, true);
           const { effect, scale, angle } = slashArt(rp.weaponId, attack.kind, attack.route, attack.face);
-          if (effect === 'skill-quake' || effect === 'skill-thunder-slam' || effect === 'skill-blood-ritual' ||
-              effect === 'ground-slam' || effect === 'skill-shadow-detonate') {
-            this.effects.play(effect, rp.x + attack.face * 10, GROUND, attack.face, scale, angle, WEAPONS[rp.weaponId].accentNum);
-          }
+          this.effects.play(effect, rp.x + attack.face * 10, GROUND, attack.face, scale, angle, WEAPONS[rp.weaponId].accentNum);
         }
         if (slot.attack && time - slot.attack.startedAt >= slot.attack.duration) slot.attack = undefined;
         const remoteMotion = slot.attack && attackPose(slot.attack, time);

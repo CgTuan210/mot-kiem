@@ -57,30 +57,29 @@ export function resolveWeaponSkillFx(
       if (weapon === 'greatsword' || weapon === 'hammer') return 'skill-armor-break';
       if (weapon === 'dualblades') return 'double-slash';
       if (weapon === 'scythe') return 'skill-scythe-reap';
-      if (weapon === 'bloodblade') return 'skill-blood-ritual';
       return 'heavy-cleave';
     case 'skill1':
       if (weapon === 'sword') return 'skill-moon-wave';
       if (weapon === 'greatsword' || weapon === 'hammer') return 'skill-armor-break';
-      if (weapon === 'dualblades') return 'skill-shadow-detonate';
-      if (weapon === 'spear') return 'dagger-flurry';
+      if (weapon === 'dualblades') return 'skill-phantom-dash';
+      if (weapon === 'spear') return 'skill-spear-flurry';
       if (weapon === 'bloodblade') return 'skill-blood-ritual';
       return 'skill-scythe-reap';
     case 'skill2':
-      if (weapon === 'sword') return 'dagger-flurry';
+      if (weapon === 'sword') return 'skill-sword-combo';
       if (weapon === 'greatsword' || weapon === 'hammer') return 'skill-quake';
       if (weapon === 'dualblades') return 'skill-shadow-detonate';
       if (weapon === 'spear') return 'spin-slash';
-      if (weapon === 'bloodblade') return 'skill-blood-ritual';
-      return 'skill-scythe-reap';
+      if (weapon === 'bloodblade') return 'skill-blood-drain';
+      return 'spin-slash';
     case 'ulti':
-      if (weapon === 'sword') return 'skill-moon-wave';
-      if (weapon === 'greatsword') return 'skill-quake';
+      if (weapon === 'sword') return 'skill-sky-slash';
+      if (weapon === 'greatsword') return 'skill-cataclysm-slam';
       if (weapon === 'hammer') return 'skill-thunder-slam';
-      if (weapon === 'dualblades') return 'dagger-flurry';
+      if (weapon === 'dualblades') return 'skill-death-moon';
       if (weapon === 'spear') return 'skill-dragon-lance';
-      if (weapon === 'bloodblade') return 'skill-blood-ritual';
-      return 'skill-scythe-reap';
+      if (weapon === 'bloodblade') return 'skill-blood-moon';
+      return 'skill-death-moon';
     default:
       return weapon === 'spear' ? 'thrust' : 'sword-slash';
   }
@@ -97,22 +96,28 @@ export function slashArt(weapon: WeaponId, kind: SlashKind, route: ComboRoute, d
       scale *= art.scale * (step === 3 ? 1.08 : 1);
       angle = art.angle * dir;
     } else if (kind === 'airPlunge') {
-      scale = 0.86;
+      scale = 1.08;
       angle = 0;
     } else if (kind === 'execute') {
-      scale = 1.02 * WEAPONS[weapon].slashScale;
+      scale = 1.28 * WEAPONS[weapon].slashScale;
+      angle = 0;
+    } else if (kind === 'parryCounter') {
+      scale *= 1.32;
+      angle = 0;
+    } else if (kind === 'dashThrust') {
+      scale *= 1.22;
       angle = 0;
     } else if (kind === 'charge') {
-      scale *= effect.startsWith('skill-') ? 0.72 : 1.12;
+      scale *= effect.startsWith('skill-') ? 0.96 : 1.25;
       angle = 0;
     } else if (kind === 'skill1') {
-      scale *= effect === 'skill-shadow-detonate' ? 0.56 : effect.startsWith('skill-') ? 0.78 : 1.08;
+      scale *= effect === 'skill-shadow-detonate' ? 0.84 : effect.startsWith('skill-') ? 1.04 : 1.24;
       angle = 0;
     } else if (kind === 'skill2') {
-      scale *= effect === 'skill-shadow-detonate' ? 0.6 : effect.startsWith('skill-') ? 0.8 : 1.08;
+      scale *= effect === 'skill-shadow-detonate' ? 0.9 : effect.startsWith('skill-') ? 1.08 : 1.24;
       angle = 0;
     } else if (kind === 'ulti') {
-      scale *= effect === 'skill-thunder-slam' || effect === 'skill-quake' ? 0.76 : effect.startsWith('skill-') ? 0.92 : 1.22;
+      scale *= effect === 'skill-thunder-slam' || effect === 'skill-quake' || effect === 'skill-cataclysm-slam' ? 1.08 : effect.startsWith('skill-') ? 1.2 : 1.38;
       angle = 0;
     }
 
@@ -148,12 +153,12 @@ const MOTION_KEYS: Record<ComboMotion, readonly [number, number, number]> = {
 export function startAttack(weapon: WeaponId, kind: SlashKind, route: ComboRoute, face: -1 | 1, time: number, actionTime: number, contact = false): AttackAnimation {
   const beat = groundComboStep(kind);
   const effect = beat ? undefined : slashArt(weapon, kind, route, 1).effect;
-  const thrust = effect === 'thrust' || effect === 'skill-dragon-lance' || (weapon === 'spear' && kind === 'skill1');
-  const drop = effect === 'ground-slam' || effect === 'skill-quake' || effect === 'skill-thunder-slam';
+  const thrust = effect === 'thrust' || effect === 'skill-dragon-lance' || effect === 'skill-spear-flurry' || (weapon === 'spear' && kind === 'skill1');
+  const drop = effect === 'ground-slam' || effect === 'skill-quake' || effect === 'skill-thunder-slam' || effect === 'skill-cataclysm-slam';
   const motion: ComboMotion = beat ? comboChain(weapon, route)[beat - 1].motion
     : thrust ? 'thrust' : drop ? 'drop'
       : effect === 'heavy-cleave' || effect === 'skill-armor-break' ? 'cleave'
-        : effect === 'double-slash' || effect === 'dagger-flurry' ? 'cross'
+        : effect === 'double-slash' || effect === 'dagger-flurry' || effect === 'skill-phantom-dash' || effect === 'skill-death-moon' ? 'cross'
           : effect === 'spin-slash' || effect === 'skill-scythe-reap' ? 'sweep' : kind === 'air2' ? 'rise' : 'cut';
   const repeats = kind === 'skill1' && weapon === 'spear' ? 4
     : kind === 'skill2' && weapon === 'sword' ? 3

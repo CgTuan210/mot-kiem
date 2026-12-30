@@ -105,7 +105,7 @@ const MAX_BURSTS = 16;
 const MAX_CUT_LINES = 24;
 const GHOST_POOL_SIZE = 18;
 const TEXT_POOL_SIZE = 16;
-const PIXEL_EFFECT_POOL_SIZE = 20;
+const PIXEL_EFFECT_POOL_SIZE = 28;
 const BACKDROP_MARGIN_X = 420;
 const BACKDROP_MARGIN_Y = 320;
 const BACKDROP_TEXTURE = 'arena-backdrop';
@@ -124,7 +124,7 @@ export const BIOME_PORTAL_TINT: Record<BiomeId, number> = {
   forest: 0x63e6be, marsh: 0x96f2d7, temple: 0xff922b, forge: 0xe8590c, snow: 0x74c0fc, citadel: 0xda77f2,
 };
 
-const GROUND_ANCHORED_FX = new Set<PixelEffectId>([
+export const GROUND_ANCHORED_FX = new Set<PixelEffectId>([
   'ground-slam',
   'boss-fissure',
   'boss-flame-pillar',
@@ -133,6 +133,8 @@ const GROUND_ANCHORED_FX = new Set<PixelEffectId>([
   'skill-quake',
   'skill-armor-break',
   'skill-thunder-slam',
+  'skill-cataclysm-slam',
+  'skill-blood-moon',
   'ice-spikes',
 ]);
 
@@ -511,12 +513,7 @@ export class VfxManager {
               ? WEAPONS[weapon].accentNum
               : undefined;
     const fxY = GROUND_ANCHORED_FX.has(effect) ? FLOOR : y;
-    // Directional blade sweeps are drawn from the animated wrist and tip.
-    // Keep PixelFX for the cast's radial, ground, and contact accents.
-    if (GROUND_ANCHORED_FX.has(effect) || effect === 'skill-shadow-detonate' ||
-        effect === 'skill-blood-ritual' || effect === 'hero-execute') {
-      this.spawnPixelEffect(effect, x, fxY, dir, scale, angle, tint, cooldown);
-    }
+    this.spawnPixelEffect(effect, x, fxY, dir, scale, angle, tint, cooldown);
 
     const tier = getWeaponVisualTier(weaponLevel);
     if (tier === 0) return;

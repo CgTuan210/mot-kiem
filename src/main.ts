@@ -177,7 +177,6 @@ const MAP_NODE_POS = STORY_STAGES.map((_, i) => ({
 const BOSS_RUSH_COUNT = buildBossRushSegments().length;
 
 
-const BAKED_MELEE_EFFECTS = new Set(['sword-slash','heavy-cleave','thrust','spear-sweep','dagger-flurry','skill-scythe-reap']);
 const GROUND_PREVIEW_KINDS = ['combo1', 'combo2', 'combo3'] as const;
 
 class Fight extends Phaser.Scene {
@@ -3105,6 +3104,9 @@ class Fight extends Phaser.Scene {
             this.vfx.spawnPixelEffect('skill-armor-break', ex, FLOOR, dir, 0.68, 0, col);
           } else if (e.source === 'flyer' || e.source === 'frostWolf') {
             this.vfx.spawnPixelEffect('enemy-claw', ex + dir * 10, ey - 12, dir, .98, 0, col);
+          } else if (e.source && e.source in ENEMY_ATTACK_ART) {
+            const [fxId, scale] = ENEMY_ATTACK_ART[e.source as EnemyKind];
+            this.vfx.spawnPixelEffect(fxId, ex + dir * 10, ey - 10, dir, scale, 0, col);
           }
           break;
         }
@@ -3253,9 +3255,7 @@ class Fight extends Phaser.Scene {
                 : b.id === 'shadow_king' || b.id === 'dark_lord'
                   ? 0xda77f2
                   : 0xdce4eb;
-          const weaponTrace = b.id !== 'sword_spirit' && this.g.mode !== 'chronicleNgPlus' &&
-            mv.fxId && BAKED_MELEE_EFFECTS.has(mv.fxId);
-          if (!weaponTrace) this.vfx.spawnBossFx(ex + dir * 24, ey + 28, dir, mv.fxId, col);
+          this.vfx.spawnBossFx(ex + dir * 24, ey + 28, dir, mv.fxId, col);
           break;
         }
         case 'reinforcementWarn': {
@@ -3969,7 +3969,7 @@ class Fight extends Phaser.Scene {
       const sp = this.projSprites[i];
       if (i < this.g.projs.length) {
         const pr = this.g.projs[i];
-        showProjectileArt(sp, pr);
+        showProjectileArt(sp, pr, 0, this.animTime);
 
         const glowCol = pr.reflected
           ? 0x5ef2ff
