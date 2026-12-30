@@ -566,7 +566,12 @@ export function advanceStage(g: Game): Game {
   const skin = SKINS[g.skinId];
   g.stageIndex = Math.min(STAGES.length - 1, g.stageIndex + 1);
   g.stageTime = 0;
+  g.deaths = 0;
   g.hitTakenInStage = false;
+  g.postureBreaks = 0;
+  g.executions = 0;
+  g.maxCombo = 0;
+  g.parries = 0;
   g.checkpoint = null;
   g.runBoons = [];
   g.chestBonusMaterials = emptyMaterials();
@@ -597,6 +602,8 @@ export function retryStage(g: Game): Game {
   g.stageTime = 0;
   g.comboHits = 0;
   g.comboTimer = 0;
+  g.maxCombo = 0;
+  g.parries = 0;
   g.checkpoint = null;
   g.respawnT = 0;
   g.deaths = 0;

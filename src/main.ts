@@ -25,13 +25,14 @@ import {
   type ActionBtnId,
   type TouchButtonDef,
 } from './controls';
-import { MATERIALS, MATERIAL_LIST, RUNES } from './forge';
+import { MATERIALS, MATERIAL_LIST, RUNES, emptyMaterials } from './forge';
 import { HapticFeedback, initIosSystemUi } from './haptics';
 import {
   EXECUTE_RANGE,
   FLOOR,
   H,
   W,
+  advanceStage,
   bossBodyBox,
   enemyAttackBox,
   newGame,
@@ -101,6 +102,7 @@ import {
   type PlayerPose,
 } from './sprites';
 import { STAGES, STORY_STAGES, buildBossRushSegments, getCampaignStage, trapWarning } from './stages';
+import { buildStageResults } from './stage-results';
 import type {
   BoonId,
   BossId,
@@ -109,6 +111,7 @@ import type {
   GameEvent,
   GameMode,
   Input,
+  MaterialsBag,
   RunRewards,
   SkinId,
   TrainingDummyMode,
@@ -118,6 +121,7 @@ import { BoonModal } from './ui/boon-modal';
 import { CodexModal } from './ui/codex-modal';
 import { ForgeModal } from './ui/forge-modal';
 import { LobbyView } from './ui/lobby-view';
+import { StageResultsModal } from './ui/stage-results-modal';
 import { StoryDialogue, type DialogueOption, type DialoguePage } from './ui/story-dialogue';
 import { AudioMixer } from './ui/audio-mixer';
 import { EndingVista } from './ui/ending-vista';
@@ -228,6 +232,12 @@ class Fight extends Phaser.Scene {
   skillModal!: SkillTreeModal;
   codexModal!: CodexModal;
   boonModal!: BoonModal;
+  private stageResultsModal!: StageResultsModal;
+  private stageStartXp = 0;
+  private stageStartSkillPoints = 0;
+  private stageStartStoryCoins = 0;
+  private stageStartMats: MaterialsBag = emptyMaterials();
+  private stageResultsQueued = false;
   private lobby!: LobbyView;
   private onlineLobby = new OnlineLobbyClient();
   private loginScreen!: LoginScreen;
@@ -545,6 +555,14 @@ class Fight extends Phaser.Scene {
         },
       });
       this.storyDialogue = new StoryDialogue(this, this.sfx);
+      this.stageResultsModal = new StageResultsModal(
+        this,
+        () => {
+          this.sfx.checkpoint();
+          this.haptics.perfectBlock();
+        },
+        () => this.sfx.uiClick()
+      );
       this.audioMixer = new AudioMixer(this, this.sfx);
       this.endingVista = new EndingVista(this);
       this.storyPointGfx = this.add.graphics().setDepth(26);
@@ -756,6 +774,7 @@ class Fight extends Phaser.Scene {
         this.skillModal?.visible ||
         this.codexModal?.visible ||
         this.boonModal?.visible ||
+        this.stageResultsModal?.visible ||
         this.storyDialogue?.visible ||
         this.audioMixer?.visible ||
         this.pickerContainer?.visible || this.artGallery?.visible || this.equipmentOverlay?.visible
@@ -803,7 +822,7 @@ class Fight extends Phaser.Scene {
     this.lobby.resize(view);
     this.endingVista.resize(centerX, centerY, view.width, view.height);
     for (const container of [this.forgeModal.container, this.skillModal.container, this.codexModal.container,
-      this.boonModal.container, this.storyDialogue.container, this.audioMixer.container, this.pickerContainer, this.equipmentOverlay]) {
+      this.boonModal.container, this.stageResultsModal.container, this.storyDialogue.container, this.audioMixer.container, this.pickerContainer, this.equipmentOverlay]) {
       const dim = container.first as Phaser.GameObjects.Rectangle;
       dim.setPosition(centerX, centerY).setSize(view.width, view.height);
     }
@@ -1698,6 +1717,8 @@ class Fight extends Phaser.Scene {
     this.skillModal.hide();
     this.codexModal.hide();
     this.boonModal.hide();
+    this.stageResultsModal.hide();
+    this.stageResultsQueued = false;
     this.storyDialogue.hide();
     this.vfx.clearTransient();
     this.vfx.finishTransition();
@@ -2347,6 +2368,8 @@ class Fight extends Phaser.Scene {
     this.skillModal?.hide();
     this.codexModal?.hide();
     this.boonModal?.hide();
+    this.stageResultsModal?.hide();
+    this.snapshotStageStart();
     this.vfx.clearTransient();
     this.vfx.resetStage(runMode === 'bossRush' ? getBossConfig(this.g.b.id).biome : getCampaignStage(this.g.stageIndex, this.g.mode).biome);
     this.lobby.container.setVisible(false);
@@ -2494,6 +2517,10 @@ class Fight extends Phaser.Scene {
       if (e.code === 'KeyH') {
         this.showHitboxes = !this.showHitboxes;
         this.hitboxGfx.clear();
+      }
+      if (this.stageResultsModal.visible) {
+        if (['Enter', 'Space', 'KeyJ', 'Escape'].includes(e.code)) this.stageResultsModal.handleAdvance();
+        return;
       }
       if (this.storyDialogue.visible) {
         if (['Enter', 'Escape', 'Space', 'KeyE'].includes(e.code)) this.storyDialogue.advance();
@@ -2703,6 +2730,8 @@ class Fight extends Phaser.Scene {
     this.syncTrailsToCurrent();
     this.resetBuffers();
     this.boonModal.hide();
+    this.stageResultsModal.hide();
+    this.snapshotStageStart();
     this.storyDialogue.hide();
     this.vfx.clearTransient();
     this.vfx.resetStage(this.g.mode === 'bossRush' ? getBossConfig(this.g.b.id).biome : getCampaignStage(this.g.stageIndex, this.g.mode).biome);
@@ -2714,7 +2743,86 @@ class Fight extends Phaser.Scene {
     else if (this.g.bossActive) this.showBossDialogue(false);
   }
 
+  private snapshotStageStart() {
+    this.stageStartXp = this.progress.characterXp;
+    this.stageStartSkillPoints = this.progress.skillPointsEarned;
+    this.stageStartStoryCoins = this.progress.chronicle.coins;
+    this.stageStartMats = { ...this.progress.materials };
+    this.stageResultsQueued = false;
+  }
+
+  private openStageResults(title: string, buttonLabel: string, onContinue: () => void) {
+    const st = getCampaignStage(this.g.stageIndex, this.g.mode);
+    const stars = this.g.mode === 'bossRush'
+      ? (this.g.deaths === 0 ? 3 : 2)
+      : computeStars(this.g.stageTime, st.parTime, this.g.deaths);
+    const r = this.lastRewards;
+    const badges: string[] = [];
+    if (!this.g.hitTakenInStage && this.g.deaths === 0) badges.push('VÔ KHUYẾT');
+    if (r?.basicWeaponClear) badges.push('KIẾM +0');
+    const stageLabel = this.g.mode === 'bossRush'
+      ? `Boss Rush · Kỷ lục ${this.progress.bossRushBest?.toFixed(1) ?? this.g.stageTime.toFixed(1)}s`
+      : `Ải ${st.index + 1}: ${st.name}`;
+    const masteryXpGained = r?.masteryXp ?? (this.g.mode === 'bossRush' ? 4 : this.g.mode === 'chronicle' ? 2 : 0);
+    const results = buildStageResults({
+      title,
+      stageLabel,
+      stageIndex: this.g.stageIndex,
+      stageTime: this.g.stageTime,
+      parTime: st.parTime,
+      stars,
+      maxCombo: this.g.maxCombo,
+      parries: this.g.parries,
+      postureBreaks: this.g.postureBreaks,
+      executions: this.g.executions,
+      deaths: this.g.deaths,
+      noHit: !this.g.hitTakenInStage,
+      storyCoinsGained: Math.max(0, this.progress.chronicle.coins - this.stageStartStoryCoins),
+      storyCoinsTotal: this.progress.chronicle.coins,
+      materialsBefore: this.stageStartMats,
+      materialsAfter: this.progress.materials,
+      masteryXpGained,
+      badges,
+      xpStart: this.stageStartXp,
+      xpEnd: this.progress.characterXp,
+      skillPointsGained: Math.max(0, this.progress.skillPointsEarned - this.stageStartSkillPoints),
+      buttonLabel,
+    });
+    this.clearActiveTouches();
+    this.resetBuffers();
+    this.hideBanner();
+    this.stageResultsQueued = false;
+    this.stageResultsModal.show(results, onContinue);
+  }
+
+  private showCurrentStageResults() {
+    if (this.g.mode === 'chronicleNgPlus') {
+      this.openStageResults('HOÀN THÀNH VỰC QUÊN!', 'TIẾP TỤC ▶', () => {
+        this.talk([{ name: 'Vực Quên', line: 'Giọng nói chìm xuống vực.', voice: 'nameless' }], () => this.enterLobby());
+      });
+    } else if (this.g.mode === 'chronicle') {
+      this.openStageResults('HOÀN THÀNH ẢI!', 'TIẾP TỤC ▶', () => {
+        this.finishStoryScene();
+      });
+    } else if (this.g.mode === 'bossRush') {
+      this.openStageResults('VƯỢT QUA BOSS RUSH!', 'VỀ BẢN ĐỒ ▶', () => {
+        this.enterWorldMap();
+      });
+    } else if (this.g.state === 'stageClear') {
+      this.openStageResults('HOÀN THÀNH ẢI!', 'ẢI TIẾP ▶', () => {
+        advanceStage(this.g);
+        this.handleEvents([{ type: 'stageTransition', stageIndex: this.g.stageIndex, segmentIndex: this.g.segmentIndex }]);
+      });
+    } else {
+      const title = this.g.mode === 'ngPlus' ? 'PHÁ ĐẢO NEW GAME+!' : `PHÁ ĐẢO ${STAGES.length} ẢI!`;
+      this.openStageResults(title, 'VỀ BẢN ĐỒ ▶', () => {
+        this.enterWorldMap();
+      });
+    }
+  }
+
   private tryAdvanceEndState() {
+    if (this.stageResultsModal.visible) return;
     if (this.g.state === 'won' && this.g.over > 0.7) {
       if (this.g.mode === 'chronicleNgPlus') this.enterLobby();
       else this.enterWorldMap();
@@ -3399,6 +3507,9 @@ class Fight extends Phaser.Scene {
               ).then(result => {
                 if (!result?.ok) return;
                 this.progress = applyServerSyncAction(loadProgress(), { xu: result.xu });
+                if (typeof result.xuAwarded === 'number') {
+                  this.stageResultsModal.updateOnlineXu(result.xuAwarded, result.xu);
+                }
                 this.refreshMenu();
               });
             }
@@ -3424,16 +3535,13 @@ class Fight extends Phaser.Scene {
             this.progress = res.data;
             this.lastRewards = res.rewards;
             if (this.g.stageIndex < STAGES.length - 1) {
-              const r = res.rewards;
-              const parts = MATERIAL_LIST.filter(id => r.materials[id] > 0).map(id => `+${r.materials[id]} ${MATERIALS[id].name}`);
-              if (r.noHit) parts.push('VÔ KHUYẾT');
-              if (r.basicWeaponClear) parts.push('KIẾM +0');
-              this.vfx.spawnText(W / 2, 134, parts.join(' · '), '#ffe066', 13, true, 1.8, true);
+              this.stageResultsQueued = true;
             }
           }
           break;
         }
         case 'stageTransition': {
+          this.snapshotStageStart();
           this.vfx.triggerTransition();
           this.vfx.clearTransient();
           const nextBiome = getCampaignStage(this.g.stageIndex, this.g.mode).biome;
@@ -3448,33 +3556,10 @@ class Fight extends Phaser.Scene {
           this.haptics.perfectBlock();
           this.vfx.spawnHitSparks(ex, ey, 0, 44, 0xe599f7, true);
           this.vfx.flashScreen(0xfff3bf, 0.5);
-          if (this.g.mode === 'chronicleNgPlus') {
-            this.talk([{ name: 'Vực Quên', line: 'Giọng nói chìm xuống vực.', voice: 'nameless' }], () => this.enterLobby());
-          } else if (this.g.mode === 'chronicle') {
-            this.finishStoryScene();
-          } else if (this.g.mode === 'bossRush') {
-            this.showBanner(
-              'VƯỢT QUA BOSS RUSH!',
-              `Thời gian: ${this.g.stageTime.toFixed(1)}s • Kỷ lục: ${this.progress.bossRushBest?.toFixed(1) ?? this.g.stageTime.toFixed(1)}s\nParry: ${this.g.parries} • Phá thế: ${this.g.postureBreaks} • Kết liễu: ${this.g.executions}\nChạm hoặc Enter để về Bản Đồ`,
-              0xffa94d,
-              '#ffe066'
-            );
+          if (this.storyDialogue.visible) {
+            this.stageResultsQueued = true;
           } else {
-            const st = getCampaignStage(this.g.stageIndex, this.g.mode);
-            const stars = computeStars(this.g.stageTime, st.parTime, this.g.deaths);
-            const r = this.lastRewards;
-            const matLine = r
-              ? MATERIAL_LIST.filter(id => r.materials[id] > 0).map(id => `+${r.materials[id]} ${MATERIALS[id].name}`).join(' · ')
-              : '';
-            const badgeLine = r
-              ? `${r.noHit ? ' [VÔ KHUYẾT]' : ''}${r.basicWeaponClear ? ' [KIẾM +0]' : ''}`
-              : '';
-            this.showBanner(
-              this.g.mode === 'ngPlus' ? 'PHÁ ĐẢO NEW GAME+!' : `PHÁ ĐẢO TOÀN BỘ ${STAGES.length} ẢI!`,
-              `${'★'.repeat(stars)}${'☆'.repeat(3 - stars)} • ${this.g.stageTime.toFixed(1)}s • Max x${this.g.maxCombo} • Parry: ${this.g.parries}\nPhá thế: ${this.g.postureBreaks} • Kết liễu: ${this.g.executions}${badgeLine}\n${matLine}\nChạm hoặc Enter để về Bản Đồ`,
-              0xe599f7,
-              '#ffe066'
-            );
+            this.showCurrentStageResults();
           }
           break;
         }
@@ -3544,8 +3629,12 @@ class Fight extends Phaser.Scene {
       const rawDt = Number.isFinite(ms) ? Math.max(0, Math.min(ms / 1000, 1 / 30)) : 1 / 60;
       this.animTime += rawDt;
       this.storyDialogue.update(rawDt);
+      this.stageResultsModal.update(rawDt);
       this.endingVista.update(rawDt);
       this.artGallery.update(rawDt);
+      if (this.uiMode === 'play' && this.stageResultsQueued && !this.storyDialogue.visible && !this.stageResultsModal.visible) {
+        this.showCurrentStageResults();
+      }
 
       if (this.tipT > 0) {
         this.tipT = Math.max(0, this.tipT - rawDt);
