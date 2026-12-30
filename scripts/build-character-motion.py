@@ -29,32 +29,32 @@ HEROES = {
 # Lean, load/drop, leading wrist x/y, supporting wrist x/y, stride, lift.
 ACTS = {
     "idle": (0,0,0,0,0,0,0,0),
-    "ready": (-6,3,-8,-11,1,-5,-5,0),
-    "high": (-7,-3,-7,-23,1,-14,-6,0),
-    "aim": (-3,2,3,-12,-5,-9,4,0),
-    "cast": (9,-2,16,-9,-5,-7,9,0),
-    "cut": (9,1,19,-10,8,-3,13,0),
-    "upper": (6,-5,11,-23,6,-9,10,0),
-    "slam": (13,8,16,8,10,7,13,0),
-    "thrust": (15,3,24,-8,12,-8,16,0),
-    "follow": (9,6,8,7,4,3,10,0),
-    "rise_follow": (4,-4,5,-25,3,-12,7,0),
-    "lunge_follow": (18,4,20,-3,14,-5,19,0),
-    "cross": (7,2,10,-12,-15,-9,10,0),
-    "cross_follow": (9,5,3,4,9,-9,12,0),
-    "sweep": (11,6,17,1,10,-7,15,0),
-    "recover": (2,2,1,2,0,0,4,0),
-    "stagger": (-13,9,-11,8,-10,1,-14,0),
-    "hurt0": (-14,-4,-9,-12,-8,-2,-13,8),
-    "hurt1": (-11,4,-8,5,-7,4,-11,0),
-    "hurt2": (-4,3,-4,3,-2,2,-5,0),
-    "work0": (4,4,5,-17,-2,-7,4,0),
-    "work1": (8,8,10,8,4,5,6,0),
-    "talk0": (2,0,4,-14,1,-5,0,0),
-    "talk1": (-2,1,-3,-4,3,0,0,0),
-    "guard": (-4,8,4,-18,8,-13,6,0),
-    "jump": (6,-2,6,-10,-7,-6,11,17),
-    "dash": (15,5,-7,4,-15,2,18,12),
+    "ready": (-9,5,-11,-14,2,-7,-7,0),
+    "high": (-11,-4,-10,-28,2,-18,-8,0),
+    "aim": (-7,4,-2,-15,-8,-11,2,0),
+    "cast": (13,-3,21,-10,-7,-8,12,0),
+    "cut": (13,2,24,-12,10,-4,16,0),
+    "upper": (9,-7,14,-27,8,-11,12,0),
+    "slam": (17,11,20,10,12,9,16,0),
+    "thrust": (19,4,29,-9,14,-9,20,0),
+    "follow": (12,8,10,10,5,5,13,0),
+    "rise_follow": (6,-6,7,-29,4,-14,9,0),
+    "lunge_follow": (22,5,24,-4,16,-6,23,0),
+    "cross": (10,3,13,-14,-18,-10,13,0),
+    "cross_follow": (12,7,4,6,11,-10,15,0),
+    "sweep": (14,8,21,2,12,-8,18,0),
+    "recover": (3,3,2,3,1,1,5,0),
+    "stagger": (-19,16,-15,14,-14,6,-18,0),
+    "hurt0": (-22,-7,-14,-18,-12,-5,-18,13),
+    "hurt1": (-15,7,-11,8,-10,6,-14,0),
+    "hurt2": (-5,4,-5,4,-3,3,-6,0),
+    "work0": (5,5,6,-19,-3,-8,5,0),
+    "work1": (10,9,12,9,5,6,7,0),
+    "talk0": (3,0,5,-16,2,-6,0,0),
+    "talk1": (-3,1,-4,-5,4,0,0,0),
+    "guard": (-6,10,5,-21,10,-15,8,0),
+    "jump": (8,-3,8,-12,-9,-7,13,19),
+    "dash": (18,6,-9,5,-18,3,21,14),
 }
 
 # Individual baked-in weapon/hand landmarks in the original creature artwork.
@@ -89,7 +89,7 @@ STRIKES = {
     "sweep": ["idle","guard","ready","sweep","follow","recover","idle"],
     "drop": ["idle","high","high","cut","slam","recover","idle"],
 }
-PHASES = [0, .23, .32, .38, .44, .62, .79, 1]
+PHASES = [0, .18, .30, .41, .44, .56, .78, 1]
 
 # Rear-loaded stance, transition onto the lead boot, contact and recovery.
 # The lead boot stays planted through the impact and follow-through.
@@ -333,26 +333,32 @@ def hero_frames(mesh, skin, weapon_bounds, display_units):
                 step=walk(i)
                 x,y,angle=carry
                 target=(x+4*math.sin(a),y+3*math.cos(a),angle+6*math.sin(a))
-                yield f"{side}/{weapon}/walk{i}", *draw(step,side,weapon,target,True)
+                rear=(-12-5*math.sin(a),23-2*math.cos(a),150-8*math.sin(a)) if weapon=="dualblades" else None
+                yield f"{side}/{weapon}/walk{i}", *draw(step,side,weapon,target,True,rear=rear)
         for profile,weapon in PROFILES.items():
             neutral=CARRIES[weapon]
             for strike,keys in STRIKES.items():
                 arcs=ARCS[strike]
-                targets=[neutral,*arcs[:2],blend(arcs[1],arcs[2],.56),*arcs[2:],neutral]
+                targets=[neutral,arcs[0],arcs[0],arcs[1],arcs[2],arcs[3],arcs[4],neutral]
                 actions=[ACTS[name] for name in keys]
-                actions.insert(3,blend(actions[2],actions[3],.57))
+                actions.insert(3,actions[2])
                 for i,(action,target) in enumerate(zip(actions,targets)):
-                    rear = ((-24,30,-150),(-25,18,-149),(-18,24,-110),(-12,27,-30),
-                            (9,30,12),(-6,32,52),(-23,28,-148),(-24,30,-150))[i] if profile=="dual" else None
+                    rear = ((-12,23,150),(10,20,-30),(10,20,-30),(10,20,-30),
+                            (16,25,35),(-10,25,145),(-12,23,150),(-12,23,150))[i] if profile=="dual" else None
                     stance=HEAVY_STEPS.get(i) if profile=="heavy" and strike in ("cleave","drop") else None
                     if stance:
                         action=(*stance[:2],*action[2:])
                     yield f"{side}/{profile}/{strike}/{i}", *draw(action,side,weapon,target,rear=rear,stance=stance,shared=True)
+            dual_rear = {
+                "guard": (12,18,-120), "jump": (-10,14,145), "dash": (-18,24,165),
+                "ready": (10,20,-35), "hurt0": (-16,14,135), "hurt1": (-14,22,145), "hurt2": (-12,24,150),
+            }
             for action,target in {
                 "guard": (25,16,-58), "jump": (18,2,-22), "dash": (-6,21,-150),
                 "ready": (-2,-15,-143), "hurt0": (4,17,-76), "hurt1": (-1,22,-88), "hurt2": (11,24,-37),
             }.items():
-                yield f"{side}/{profile}/{action}", *draw(ACTS[action],side,weapon,target)
+                rear = dual_rear[action] if profile=="dual" else None
+                yield f"{side}/{profile}/{action}", *draw(ACTS[action],side,weapon,target,rear=rear)
 
 
 # Trail points are sampled from the same transformed edge as the sprite.

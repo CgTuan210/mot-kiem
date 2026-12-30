@@ -43,16 +43,16 @@ PROFILES = {"single":"sword","dual":"dualblades","heavy":"greatsword","pole":"sp
 # Held beats: load, wrist leads while the blade lags, contact, overshoot,
 # soften, return. Each triple is grip x/y relative to the shoulders and shaft angle.
 ARCS = {
-    "cut":    [(-10,5,-151),(6,9,-136),(32,11,-19),(30,24,40),(19,27,53)],
-    "rise":   [(14,34,71),(26,30,65),(31,9,-24),(17,-12,-107),(7,-15,-134)],
-    "cleave": [(-9,-20,-151),(13,-21,-122),(34,9,-18),(34,24,46),(21,28,49)],
-    "thrust": [(3,15,0),(11,14,-2),(42,13,-5),(36,15,-4),(27,19,-5)],
-    "cross":  [(-4,1,-141),(10,4,-109),(34,9,-12),(30,24,40),(17,26,56)],
-    "sweep":  [(-13,20,-156),(5,21,-148),(39,16,-5),(34,22,25),(18,25,36)],
-    "drop":   [(2,-25,-151),(19,-23,-120),(33,11,-17),(33,27,54),(17,29,55)],
+    "cut":    [(-13,3,-156),(7,8,-138),(36,11,-17),(33,26,44),(20,28,55)],
+    "rise":   [(15,36,74),(28,31,66),(33,8,-26),(18,-15,-112),(7,-17,-138)],
+    "cleave": [(-12,-24,-156),(14,-24,-124),(38,10,-16),(36,26,48),(22,29,51)],
+    "thrust": [(1,15,0),(10,14,-2),(46,13,-4),(39,15,-4),(28,19,-5)],
+    "cross":  [(-7,-1,-146),(11,3,-111),(38,9,-10),(32,26,44),(18,27,58)],
+    "sweep":  [(-16,21,-160),(6,22,-150),(42,16,-4),(36,24,28),(19,26,38)],
+    "drop":   [(1,-28,-156),(21,-25,-122),(36,11,-15),(35,29,56),(18,30,57)],
 }
 SUPPORT = {"heavy": -17, "pole": -31}
-REAR_ARM = (-24,30,-150)
+REAR_ARM = (-12,23,150)
 
 # Analytic IK adapted from PixelCore anim/ik.js, MIT, Copyright 2026 Shikhar.
 # Screen coordinates have y down. Clamp the wrist before solving the elbow.
@@ -188,9 +188,15 @@ def join_arms(body, shoulders, skin, side, weapon, q, target, rear_target, floor
         if rear_target is None:
             rear_target=REAR_ARM if profile=="dual" else (-20,24,-138)
         bx,by,off_direction=rear_target
+        off_direction=round(off_direction/10)*10
         off=(cx+q*bx,cy+q*by)
+        if profile=="dual":
+            while off_direction > 0 and off_direction <= 90 and off[1]+blade_depth(off_direction) > floor+3:
+                off_direction-=10
+            off=(off[0],min(off[1],floor-blade_depth(off_direction)))
     lead_el,main=two_bone(lead,main,l1,l2,-1)
-    off_el,off=two_bone(other,off,l1,l2,-1 if profile in SUPPORT else 1)
+    off_bend=-1 if (profile in SUPPORT or (profile=="dual" and rear_target is not None and rear_target[0] > -4)) else 1
+    off_el,off=two_bone(other,off,l1,l2,off_bend)
     near_arm=(near,lead_el,main,direction) if side>0 else (near,off_el,off,off_direction)
     far_arm=(far,off_el,off,off_direction) if side>0 else (far,lead_el,main,direction)
     output=Image.new("RGBA",body.size)

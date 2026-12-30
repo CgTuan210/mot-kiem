@@ -36,7 +36,7 @@ interface Timing {
 }
 
 const hurtPose = (flash: number): ActorPose => flash > .103 ? 'hurt0' : flash > .058 ? 'hurt1' : 'hurt2';
-const drawReady = ({t, windupMax}: Timing) => t <= windupMax * .73;
+const drawReady = ({t, windupMax}: Timing) => t <= windupMax * .92;
 
 export function enemyMotion(e: Timing & { kind: EnemyKind; unblockable: boolean; attackHitDone: boolean }, moving: boolean, time: number): ActorPose {
   if (e.hitFlash > .015) return hurtPose(e.hitFlash);
@@ -46,7 +46,7 @@ export function enemyMotion(e: Timing & { kind: EnemyKind; unblockable: boolean;
   if (e.phase === 'attack') {
     if (casting) return 'cast';
     if (e.kind === 'dasher' || e.kind === 'frostWolf') return 'thrust';
-    if (e.attackHitDone && e.t < ENEMIES[e.kind].atkDur * .52) return 'follow';
+    if (e.attackHitDone && e.t < ENEMIES[e.kind].atkDur * .42) return 'follow';
     return e.kind === 'brute' || e.kind === 'flyer' ? 'slam' : e.kind === 'assassin' ? 'upper' : 'cut';
   }
   if (e.phase === 'recover') return 'recover';
@@ -63,7 +63,7 @@ export function bossMotion(b: Timing & { attackHitDone: boolean; comboLeft: numb
   if (b.phase === 'attack') {
     if (move.attackPose === 'attack_cast' || move.attackPose === 'special') return 'cast';
     if (move.attackPose === 'attack_dash') return 'thrust';
-    if (b.attackHitDone && b.t < move.active * .48) return 'follow';
+    if (b.attackHitDone && b.t < move.active * .42) return 'follow';
     return move.attackPose === 'attack_heavy' ? 'slam' : b.comboLeft % 2 ? 'upper' : 'cut';
   }
   if (b.phase === 'recover') {
