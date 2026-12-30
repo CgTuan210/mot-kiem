@@ -39,5 +39,6 @@ Stock effects included:
 - arcane/arcane-beam, holy/divine-shield
 - (legacy preserved) fire/torch, rune-zap, rune-ember
 
-V5 contact reactions contact-edge.webp and contact-heavy.webp are rendered
-from PixelFX impacts/hit-spark and impacts/blunt-hit with Mot Kiem palettes.
+The custom strike-hit recipe renders both V5 contact sheets using the PixelFX painter.
+
+The Mot Kiem heel-scuff recipe uses the PixelFX painter and easing tools.

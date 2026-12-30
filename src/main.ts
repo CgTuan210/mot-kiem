@@ -1,3 +1,5 @@
+import { advanceGroundWindup, cancelGroundWindup, groundWindupPose } from './attack-windup';
+import { applyCharacterFrame } from './character-frames';
 import { bossMotion, enemyMotion, isWalkingActor, showMotionActor, walkPose } from './actor-motion';
 import { drawRoundButton, drawTouchDirections } from './ui/touch-buttons';
 import { bossArt, hideHeldWeapon, placeHeldWeapon, preloadCharacterArt, showActorArt, showHeroArt } from './character-art';
@@ -175,6 +177,7 @@ const MAP_NODE_POS = STORY_STAGES.map((_, i) => ({
 const BOSS_RUSH_COUNT = buildBossRushSegments().length;
 
 
+const BAKED_MELEE_EFFECTS = new Set(['sword-slash','heavy-cleave','thrust','spear-sweep','dagger-flurry','skill-scythe-reap']);
 const GROUND_PREVIEW_KINDS = ['combo1', 'combo2', 'combo3'] as const;
 
 class Fight extends Phaser.Scene {
@@ -206,10 +209,12 @@ class Fight extends Phaser.Scene {
   private heldWeapon!: Phaser.GameObjects.Image;
   private playerAttack?: AttackAnimation;
   private combatPoseTime = 0;
+  private walkDistance = 0;
   private hitboxGfx!: Phaser.GameObjects.Graphics;
   private showHitboxes = (new URLSearchParams(window.location.search).get('hitboxes') ?? import.meta.env.VITE_ART_HITBOXES) === '1';
   savepointSprite!: Phaser.GameObjects.Sprite;
   enemySprites: Phaser.GameObjects.Sprite[] = [];
+  private enemyArmorSprites: Phaser.GameObjects.Sprite[] = [];
   projSprites: Phaser.GameObjects.Sprite[] = [];
   cloneSprites: Phaser.GameObjects.Sprite[] = [];
   chestSprites: Phaser.GameObjects.Sprite[] = [];
@@ -2333,6 +2338,7 @@ class Fight extends Phaser.Scene {
       checkpoint: cp,
       noHitstop: Boolean(this.progress.hudSettings.noHitstop),
     });
+    this.walkDistance = 0;
     this.syncMotionSettings();
     this.syncTrailsToCurrent();
     this.resetBuffers();
@@ -2404,6 +2410,7 @@ class Fight extends Phaser.Scene {
 
   private forAllEnemySprites(fn: (s: Phaser.GameObjects.Sprite) => void) {
     for (const sp of this.enemySprites) fn(sp);
+    for (const sp of this.enemyArmorSprites) fn(sp);
   }
   private forAllProjSprites(fn: (s: Phaser.GameObjects.Sprite) => void) {
     for (const sp of this.projSprites) fn(sp);
@@ -2652,6 +2659,8 @@ class Fight extends Phaser.Scene {
   }
 
   private resetBuffers() {
+    cancelGroundWindup(this.g);
+    if (this.lobby?.practice) cancelGroundWindup(this.lobby.practice);
     this.slashBufT = 0;
     this.jumpBufT = 0;
     this.blockTapT = 0;
@@ -2815,6 +2824,7 @@ class Fight extends Phaser.Scene {
 
   private stepWithInput(game: Game, dt: number, paused: boolean) {
     if (paused) {
+      cancelGroundWindup(game);
       this.clearActiveTouches();
       this.resetBuffers();
       this.lastMove = 0;
@@ -2822,8 +2832,15 @@ class Fight extends Phaser.Scene {
     }
     const frozen = game.freeze > 0 || game.state === 'boonPick';
     const input = this.readInput(dt, frozen);
+    const releasedWindup = !frozen && advanceGroundWindup(game, input, dt);
     if (game === this.g) game.captureHitboxes = this.showHitboxes;
+    const hitFlash = game.p.hitFlash;
     const events = step(game, input, dt);
+    if (game.p.hitFlash > hitFlash || game.p.stunT > 0) cancelGroundWindup(game);
+    if (releasedWindup) {
+      const slash = events.find(event => event.type === 'slash');
+      if (slash) slash.releasedWindup = true;
+    }
     if (!frozen) {
       this.queuedDash = 0;
       if (game.p.vy < 0) this.jumpBufT = 0;
@@ -2869,7 +2886,7 @@ class Fight extends Phaser.Scene {
         const contact = events.some(hit => hit.slashKind === kind && hit.dmg && hit.source !== 'cost' &&
           (hit.type === 'hit' || hit.type === 'parryCounter' || hit.type === 'execute'));
         this.playerAttack = startAttack(this.g.weaponId, kind, e.comboRoute ?? 'standard', dir < 0 ? -1 : 1,
-          this.combatPoseTime, p.slashT, contact);
+          this.combatPoseTime, p.slashT, contact || e.releasedWindup);
       }
       switch (e.type) {
         case 'slash': {
@@ -2921,13 +2938,15 @@ class Fight extends Phaser.Scene {
           this.haptics.hit(this.g.stageIndex, sk);
           const isHeavyWeapon = this.g.weaponId === 'greatsword' || this.g.weaponId === 'hammer';
           const isHeavy = sk === 'combo3' || sk === 'charge' || sk === 'execute' || sk === 'ulti' || isHeavyWeapon;
-          this.vfx.spawnPixelEffect(isHeavy ? 'contact-heavy' : 'contact-edge', ex, ey, dir, isHeavy ? 0.84 : 0.77);
-          this.vfx.spawnHitSparks(ex, ey, dir, isHeavy ? 9 : 4, skin.slashMidNum, true);
-          if (isHeavy) {
-            this.vfx.spawnRing(ex, ey, 54 * weapon.slashScale, skin.slashMidNum, 3.5, 0.24);
+          this.vfx.spawnPixelEffect(isHeavy ? 'contact-heavy' : 'contact-edge', ex, ey, dir, isHeavy ? .89 : .68);
+          this.vfx.spawnHitSparks(ex, ey, dir, isHeavy ? 12 : 6, weapon.accentNum, true);
+          if (isHeavy && (p.y >= FLOOR - 2 || p.onPlatform)) {
+            this.vfx.spawnPixelEffect('heel-scuff', p.x, p.y + 1, -dir, .84);
           }
-          const shakeMag = isHeavyWeapon ? 0.44 : this.g.weaponId === 'dualblades' || this.g.weaponId === 'scythe' ? 0.16 : 0.25;
-          this.vfx.addCameraPunch(dir * (isHeavyWeapon ? 7 : 3), 0, shakeMag, isHeavy ? 0.02 : 0);
+          const fastWeapon = this.g.weaponId === 'dualblades' || this.g.weaponId === 'scythe';
+          this.vfx.addCameraPunch(dir * (isHeavy ? 10 : fastWeapon ? 3 : 6), isHeavy ? 2 : 0,
+            isHeavy ? .52 : fastWeapon ? .21 : .33, isHeavy ? .029 : .012);
+          if (isHeavy) this.vfx.spawnRing(ex, ey, 44 * weapon.slashScale, weapon.accentNum, 2.8, .17);
           if (this.g.bossActive) {
             this.bSquashX = 0.86;
             this.bSquashY = 1.12;
@@ -3084,7 +3103,7 @@ class Fight extends Phaser.Scene {
             this.vfx.spawnPixelEffect('ice-spikes', ex, FLOOR, dir, 0.62, 0, col);
           } else if (e.source === 'brute' && e.unblockable) {
             this.vfx.spawnPixelEffect('skill-armor-break', ex, FLOOR, dir, 0.68, 0, col);
-          } else {
+          } else if (e.source === 'flyer' || e.source === 'frostWolf') {
             this.vfx.spawnPixelEffect('enemy-claw', ex + dir * 10, ey - 12, dir, .98, 0, col);
           }
           break;
@@ -3234,7 +3253,9 @@ class Fight extends Phaser.Scene {
                 : b.id === 'shadow_king' || b.id === 'dark_lord'
                   ? 0xda77f2
                   : 0xdce4eb;
-          this.vfx.spawnBossFx(ex + dir * 24, ey + 28, dir, mv.fxId, col);
+          const weaponTrace = b.id !== 'sword_spirit' && this.g.mode !== 'chronicleNgPlus' &&
+            mv.fxId && BAKED_MELEE_EFFECTS.has(mv.fxId);
+          if (!weaponTrace) this.vfx.spawnBossFx(ex + dir * 24, ey + 28, dir, mv.fxId, col);
           break;
         }
         case 'reinforcementWarn': {
@@ -3591,7 +3612,6 @@ class Fight extends Phaser.Scene {
       }
 
       const dialogueOpen = this.storyDialogue.visible;
-      this.drawStoryPoints(rawDt);
       if (!this.reducedResolution && !this.progress.hudSettings.lowFx && !dialogueOpen &&
           this.g.state === 'play' && document.visibilityState === 'visible') {
         // Allow 60 Hz timing variance and ignore one-off frame spikes.
@@ -3605,6 +3625,7 @@ class Fight extends Phaser.Scene {
       const frozen = paused || (this.g.freeze > 0 && !this.g.noHitstop);
       const poseDt = frozen ? 0 : rawDt;
       this.combatPoseTime += poseDt;
+      this.drawStoryPoints(poseDt);
       const prevDashT = this.g.p.dashT;
       const prevSlashT = this.g.p.slashT;
       const prevVy = this.g.p.vy;
@@ -3620,7 +3641,7 @@ class Fight extends Phaser.Scene {
           this.pSquashX = 1.3;
           this.pSquashY = 0.78;
           this.vfx.spawnHeroDash(this.g.p.x, this.g.p.y, this.g.p.dashDir || this.g.p.face, this.g.skinId);
-          this.vfx.spawnDust(this.g.p.x, FLOOR, 6, -this.g.p.dashDir);
+          this.vfx.spawnPixelEffect('heel-scuff', this.g.p.x, this.g.p.y, -(this.g.p.dashDir || this.g.p.face), .85);
         }
         const grounded = this.g.p.y >= FLOOR || this.g.p.onPlatform;
         if (this.wasGrounded && !grounded && this.g.p.vy < 0) {
@@ -3632,7 +3653,8 @@ class Fight extends Phaser.Scene {
           this.landingT = 0.09;
           this.pSquashX = 1.24;
           this.pSquashY = 0.78;
-          this.vfx.spawnDust(this.g.p.x, this.g.p.y, 7, 0);
+          this.vfx.spawnPixelEffect('heel-scuff', this.g.p.x, this.g.p.y, this.g.p.face, .9);
+          this.vfx.spawnPixelEffect('heel-scuff', this.g.p.x, this.g.p.y, -this.g.p.face, .65);
         }
         this.wasGrounded = grounded;
       }
@@ -3809,12 +3831,16 @@ class Fight extends Phaser.Scene {
     const pose = this.getPlayerPose();
     if (this.playerAttack && (this.combatPoseTime - this.playerAttack.startedAt >= this.playerAttack.duration ||
         p.blocking || p.stunT > 0 || (p.dashT > 0 && p.slashT <= 0))) this.playerAttack = undefined;
+    const windup = groundWindupPose(this.g);
     const motion = this.playerAttack && attackPose(this.playerAttack, this.combatPoseTime);
-    const stride = pose.startsWith('run') ? Math.sin(this.combatPoseTime * 18) : 0;
+    const traveled = Math.abs(this.playerSprite.x - p.x);
+    if (pose.startsWith('run') && traveled < 40) this.walkDistance = (this.walkDistance + traveled) % 76;
+    const gait = this.walkDistance / 76;
+    const stride = pose.startsWith('run') ? Math.sin(gait * Math.PI * 2) : 0;
     const breath = Math.sin(this.combatPoseTime * 4) * 0.02;
-    const face = this.playerAttack?.face ?? p.face;
+    const face = windup?.face ?? this.playerAttack?.face ?? p.face;
     const stretch = motion?.stretch ?? 1;
-    const lean = motion?.lean ?? (p.blocking ? -9 : p.dashT > 0 ? 15 : stride * 7);
+    const lean = (motion?.lean ?? (p.blocking ? -9 : p.dashT > 0 ? 15 : stride * 7)) * .35;
     showActorArt(this.playerSprite, `rig-${this.g.skinId}`, 62);
     const baseScale = this.playerSprite.scaleX;
     this.playerSprite.setScale(baseScale * this.pSquashX / stretch, baseScale * this.pSquashY * (1 + breath) * stretch);
@@ -3824,22 +3850,22 @@ class Fight extends Phaser.Scene {
       .setAlpha(p.inv > 0 && p.hitFlash <= 0 && Math.floor(p.inv * 14) % 2 === 1 ? 0.44 : 1);
     const flinching = (p.hitFlash > 0 || p.stunT > 0) && !p.blocking && p.inv > 0;
     const attackArt = this.playerAttack && attackMotion(this.playerAttack, this.combatPoseTime);
-    const artMotion = flinching ? 'hurt' : p.blocking ? 'guard' : attackArt ??
+    const artMotion = flinching ? 'hurt' : p.blocking ? 'guard' : windup?.motion ?? attackArt ??
       (p.dashT > 0 ? 'dash' : p.chargeHoldT > 0.11 ? 'ready' : p.y < FLOOR - 2 && !p.onPlatform ? 'jump'
         : pose.startsWith('run') ? 'walk' : 'idle');
     const slashSkin = this.playerAttack && shouldOverlayCosmeticSlash(this.playerAttack.kind) ? this.progress.equippedCosmetic : null;
-    const trace = this.playerAttack && artMotion === attackArt;
+    const trace = !windup && this.playerAttack && artMotion === attackArt;
     const rune = this.g.equippedRune;
     const slashColor = slashSkin ? COSMETIC_SKINS[slashSkin].accentNum
       : rune ? RUNES[rune].hex : WEAPONS[this.g.weaponId].accentNum;
     placeHeldWeapon(this.heldWeapon, this.playerSprite, this.g.skinId, this.g.weaponId, {
       motion: artMotion,
       phase: flinching ? Math.max(0, 1 - Math.max(p.hitFlash / .2, Math.min(1, p.stunT))) : trace && this.playerAttack
-        ? attackPhase(this.playerAttack, this.combatPoseTime) : (this.combatPoseTime * 3.2) % 1,
+        ? attackPhase(this.playerAttack, this.combatPoseTime) : windup?.phase ?? (artMotion === 'walk' ? gait : 0),
       trailColor: trace ? slashColor : undefined,
       trailTier: slashSkin ? ['common', 'uncommon', 'rare', 'legendary'].indexOf(slashSkin) : 0,
     });
-    if (p.hitFlash > 0) this.playerSprite.setTintFill(0xfff9ec);
+    if (p.hitFlash > .17) this.playerSprite.setTint(0xffbbb1);
     else if (p.parryFlashT > 0) this.playerSprite.setTint(0xfff3bf);
     else this.playerSprite.clearTint();
 
@@ -3848,6 +3874,9 @@ class Fight extends Phaser.Scene {
       const sprite = this.add.sprite(0, FLOOR, ATLAS_KEY, 'enemy_grunt_idle0').setOrigin(0.5, 0.94).setDepth(13);
       this.attachWorld(sprite);
       this.enemySprites.push(sprite);
+      const armor = this.add.sprite(0, FLOOR, ATLAS_KEY, 'enemy_grunt_idle0').setDepth(13.1).setVisible(false);
+      this.attachWorld(armor);
+      this.enemyArmorSprites.push(armor);
     }
     for (let i = 0; i < this.enemySprites.length; i++) {
       const sp = this.enemySprites[i];
@@ -3856,25 +3885,24 @@ class Fight extends Phaser.Scene {
 
         const miniScale = e.isMiniBoss ? 1.18 : 1;
         const eliteScale = e.eliteAffix ? 1.12 : 1;
-        const affixTint =
-          e.eliteAffix === 'frenzy'
-            ? 0xffa8a8
-            : e.eliteAffix === 'armored'
-              ? 0xd0ebff
-              : e.eliteAffix === 'explosive'
-                ? 0xffd8a8
-                : e.eliteAffix === 'leech'
-                  ? 0xb2f2bb
-                  : 0xffffff;
         const height = e.kind === 'frostWolf' ? 33 : e.kind === 'flyer' ? 22
           : e.kind === 'brute' || e.kind === 'warden' ? 62 : 55;
         const moving = sp.visible && (dt ? Math.abs(sp.x - e.x) > .12 : isWalkingActor(sp));
-        showMotionActor(sp, `enemy-${e.kind}`, e.dir, enemyMotion(e, moving, this.combatPoseTime + e.id), height * miniScale * eliteScale);
+        const pose = enemyMotion(e, moving, this.combatPoseTime + e.id);
+        showMotionActor(sp, `enemy-${e.kind}`, e.dir, pose, height * miniScale * eliteScale);
         sp.setVisible(true).setPosition(e.x, e.y + 2).setAlpha(e.stealthT > 0 ? .35 : 1);
-        if (e.hitFlash > 0) sp.setTintFill(0xfff9ec);
-        else sp.setTint(e.chillT > 0 ? 0x99e9f2 : e.burnStacks > 0 ? 0xffc078 : affixTint);
+        if (e.hitFlash > .10) sp.setTint(0xffc4ac);
+        else sp.setTint(e.chillT > 0 ? 0x99e9f2 : e.burnStacks > 0 ? 0xffc078 : 0xffffff);
+
+        const armor = this.enemyArmorSprites[i];
+        const dressed = e.eliteAffix && applyCharacterFrame(armor, `elite-${e.eliteAffix}-enemy-${e.kind}`, pose);
+        if (dressed) {
+          armor.setPosition(sp.x, sp.y).setFlipX(sp.flipX).setScale(sp.scaleX, sp.scaleY)
+            .setAlpha(sp.alpha).setVisible(true);
+        } else armor.setVisible(false);
       } else {
         sp.setVisible(false);
+        this.enemyArmorSprites[i].setVisible(false);
       }
     }
 
@@ -3891,7 +3919,7 @@ class Fight extends Phaser.Scene {
       this.bossSprite.setVisible(true).setPosition(b.x, b.y + 2)
         .setScale(this.bossSprite.scaleX * this.bSquashX, this.bossSprite.scaleY * this.bSquashY)
         .setAlpha(b.phase === 'feint' ? .78 + .22 * Math.sin(this.combatPoseTime * 42) : 1);
-      if (b.hitFlash > 0) this.bossSprite.setTintFill(0xfff9ec);
+      if (b.hitFlash > .10) this.bossSprite.setTint(0xffc4ac);
       else this.bossSprite.setTint(b.chillT > 0 ? 0x99e9f2 : b.burnStacks > 0 ? 0xffc078 : 0xffffff);
     }
 
@@ -3906,7 +3934,8 @@ class Fight extends Phaser.Scene {
       if (this.g.bossActive && i < this.g.bossClones.length) {
         const cl = this.g.bossClones[i];
         const nameless = this.g.mode === 'chronicleNgPlus';
-        const pose = bossMotion({ ...b, ...cl }, getBossMove(b.id, b.moveId), Math.abs(sp.x - cl.x) > .12, this.combatPoseTime);
+        const walking = dt ? Math.abs(sp.x - cl.x) > .12 : isWalkingActor(sp);
+        const pose = bossMotion({ ...b, ...cl }, getBossMove(b.id, b.moveId), walking, this.combatPoseTime);
         showMotionActor(sp, nameless ? V5_NPCS.nameless : bossArt(b.id), cl.dir, pose, nameless ? 90 : bCfg.hitH * 1.13);
         sp.setVisible(true).setPosition(cl.x, cl.y + 2)
           .setAlpha(0.42 + 0.14 * Math.sin(this.combatPoseTime * 18 + cl.id));

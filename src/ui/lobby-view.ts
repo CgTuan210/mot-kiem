@@ -1,3 +1,4 @@
+import { groundWindupPose } from '../attack-windup';
 import { showMotionActor, walkPose, type ActorPose } from '../actor-motion';
 import { villageActivity, sparringActivity } from '../village-activity';
 import { attackKind, attackMotion, attackPhase, attackPose, slashArt, startAttack, type AttackAnimation } from '../combo-visuals';
@@ -94,6 +95,7 @@ export class LobbyView {
   private story!: StoryProgress;
   private active?: VillageStop;
   private x = VILLAGE_START_X;
+  private walkDistance = 0;
   private cameraX = 0;
   private viewportWidth = W;
   private viewportInset = 0;
@@ -236,6 +238,7 @@ export class LobbyView {
     this.practice = newGame({ ...options, practice: { width: VILLAGE_WIDTH, x: this.x, walkSpeed: VILLAGE_WALK_SPEED, runSpeed: VILLAGE_RUN_SPEED } });
     this.practice.p.face = previousFace;
     this.attack = undefined;
+    this.walkDistance = 0;
     this.pendingPoses.length = 0;
     this.effects.clear();
     this.potion.stop().setVisible(false);
@@ -335,7 +338,11 @@ export class LobbyView {
       return;
     }
     const { p, skinId, weaponId } = this.practice;
-    const moving = this.x !== p.x && direction !== 0;
+    const moved = Math.abs(p.x - this.x);
+    const moving = moved > 0 && direction !== 0;
+    const cycle = running ? 86 : 76;
+    if (moving && moved < 40) this.walkDistance = (this.walkDistance + moved) % cycle;
+    const gait = (this.walkDistance % cycle) / cycle;
     this.x = p.x;
     const y = GROUND + p.y - FLOOR;
     const period = moving ? (running ? 14 : 8) : 2.5;
@@ -346,7 +353,7 @@ export class LobbyView {
       if (kind) {
         const face = event.dir === -1 ? -1 : 1;
         const route = event.comboRoute ?? 'standard';
-        this.attack = startAttack(weaponId, kind, route, face, this.practice.time, p.slashT);
+        this.attack = startAttack(weaponId, kind, route, face, this.practice.time, p.slashT, event.releasedWindup);
         this.pendingPoses.push(encodePracticeAttack(this.nextAttack, { kind, route, face }));
         if (this.pendingPoses.length > PRACTICE_POSE_BATCH) this.pendingPoses.shift();
         this.nextAttack = (this.nextAttack + 1) % PRACTICE_SEQUENCE_SIZE;
@@ -361,18 +368,19 @@ export class LobbyView {
       } else if (event.type === 'chargeReady') this.audio.chargeReady();
     }
     if (this.attack && (p.blocking || this.practice.time - this.attack.startedAt >= this.attack.duration)) this.attack = undefined;
+    const windup = groundWindupPose(this.practice);
     const motion = this.attack && attackPose(this.attack, this.practice.time);
-    const bob = moving && p.y >= FLOOR && !motion ? Math.abs(Math.sin(time * period)) * 3 : 0;
-    const face = this.attack?.face ?? p.face;
+    const bob = moving && p.y >= FLOOR && !motion ? Math.abs(Math.sin(gait * Math.PI * 2)) * 2 : 0;
+    const face = windup?.face ?? this.attack?.face ?? p.face;
     showActorArt(this.hero, `rig-${skinId}`, 64);
     this.hero.setPosition(p.x, y - bob).setFlipX(face < 0)
-      .setAngle(face * (motion ? motion.lean : p.blocking ? -9 : p.dashT > 0 ? 17 : 0));
+      .setAngle(face * .35 * (motion ? motion.lean : p.blocking ? -9 : p.dashT > 0 ? 17 : 0));
     if (motion) this.hero.setScale(this.hero.scaleX / motion.stretch, this.hero.scaleY * motion.stretch);
     placeHeldWeapon(this.weapon, this.hero, skinId, weaponId, {
-      motion: this.attack ? attackMotion(this.attack, this.practice.time) : (p.blocking ? 'guard' : p.dashT > 0 ? 'dash' : p.y < FLOOR ? 'jump'
-        : p.chargeHoldT > .11 ? 'ready' : moving ? 'walk' : 'idle'),
-      phase: this.attack ? attackPhase(this.attack, this.practice.time) : (time * (running ? 3.8 : 2.9)) % 1,
-      trailColor: this.attack ? WEAPONS[weaponId].accentNum : undefined,
+      motion: windup?.motion ?? (this.attack ? attackMotion(this.attack, this.practice.time) : (p.blocking ? 'guard' : p.dashT > 0 ? 'dash' : p.y < FLOOR ? 'jump'
+        : p.chargeHoldT > .11 ? 'ready' : moving ? 'walk' : 'idle')),
+      phase: windup?.phase ?? (this.attack ? attackPhase(this.attack, this.practice.time) : gait),
+      trailColor: !windup && this.attack ? WEAPONS[weaponId].accentNum : undefined,
     });
     this.shadow.setX(this.x);
     for (let i = 0; i < this.practice.projs.length; i++) {
@@ -435,7 +443,7 @@ export class LobbyView {
         if (slot.cues.length && time >= slot.nextCue) {
           const attack = slot.cues.shift()!;
           slot.nextCue = time + 0.082;
-          slot.attack = startAttack(rp.weaponId, attack.kind, attack.route, attack.face, time, 0.19);
+          slot.attack = startAttack(rp.weaponId, attack.kind, attack.route, attack.face, time, 0.19, true);
           const { effect, scale, angle } = slashArt(rp.weaponId, attack.kind, attack.route, attack.face);
           if (effect === 'skill-quake' || effect === 'skill-thunder-slam' || effect === 'skill-blood-ritual' ||
               effect === 'ground-slam' || effect === 'skill-shadow-detonate') {
@@ -448,7 +456,7 @@ export class LobbyView {
         const stride = rp.pose.startsWith('run') ? Math.abs(Math.sin(time * 8 + i)) * 3 : 0;
         showActorArt(slot.sprite, `rig-${rp.characterId}`, 59);
         slot.sprite.setVisible(true).setPosition(rp.x, GROUND - stride).setFlipX(remoteFace < 0)
-          .setAngle(remoteFace * (remoteMotion ? remoteMotion.lean : rp.pose === 'block' ? -9 : 0));
+          .setAngle(remoteFace * .35 * (remoteMotion ? remoteMotion.lean : rp.pose === 'block' ? -9 : 0));
         placeHeldWeapon(slot.weapon, slot.sprite, rp.characterId, rp.weaponId, {
           motion: slot.attack ? attackMotion(slot.attack, time) : (rp.pose === 'block' ? 'guard' : rp.pose === 'dash' ? 'dash'
             : rp.pose === 'jump' ? 'jump' : rp.pose.startsWith('run') ? 'walk' : 'idle'),
@@ -506,7 +514,11 @@ export class LobbyView {
     }
     if (practice.contact && this.practiceContact !== practice.beat) {
       this.practiceContact = practice.beat;
-      if (yardVisible) this.effects.play('contact-edge', 319, GROUND - 22, practice.beat % 2 ? -1 : 1, .39, 0, 0xffd18c);
+      if (yardVisible) {
+        const dir = practice.beat % 2 ? -1 : 1;
+        this.effects.play('contact-edge', 319, GROUND - 22, dir, .39, 0, 0xffd18c);
+        this.effects.play('heel-scuff', 319 + dir * 34, GROUND + 1, dir, .55);
+      }
     }
     if (best !== this.active || !this.prompt.text) {
       this.active = best;

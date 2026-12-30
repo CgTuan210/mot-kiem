@@ -425,6 +425,7 @@ export type GameEvent = {
   slashKind?: SlashKind;
   comboRoute?: ComboRoute;
   comboBeat?: ComboStep;
+  releasedWindup?: boolean;
   source?: Attack | 'proj' | EnemyKind | 'trap' | 'hazard' | 'cost' | string;
   hits?: number;
   hyperArmor?: boolean;

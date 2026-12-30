@@ -719,7 +719,7 @@ function getNearestLivingEnemy(g: Game): Enemy | undefined {
   return best;
 }
 
-function getNearestTargetX(g: Game): number {
+export function getNearestTargetX(g: Game): number {
   if (g.bossActive && g.b.hp > 0) return g.b.x;
   const tgt = getNearestLivingEnemy(g);
   let bestX: number | null = tgt ? tgt.x : null;
@@ -2185,7 +2185,8 @@ export function step(g: Game, i: Input, dt: number): GameEvent[] {
         const anyHit = doMeleeHit(range, airborne ? 76 : height, dmg, posture, kind, hitsCount, undefined, rear);
         if (anyHit) {
           p.cancelWindowT = Math.max(0.08, p.slashCd * 0.45);
-          g.freeze = kind === 'combo3' ? weapon.hitstop * 1.35 : weapon.hitstop;
+          const contactPause = Math.max(weapon.hitstop, g.weaponId === 'dualblades' ? .044 : .066);
+          g.freeze = kind === 'combo3' ? contactPause * 1.38 : contactPause;
           if (kind === 'combo3' && (hasBoon(g, 'finisher_wave') || mods.finisherShockwave)) {
             spawnProj(g, { owner: 'player', kind: 'kiwave', x: p.x + p.face * 30, y: p.y - 6, vx: p.face * 520, vy: 0, w: 30, h: 42, dmg: hasBoon(g, 'finisher_wave') ? 2.2 : 1.0, postureDmg: 10, life: 0.7, pierce: true });
           }

@@ -4,11 +4,11 @@ import type { WeaponId } from './types';
 export type FigureMotion = ComboMotion | 'idle' | 'walk' | 'guard' | 'jump' | 'dash' | 'ready' | 'hurt';
 
 export const CONTACT_PHASE = .44;
-export const TRAIL_START = .34;
+export const TRAIL_START = .30;
 export const TRAIL_END = .73;
 
 const HOLDS: Record<WeaponId, number> = {
-  sword: -23, bloodblade: 16, greatsword: -61, dualblades: 26, spear: -4, scythe: -53, hammer: -67,
+  sword: -26, bloodblade: 13, greatsword: -59, dualblades: -18, spear: -12, scythe: -72, hammer: -56,
 };
 
 // Windup, contact, and follow-through angles share a timeline with the trail.
@@ -23,8 +23,18 @@ export function weaponAngle(weapon: WeaponId, motion: FigureMotion, phase: numbe
   if (keys) {
     const [windup, contact, follow] = keys;
     const lerp = (from: number, to: number, progress: number) => from + (to - from) * progress;
-    if (phase < CONTACT_PHASE) return lerp(windup, contact, Math.max(0, phase) / CONTACT_PHASE);
-    if (phase < TRAIL_END) return lerp(contact, follow, (phase - CONTACT_PHASE) / (TRAIL_END - CONTACT_PHASE));
+    const load = .27;
+    if (phase < load) {
+      const t = Math.max(0, phase) / load;
+      return lerp(hold, windup, 1 - (1 - t) ** 2);
+    }
+    if (phase < CONTACT_PHASE) {
+      return lerp(windup, contact, ((phase - load) / (CONTACT_PHASE - load)) ** 2);
+    }
+    if (phase < TRAIL_END) {
+      const t = (phase - CONTACT_PHASE) / (TRAIL_END - CONTACT_PHASE);
+      return lerp(contact, follow, 1 - (1 - t) ** 2);
+    }
     return lerp(follow, hold, (Math.min(1, phase) - TRAIL_END) / (1 - TRAIL_END));
   }
 

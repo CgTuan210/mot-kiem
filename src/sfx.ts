@@ -471,7 +471,7 @@ export class Sfx {
   }
 
   hit(weapon: WeaponId, kind: SlashKind) {
-    const heavy = kind === 'combo3' || kind === 'parryCounter' || kind === 'ulti';
+    const heavy = kind === 'combo3' || kind === 'parryCounter' || kind === 'ulti' || kind === 'charge' || kind === 'execute';
     if (weapon === 'greatsword' || weapon === 'hammer') {
       this.noise(0.14, weapon === 'hammer' ? 880 : 1100, 140, heavy ? 0.36 : 0.27, 0.7);
       this.tone('sine', weapon === 'hammer' ? 92 : 110, 24, heavy ? 0.3 : 0.21, heavy ? 0.44 : 0.34);
@@ -479,6 +479,7 @@ export class Sfx {
     } else if (weapon === 'dualblades' || weapon === 'scythe') {
       this.noise(weapon === 'scythe' ? 0.065 : 0.05, 2600, 680, 0.17, 1.6);
       this.tone('sine', 220, 72, 0.08, 0.16);
+      if (heavy) this.tone('triangle', 92, 36, .14, .23);
     } else {
       this.noise(0.08, 1900, 340, heavy ? 0.26 : 0.19, 1.0);
       this.tone('sine', 145, 42, 0.12, heavy ? 0.3 : 0.22);

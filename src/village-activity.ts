@@ -1,4 +1,4 @@
-import type { ActorPose } from './actor-motion';
+import { walkPose, type ActorPose } from './actor-motion';
 import { stopPosition, type VillageStop } from './village';
 
 export function villageActivity(stop: VillageStop, time: number, index: number): { x: number; face?: -1 | 1; pose: ActorPose } {
@@ -29,11 +29,11 @@ export function sparringActivity(time: number) {
   if (phase > .45 && phase < 1.5) {
     const contact = phase >= .98;
     poses[attack] = contact ? phase < 1.22 ? 'cut' : 'work1' : 'ready';
-    poses[defend] = contact ? 'hurt' : 'ready';
+    poses[defend] = contact ? 'hurt0' : 'ready';
     step[attack] = contact ? 12 : 3;
     step[defend] = contact ? -3 : 7;
   } else if (phase >= 1.5 && phase < 1.95) {
-    poses[0] = poses[1] = Math.floor(time * 8) % 2 ? 'walk0' : 'walk1';
+    poses[0] = poses[1] = walkPose(time);
   }
   return { poses, step, beat, contact: phase >= .98 && phase < 1.22 };
 }

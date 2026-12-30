@@ -14,8 +14,9 @@ export interface PixelEffectDef {
 // and custom Mot Kiem V5 recipes (scripts/pixelfx-recipes/).
 // Sheets ship as lossless WebP with MIT credits in public/licenses/pixelfx.txt.
 export const PIXEL_EFFECTS = {
-  'contact-heavy': { width: 92, height: 79, x: 48, y: 63, frames: 14, duration: 0.43 },
-  'contact-edge': { width: 117, height: 69, x: 29, y: 56, frames: 12, duration: 0.3 },
+  'heel-scuff': { width: 35, height: 12, x: 9, y: 10, frames: 10, duration: .30 },
+  'contact-heavy': { width: 119, height: 72, x: 45, y: 38, frames: 12, duration: 0.37 },
+  'contact-edge': { width: 104, height: 53, x: 30, y: 27, frames: 12, duration: 0.28 },
   'portal-open': { width: 74, height: 103, x: 37, y: 93, frames: 14, duration: 0.56 },
   'portal-loop': { width: 68, height: 111, x: 34, y: 97, frames: 20, duration: 2.0, loop: true },
   'portal-enter': { width: 97, height: 120, x: 47, y: 108, frames: 10, duration: 0.34 },
